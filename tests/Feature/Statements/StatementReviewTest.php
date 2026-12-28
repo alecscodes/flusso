@@ -190,3 +190,38 @@ test('search shows a line without a printed currency in the currency of its acco
 
     expect($results[0]['lines'][0]['currency'])->toBe('RON');
 });
+
+test('balances with a month or a currency in words are not movements', function (string $line) {
+    expect(app(PdfLineParser::class)->parse($line))->toBeNull();
+})->with([
+    '31/03/2024 Saldo finale al 31 marzo 2024     1.234,56',
+    '01/03/2024 Saldo iniziale in euro     900,00',
+    '31/03/2024 Totale commissioni marzo     2,00',
+    '31/03/2024 Balance carried to next page     2,00',
+]);
+
+test('of two currencies on a PDF line the one of the statement counts, wherever it is printed', function () {
+    $lines = app(PdfLineParser::class)->parse(implode("\n", [
+        '10/03/2024 COOP      -10,00 EUR',
+        '11/03/2024 ESSELUNGA      -11,00 EUR',
+        '12/03/2024 AMAZON US      -18,40 EUR -20,00 USD',
+        '13/03/2024 KAUFLAND      -100,00 RON -20,10 EUR',
+    ]))->lines;
+
+    expect(array_map(fn (ParsedLine $line) => "{$line->amount} {$line->currency}", $lines))->toBe(['-10.00 EUR', '-11.00 EUR', '-18.40 EUR', '-20.10 EUR']);
+});
+
+test('a CSV that prints the currency as lei is in RON', function () {
+    expect(app(GenericCsvParser::class)->parse("Data;Descriere;Suma;Moneda\n21.02.2026;Chirie;-500,00;Lei")->lines[0]->currency)->toBe('RON');
+});
+
+test('flipping the sign of a recognised line in an unlinked statement opens it again', function () {
+    [$user, $account, $statement] = statementImportSetup(linked: false);
+    $line = statementImportLine($statement, 50);
+    $income = statementImportTransaction($account, '2024-03-10', 50, ['type' => TransactionType::Income]);
+    $line->update(['match_status' => StatementLineStatus::Matched, 'matched_transaction_id' => $income->id]);
+
+    actingAs($user)->post(route('statements.flip-line-sign', [$statement, $line]))->assertRedirect();
+
+    expect($line->refresh())->amount->toBe('-50.00')->match_status->toBe(StatementLineStatus::Unmatched)->matched_transaction_id->toBeNull();
+});

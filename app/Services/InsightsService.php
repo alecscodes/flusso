@@ -13,7 +13,8 @@ use Carbon\CarbonInterface;
  * here from SQL and the existing services (the dashboard's totals, the category
  * spending, the payments, the people balances and the liquidity forecast). Nothing
  * in it comes from a model. A period still running is compared with the same number of days of
- * the previous one, otherwise its first weeks would always look cheap.
+ * the previous one, otherwise its first weeks would always look cheap. What is already booked
+ * for later in the period is in its totals, but not in "so far" and the comparisons.
  *
  * @phpstan-type Change array{amount: float, percent: float|null}
  * @phpstan-type PeriodRange array{start: CarbonImmutable, end: CarbonImmutable}
@@ -81,10 +82,9 @@ class InsightsService
 
         $spending = $this->spendingByCategory($user, $period);
         $previousSpending = $this->spendingByCategory($user, $previous);
-        $topCategories = $this->topCategories(
-            $spending,
-            $figures['period']['is_current'] ? $this->spendingByCategory($user, $figures['compared_range']) : $previousSpending,
-        );
+        $topCategories = $figures['period']['is_current']
+            ? $this->topCategories($spending, $this->spendingByCategory($user, $figures['compared_range']), $this->spendingByCategory($user, $figures['to_date_range']))
+            : $this->topCategories($spending, $previousSpending);
 
         return [
             'period' => $figures['period'],
@@ -108,7 +108,7 @@ class InsightsService
             'payments' => $this->payments($user),
             'people' => $this->people($user),
             'liquidity' => $this->liquidityMention($user),
-            'sentence' => $this->sentence($figures['summary']['expenses'], $figures['expense_change'], $figures['currency'], $topCategories[0]['name'] ?? null, $figures['period']['is_current']),
+            'sentence' => $this->sentence($figures['spent'], $figures['expense_change'], $figures['currency'], $topCategories[0]['name'] ?? null, $figures['period']['is_current']),
         ];
     }
 
@@ -129,7 +129,7 @@ class InsightsService
             'is_estimate' => $figures['is_estimate'],
             'summary' => $figures['summary'],
             'expense_change' => $figures['expense_change'],
-            'sentence' => $this->sentence($figures['summary']['expenses'], $figures['expense_change'], $figures['currency'], $topCategories[0]['name'] ?? null, $figures['period']['is_current']),
+            'sentence' => $this->sentence($figures['spent'], $figures['expense_change'], $figures['currency'], $topCategories[0]['name'] ?? null, $figures['period']['is_current']),
         ];
     }
 
@@ -137,7 +137,7 @@ class InsightsService
      * What the card and the full page share: the period and the one before it (and the part of it
      * that is compared), the primary currency and both summaries.
      *
-     * @return array{range: PeriodRange, previous_range: PeriodRange, compared_range: PeriodRange, period: array{start: string, end: string, is_current: bool}, currency: string, is_estimate: bool, summary: array{income: float, expenses: float, net: float, transaction_count: int}, previous_summary: array{income: float, expenses: float, net: float, transaction_count: int}, expense_change: Change}
+     * @return array{range: PeriodRange, previous_range: PeriodRange, compared_range: PeriodRange, to_date_range: PeriodRange, spent: float, period: array{start: string, end: string, is_current: bool}, currency: string, is_estimate: bool, summary: array{income: float, expenses: float, net: float, transaction_count: int}, previous_summary: array{income: float, expenses: float, net: float, transaction_count: int}, expense_change: Change}
      */
     private function figures(User $user, ?CarbonInterface $anchor = null): array
     {
@@ -151,13 +151,20 @@ class InsightsService
             'end' => $isCurrent && $range['end']->toDateString() !== now()->toDateString() ? $sameDay->min($previousRange['end']) : $previousRange['end'],
         ];
 
+        $toDateRange = ['start' => $range['start'], 'end' => $isCurrent ? CarbonImmutable::now()->endOfDay() : $range['end']];
+
         $summary = $this->transactionService->getTransactionSummaryForPeriod($user, $range['start'], $range['end']);
         $previousSummary = $this->transactionService->getTransactionSummaryForPeriod($user, $comparedRange['start'], $comparedRange['end']);
+        $spent = $isCurrent
+            ? $this->transactionService->getTransactionSummaryForPeriod($user, $toDateRange['start'], $toDateRange['end'])['expenses']
+            : $summary['expenses'];
 
         return [
             'range' => $range,
             'previous_range' => $previousRange,
             'compared_range' => $comparedRange,
+            'to_date_range' => $toDateRange,
+            'spent' => $spent,
             'period' => [
                 'start' => $range['start']->toDateString(),
                 'end' => $range['end']->toDateString(),
@@ -167,7 +174,7 @@ class InsightsService
             'is_estimate' => $this->hasForeignCurrency($user, $range, $currency),
             'summary' => $summary,
             'previous_summary' => $previousSummary,
-            'expense_change' => $this->change($summary['expenses'], $previousSummary['expenses']),
+            'expense_change' => $this->change($spent, $previousSummary['expenses']),
         ];
     }
 
@@ -249,15 +256,16 @@ class InsightsService
     /**
      * @param  array<int, CategorySpend>  $spending
      * @param  array<int, CategorySpend>  $previousSpending
+     * @param  array<int, CategorySpend>|null  $comparedSpending  what is compared with the previous one, when not all of `$spending`
      * @return list<TopCategory>
      */
-    private function topCategories(array $spending, array $previousSpending): array
+    private function topCategories(array $spending, array $previousSpending, ?array $comparedSpending = null): array
     {
         $top = [];
 
         foreach (array_slice($spending, 0, self::TOP_CATEGORIES, true) as $categoryId => $row) {
             $previousTotal = $previousSpending[$categoryId]['total'] ?? 0.0;
-            $change = $this->change($row['total'], $previousTotal);
+            $change = $this->change($comparedSpending === null ? $row['total'] : ($comparedSpending[$categoryId]['total'] ?? 0.0), $previousTotal);
 
             $top[] = [
                 'category_id' => $categoryId,

@@ -71,14 +71,24 @@ class AiManager
 
     /**
      * The key saved in the settings, else the one the deployment sets for the provider in its
-     * environment. That one belongs to the provider itself: it never goes to a custom URL.
+     * environment. That one belongs to the URL of the environment (or the provider's own): it never
+     * goes to another URL. Only "openai-compatible" has no URL of its own, so there it follows the saved one.
      *
      * @param  array{driver: string, url: string|null, api_key: string|null, ...}  $config
      */
     private function apiKey(array $config): ?string
     {
-        if ($config['api_key'] !== null || $config['url'] !== null) {
+        if ($config['api_key'] !== null) {
             return $config['api_key'];
+        }
+
+        $ownUrl = config("ai.providers.{$config['driver']}.url");
+        $hasOwnUrl = is_string($ownUrl) && $ownUrl !== '';
+        $isOwnUrl = $config['url'] === null
+            || ($hasOwnUrl ? rtrim($config['url'], '/') === rtrim($ownUrl, '/') : $config['driver'] === 'openai-compatible');
+
+        if (! $isOwnUrl) {
+            return null;
         }
 
         $fromConfig = config("ai.providers.{$config['driver']}.key");

@@ -18,12 +18,16 @@ namespace App\Services\Statements;
  */
 class PdfLineParser
 {
-    /** Lines made only of these words (and dates, numbers, currencies) are balances and totals, not movements. */
-    private const SUMMARY_START = 'saldo|saldi|sold|soldul|balance|totale|totali|total|totals|opening|closing|riporto|brought forward|carried forward';
+    /** A line starting like this is a balance, whatever follows ("Saldo finale al 31 marzo in euro"). */
+    private const BALANCE_START = 'saldo|saldi|sold|soldul|opening|closing|riporto|brought forward|carried forward|balance (?:brought|carried)';
 
-    private const SUMMARY_WORDS = self::SUMMARY_START.'|brought|carried|forward|iniziale|finale|initial|ini[tțţ]ial|final|contabile|disponibile|liquido|precedente|anterior|available|previous|current|ledger|new|old'
-        .'|movimenti|operazioni|transactions|payments|debits?|credits?|dare|avere|addebiti|accrediti|entrate|uscite|intr[aă]ri|ie[sșş]iri|deposits|withdrawals|money|in|out|rulaj|zi|ziua'
-        .'|conto|corrente|account|cont|periodo|period|al|alla|a|at|on|of|as|del|della|dal|di|il|in|la|de|from|to|per|the|for|e|and|si|[sșş]i|eur|ron|lei|usd|gbp|chf|n|nr|no';
+    /** A line starting like this may be a shop too (TOTAL ENERGIES): it is a total only when all its words are among these. */
+    private const TOTAL_START = 'balance|totale|totali|total|totals';
+
+    private const TOTAL_WORDS = self::BALANCE_START.'|'.self::TOTAL_START.'|brought|carried|forward|final[ei]?|initial|ini[tțţ]ial|contabile|disponibile|available|previous|current|ledger|new|old|attuale'
+        .'|movimenti|operazioni|commissioni|transactions|payments|fees|interests?|debits?|credits?|dare|avere|addebiti|accrediti|entrate|uscite|intr[aă]ri|ie[sșş]iri|deposits|withdrawals|money|in|out|rulaj|zi|ziua'
+        .'|(?:gen|jan|ian|feb|mar|apr|mag|may|mai|giu|jun|iun|lug|jul|iul|ago|aug|set|sep|ott|oct|nov|noi|dic|dec)\p{L}*'
+        .'|conto|corrente|account|cont|periodo|period|data|date|al|alla|a|at|on|of|as|del|della|dal|di|il|in|la|de|from|to|per|the|for|e|and|si|[sșş]i|euro?|ron|lei|usd|gbp|chf|n|nr|no';
 
     /** Column header words, in English, Italian and Romanian (regex fragments, need the /iu flags). */
     private const DEBIT_WORDS = 'debit|debits|dare|addebiti|addebito|uscite|ie[sșş]iri|withdrawals?|money out';
@@ -38,16 +42,16 @@ class PdfLineParser
     /** How much closer the best column must be than the next one for the choice to be certain. */
     private const MIN_COLUMN_MARGIN = 3;
 
-    private const CURRENCY_SYMBOLS = ['€' => 'EUR', '$' => 'USD', '£' => 'GBP', 'LEI' => 'RON'];
-
     public function parse(string $text): ?ParseResult
     {
         $rows = [];
         $markers = null;
+        $rawLines = preg_split('/\R/u', $text) ?: [];
+        $booked = $this->bookedCurrency($rawLines);
 
-        foreach (preg_split('/\R/u', $text) ?: [] as $rawLine) {
+        foreach ($rawLines as $rawLine) {
             $markers = $this->headerMarkers($rawLine) ?? $markers;
-            $row = $this->row(rtrim($rawLine), $markers);
+            $row = $this->row(rtrim($rawLine), $markers, $booked);
 
             if ($row !== null) {
                 $rows[] = $row;
@@ -105,9 +109,10 @@ class PdfLineParser
      * A dated line with a description and an amount, with where the amount sits in the line.
      *
      * @param  list<Marker>|null  $markers
+     * @param  string|null  $booked  the currency of the statement's account, when it can be told
      * @return Row|null
      */
-    private function row(string $line, ?array $markers): ?array
+    private function row(string $line, ?array $markers, ?string $booked = null): ?array
     {
         $date = Normalizer::DATE_PATTERN;
         $amount = Normalizer::AMOUNT_PATTERN;
@@ -131,9 +136,10 @@ class PdfLineParser
             return null;
         }
 
-        // Two currencies on one line are what was paid abroad and what was booked: the booked one counts.
+        // Two currencies on one line are what was paid abroad and what was booked: the booked one
+        // counts, which is the statement's own currency, else the last one printed.
         if (count($amounts) === 2 && $amounts[0]['currency'] !== null && $amounts[1]['currency'] !== null && $amounts[0]['currency'] !== $amounts[1]['currency']) {
-            array_shift($amounts);
+            $amounts = [$amounts[0]['currency'] === $booked ? $amounts[0] : $amounts[1]];
         }
 
         $start = mb_strlen(substr($line, 0, $amounts[0]['offset']));
@@ -151,13 +157,45 @@ class PdfLineParser
     }
 
     /**
+     * The currency printed on the most dated lines, or null when none or several come first: a line
+     * paid abroad also shows the booked amount, so the account's own currency is on every line.
+     *
+     * @param  array<int, string>  $lines
+     */
+    private function bookedCurrency(array $lines): ?string
+    {
+        $counts = [];
+
+        foreach ($lines as $line) {
+            if (preg_match('/^\s*(?:'.Normalizer::DATE_PATTERN.')/iu', $line) !== 1) {
+                continue;
+            }
+
+            preg_match_all('/('.Normalizer::AMOUNT_PATTERN.')(?:\s?(EUR|RON|LEI|USD|GBP|CHF|€|\$|£)(?!\p{L}))?/iu', $line, $found, PREG_SET_ORDER);
+
+            foreach (array_unique(array_filter(array_map(fn (array $match) => $this->currencyOf($match[1], $match[2] ?? ''), $found))) as $currency) {
+                $counts[$currency] = ($counts[$currency] ?? 0) + 1;
+            }
+        }
+
+        if ($counts === []) {
+            return null;
+        }
+
+        $top = array_keys($counts, max($counts), true);
+
+        return count($top) === 1 ? (string) $top[0] : null;
+    }
+
+    /**
      * Whether the description is that of a balance or total line ("Saldo iniziale al 01/03"), and
      * not a payment to somebody whose name starts like one ("TOTAL ENERGIES ROMA").
      */
     private function isSummary(string $description): bool
     {
-        return preg_match('/^(?:'.self::SUMMARY_START.')(?!\p{L})/iu', $description) === 1
-            && preg_match('/^(?:(?:'.self::SUMMARY_WORDS.')(?!\p{L})|[^\p{L}])+$/iu', $description) === 1;
+        return preg_match('/^(?:'.self::BALANCE_START.')(?!\p{L})/iu', $description) === 1
+            || (preg_match('/^(?:'.self::TOTAL_START.')(?!\p{L})/iu', $description) === 1
+                && preg_match('/^(?:(?:'.self::TOTAL_WORDS.')(?!\p{L})|[^\p{L}])+$/iu', $description) === 1);
     }
 
     /**
@@ -171,7 +209,7 @@ class PdfLineParser
             $code = $symbol[0];
         }
 
-        return $code === '' ? null : (self::CURRENCY_SYMBOLS[$code] ?? $code);
+        return $code === '' ? null : Normalizer::currency($code);
     }
 
     /**

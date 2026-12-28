@@ -90,15 +90,23 @@ class TransactionCleanupController extends Controller
 
         foreach ([TransactionType::Expense, TransactionType::Income] as $type) {
             $history = $this->suggestionService->history($user, $type);
+            $remembered = [];
 
             // Every row is looked at (newest first), so rows without a suggestion never hide older ones that have one.
             $user->transactions()
                 ->uncategorized()
                 ->where('type', $type->value)
                 ->with('user')
-                ->chunkByIdDesc(self::APPLY_ALL_LIMIT, function (Collection $transactions) use ($history, &$applied): bool {
+                ->chunkByIdDesc(self::APPLY_ALL_LIMIT, function (Collection $transactions) use ($history, &$remembered, &$applied): bool {
                     foreach ($transactions as $transaction) {
-                        $suggestion = $this->suggestionService->fromHistory($history, $transaction->description);
+                        $key = 'd:'.$transaction->description;
+
+                        // The same description gets the same answer: look it up once.
+                        if (! array_key_exists($key, $remembered)) {
+                            $remembered[$key] = $this->suggestionService->fromHistory($history, $transaction->description);
+                        }
+
+                        $suggestion = $remembered[$key];
 
                         if ($suggestion === null) {
                             continue;

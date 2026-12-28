@@ -69,6 +69,17 @@ final class Normalizer
     }
 
     /**
+     * The ISO code of a printed currency ("lei", "€", "eur"), or null when it is none.
+     */
+    public static function currency(string $value): ?string
+    {
+        $code = mb_strtoupper(trim($value));
+        $code = ['€' => 'EUR', '$' => 'USD', '£' => 'GBP', 'LEI' => 'RON', 'EURO' => 'EUR'][$code] ?? $code;
+
+        return preg_match('/^[A-Z]{3}$/', $code) === 1 ? $code : null;
+    }
+
+    /**
      * Every kind of minus sign turned into a plain "-", before anything else is stripped from a number.
      */
     public static function unifyMinus(string $value): string

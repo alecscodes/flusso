@@ -471,3 +471,20 @@ test('the model output is stripped of tags, capped and never empty', function ()
     InsightsNarrator::fake([['summary' => str_repeat('word ', 300)]]);
     expect(mb_strlen($narration->narrate($user, $insights)['text']))->toBeLessThanOrEqual(600);
 });
+
+test('what is already booked for later in the period is not compared with the days so far', function () {
+    [$user, $account] = insightsSetup();
+    $rent = insightsCategory($user, 'Rent');
+    $this->travelTo('2026-11-05 12:00:00');
+    insightsBook($user, $account, 'expense', 100, '2026-10-02', $rent);
+    insightsBook($user, $account, 'expense', 800, '2026-10-28', $rent);
+    insightsBook($user, $account, 'expense', 100, '2026-11-02', $rent);
+    insightsBook($user, $account, 'expense', 800, '2026-11-28', $rent);
+
+    $insights = app(InsightsService::class)->forPeriod($user);
+
+    expect($insights['summary']['expenses'])->toEqual(900)
+        ->and($insights['expense_change'])->toBe(['amount' => 0.0, 'percent' => 0.0])
+        ->and($insights['top_categories'][0])->toMatchArray(['total' => 900.0, 'change_amount' => 0.0])
+        ->and($insights['sentence'])->toBe('You spent 100.00 EUR so far, mostly on Rent.');
+});

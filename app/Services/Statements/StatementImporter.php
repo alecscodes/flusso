@@ -11,6 +11,7 @@ use App\Models\StatementLine;
 use App\Models\User;
 use App\Services\CategorySuggestionService;
 use App\Services\TransactionService;
+use Closure;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -67,9 +68,8 @@ class StatementImporter
                 ->mapWithKeys(fn (Category $category) => [$category->id => $category->type->value])
                 ->all();
 
-            $suggested = $allUnmatched
-                ? $this->suggestCategories($user, $lines->filter(fn (StatementLine $line) => ! isset($choices[$line->id])))
-                : [];
+            // Looked up only for the lines about to be imported: a long statement has thousands of open ones.
+            $suggest = $this->categorySuggester($user);
 
             $result = ['imported' => 0, 'already_in_app' => 0, 'refused' => [], 'remaining' => 0];
 
@@ -110,7 +110,11 @@ class StatementImporter
                     continue;
                 }
 
-                $categoryId = array_key_exists('category_id', $choice) ? $choice['category_id'] : ($suggested[$line->id] ?? null);
+                $categoryId = match (true) {
+                    array_key_exists('category_id', $choice) => $choice['category_id'],
+                    $allUnmatched && $choice === [] => $suggest($line),
+                    default => null,
+                };
 
                 if ($type === null) {
                     $result['refused'][] = ['line_id' => $line->id, 'reason' => 'A line of 0.00 is not a transaction.'];
@@ -159,15 +163,33 @@ class StatementImporter
      */
     public function suggestCategories(User $user, iterable $lines): array
     {
-        $history = [];
+        $suggest = $this->categorySuggester($user);
         $suggested = [];
-        $remembered = [];
 
         foreach ($lines as $line) {
+            $categoryId = $suggest($line);
+
+            if ($categoryId !== null) {
+                $suggested[$line->id] = $categoryId;
+            }
+        }
+
+        return $suggested;
+    }
+
+    /**
+     * @return Closure(StatementLine): (int|null)
+     */
+    private function categorySuggester(User $user): Closure
+    {
+        $history = [];
+        $remembered = [];
+
+        return function (StatementLine $line) use ($user, &$history, &$remembered): ?int {
             $type = $this->typeFor($line);
 
             if ($type === null) {
-                continue;
+                return null;
             }
 
             // The same description gets the same answer: look it up once per request.
@@ -178,14 +200,8 @@ class StatementImporter
                 $remembered[$key] = $this->categorySuggestions->fromHistory($history[$type->value], $line->description);
             }
 
-            $match = $remembered[$key];
-
-            if ($match !== null) {
-                $suggested[$line->id] = $match['category_id'];
-            }
-        }
-
-        return $suggested;
+            return $remembered[$key]['category_id'] ?? null;
+        };
     }
 
     /**

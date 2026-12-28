@@ -20,6 +20,14 @@ use Illuminate\Support\Facades\DB;
  */
 class StatementImportController extends Controller
 {
+    /** With the other sign a line no longer fits the transaction it matched, so it is open again. */
+    private const FLIPPED = [
+        'sign_uncertain' => false,
+        'sign_reviewed' => true,
+        'match_status' => StatementLineStatus::Unmatched->value,
+        'matched_transaction_id' => null,
+    ];
+
     public function __construct(
         private readonly StatementImporter $importer,
         private readonly StatementMatcher $matcher,
@@ -92,7 +100,7 @@ class StatementImportController extends Controller
             ->where('user_id', $request->user()->id)
             ->whereIn('match_status', [StatementLineStatus::Unmatched->value, StatementLineStatus::Matched->value])
             ->where('amount', '!=', 0)
-            ->update(['amount' => DB::raw('-amount'), 'sign_uncertain' => false, 'sign_reviewed' => true]);
+            ->update(self::FLIPPED + ['amount' => DB::raw('-amount')]);
 
         if ($flipped === 1) {
             $this->matcher->match($statement);
@@ -143,7 +151,7 @@ class StatementImportController extends Controller
     {
         $flipped = $this->uncertainLines($statement)
             ->where('amount', '!=', 0)
-            ->update(['amount' => DB::raw('-amount'), 'sign_uncertain' => false, 'sign_reviewed' => true]);
+            ->update(self::FLIPPED + ['amount' => DB::raw('-amount')]);
 
         $this->matcher->match($statement);
 

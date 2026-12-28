@@ -159,4 +159,12 @@ test('the key of the environment is only used with the provider itself, never wi
 
     $settings->save(aiPayload(['driver' => 'openai', 'url' => 'https://proxy.example/v1']));
     expect($manager->isEnabled())->toBeFalse();
+
+    config(['ai.providers.openai.url' => 'https://api.openai.example/v1']);
+    $settings->save(aiPayload(['driver' => 'openai', 'url' => 'https://api.openai.example/v1/']));
+    expect($manager->isEnabled())->toBeTrue();
+
+    config(['ai.providers.openai-compatible' => ['driver' => 'openai-compatible', 'url' => null, 'key' => 'gateway-key']]);
+    $settings->save(aiPayload(['driver' => 'openai-compatible', 'url' => 'https://gateway.example/v1']));
+    expect((fn () => $this->apiKey($this->settings->all()))->call($manager))->toBe('gateway-key');
 });

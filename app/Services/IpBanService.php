@@ -64,6 +64,14 @@ class IpBanService
             Cache::forget("banned_ip_{$ip}");
         }
 
+        // Banning a proxy locks everybody out: say how to tell the app about it.
+        if ($request->server('HTTP_X_FORWARDED_FOR') !== null && in_array((string) $request->server('REMOTE_ADDR'), $allIps, true)) {
+            Log::warning('The banned IP sent forwarded headers. If it is your own reverse proxy, add it to TRUSTED_PROXIES and unban it.', [
+                'category' => 'security',
+                'ip' => $request->server('REMOTE_ADDR'),
+            ]);
+        }
+
         Log::warning('IP banned', [
             'category' => 'security',
             'ips' => $allIps,

@@ -156,13 +156,13 @@ class GenericCsvParser
                 }
             }
 
-            $currency = $columns['currency'] !== null ? strtoupper($row[$columns['currency']] ?? '') : '';
+            $currency = $columns['currency'] !== null ? Normalizer::currency($row[$columns['currency']] ?? '') : null;
 
             $lines[] = new ParsedLine(
                 $date,
                 mb_substr(implode(' - ', $parts), 0, 500),
                 $amount,
-                preg_match('/^[A-Z]{3}$/', $currency) === 1 ? $currency : null,
+                $currency,
                 implode(' | ', $row),
                 'csv',
                 $uncertain,
