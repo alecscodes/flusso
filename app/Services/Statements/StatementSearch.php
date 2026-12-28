@@ -93,7 +93,7 @@ class StatementSearch
         }
 
         $statements = $query
-            ->with('account:id,name')
+            ->with('account:id,name,currency')
             ->orderByDesc('period_end')
             ->orderByDesc('id')
             ->limit(self::MAX_STATEMENTS + 1)
@@ -120,7 +120,7 @@ class StatementSearch
                     'id' => $line->id,
                     'posted_on' => $line->posted_on->toDateString(),
                     'amount' => $line->amount,
-                    'currency' => $line->currency,
+                    'currency' => $line->currency ?? $statement->account?->currency,
                     'description' => self::highlight($line->description, $terms),
                     'match_status' => $line->match_status->value,
                 ], $lines),

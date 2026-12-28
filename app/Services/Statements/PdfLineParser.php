@@ -18,7 +18,12 @@ namespace App\Services\Statements;
  */
 class PdfLineParser
 {
-    private const SUMMARY_LINE = '/^(saldo|balance|totale|total|opening|closing|riporto|brought forward|carried forward)\b/iu';
+    /** Lines made only of these words (and dates, numbers, currencies) are balances and totals, not movements. */
+    private const SUMMARY_START = 'saldo|saldi|sold|soldul|balance|totale|totali|total|totals|opening|closing|riporto|brought forward|carried forward';
+
+    private const SUMMARY_WORDS = self::SUMMARY_START.'|brought|carried|forward|iniziale|finale|initial|ini[tțţ]ial|final|contabile|disponibile|liquido|precedente|anterior|available|previous|current|ledger|new|old'
+        .'|movimenti|operazioni|transactions|payments|debits?|credits?|dare|avere|addebiti|accrediti|entrate|uscite|intr[aă]ri|ie[sșş]iri|deposits|withdrawals|money|in|out|rulaj|zi|ziua'
+        .'|conto|corrente|account|cont|periodo|period|al|alla|a|at|on|of|as|del|della|dal|di|il|in|la|de|from|to|per|the|for|e|and|si|[sșş]i|eur|ron|lei|usd|gbp|chf|n|nr|no';
 
     /** Column header words, in English, Italian and Romanian (regex fragments, need the /iu flags). */
     private const DEBIT_WORDS = 'debit|debits|dare|addebiti|addebito|uscite|ie[sșş]iri|withdrawals?|money out';
@@ -122,7 +127,7 @@ class PdfLineParser
 
         $description = trim((string) preg_replace('/\s+/u', ' ', $rest));
 
-        if ($amounts === [] || preg_match('/\p{L}/u', $description) !== 1 || preg_match(self::SUMMARY_LINE, $description) === 1) {
+        if ($amounts === [] || preg_match('/\p{L}/u', $description) !== 1 || $this->isSummary($description)) {
             return null;
         }
 
@@ -143,6 +148,16 @@ class PdfLineParser
             'line' => trim((string) preg_replace('/\s+/u', ' ', $line)),
             'markers' => $markers,
         ];
+    }
+
+    /**
+     * Whether the description is that of a balance or total line ("Saldo iniziale al 01/03"), and
+     * not a payment to somebody whose name starts like one ("TOTAL ENERGIES ROMA").
+     */
+    private function isSummary(string $description): bool
+    {
+        return preg_match('/^(?:'.self::SUMMARY_START.')(?!\p{L})/iu', $description) === 1
+            && preg_match('/^(?:(?:'.self::SUMMARY_WORDS.')(?!\p{L})|[^\p{L}])+$/iu', $description) === 1;
     }
 
     /**

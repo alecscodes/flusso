@@ -559,3 +559,23 @@ test('one user cannot have two dismissals for the same merchant', function () {
     expect(fn () => DismissedRecurringSuggestion::factory()->create(['user_id' => $user->id, 'normalized_key' => 'cursor']))
         ->toThrow(QueryException::class);
 });
+
+test('a new price keeps being suggested on its later charges', function (array $amounts, bool $suggested) {
+    [$user, $account, $category] = subscriptionsSetup();
+    $dates = array_slice(['2026-01-05', '2026-02-05', '2026-03-05', '2026-04-05', '2026-05-05', '2026-06-05'], -count($amounts));
+    subscriptionsCharge($user, $account, $category, 'Hosting', $amounts, $dates);
+
+    $suggestions = subscriptionsFor($user);
+
+    expect($suggestions)->toHaveCount($suggested ? 1 : 0);
+
+    if ($suggested) {
+        expect($suggestions[0])->price_jumped->toBeFalse()->amount->toBe(number_format(end($amounts), 2, '.', ''));
+    }
+})->with([
+    'much higher, second charge' => [[2, 2, 2, 20, 20], true],
+    'a bit higher, second charge' => [[10, 10, 13, 13], false],
+    'a bit higher, third charge' => [[10, 10, 13, 13, 13], true],
+    'never steady before' => [[2, 9, 30, 30], false],
+    'different every time' => [[10, 14, 20, 28], false],
+]);

@@ -92,9 +92,9 @@ class LiquidityService
 
         $sentence = match (true) {
             $row['due_total'] > 0 && $row['shortfall'] > 0 => "{$head}, you need {$money($row['due_total'])} by {$neededBy}, you are short {$money($row['shortfall'])}",
-            $row['due_total'] > 0 && $row['alert_threshold'] !== null => "{$head}, after {$money($row['due_total'])} due by {$neededBy} it drops to {$money($row['balance_after'])}, at or below your {$money($row['alert_threshold'])} alert threshold",
+            $row['due_total'] > 0 && $row['threshold_crossed_on'] !== null => "{$head}, after {$money($row['due_total'])} due by {$neededBy} it drops to {$money($row['balance_after'])}, at or below your {$money($row['alert_threshold'])} alert threshold",
             $row['balance'] < 0 => "{$head}, the account is overdrawn",
-            $row['alert_threshold'] !== null => "{$head}, at or below your {$money($row['alert_threshold'])} alert threshold",
+            $row['threshold_crossed_on'] !== null => "{$head}, at or below your {$money($row['alert_threshold'])} alert threshold",
             default => $head,
         };
 

@@ -148,3 +148,15 @@ test('a stored key never follows a change of provider or URL', function (array $
     'another URL' => [['url' => 'https://two.example/v1'], null],
     'another provider with its own key' => [['driver' => 'openai', 'url' => null, 'api_key' => 'secret-two'], 'secret-two'],
 ]);
+
+test('the key of the environment is only used with the provider itself, never with a custom URL', function () {
+    config(['ai.providers.openai.key' => 'env-key']);
+    $settings = app(AiSettings::class);
+    $manager = app(AiManager::class);
+
+    $settings->save(aiPayload(['driver' => 'openai', 'url' => null]));
+    expect($manager->isEnabled())->toBeTrue();
+
+    $settings->save(aiPayload(['driver' => 'openai', 'url' => 'https://proxy.example/v1']));
+    expect($manager->isEnabled())->toBeFalse();
+});

@@ -142,7 +142,7 @@ async function runScan() {
 const proposal = ref<Proposal | null>(null);
 const lines = ref<Line[]>([]);
 const description = ref('');
-// Amounts the owner typed over the computed ones, by category ('' = none).
+// Amounts the owner typed over the computed ones, by group (see `editKey`).
 const edited = reactive<Record<string, string>>({});
 const adjustTo = ref('');
 
@@ -194,14 +194,20 @@ const totalCategory = computed({
     },
 });
 
+// A total scan is one amount, whatever its category; a split one has an amount per category.
+function editKey(categoryId: string): string {
+    return isSplit.value ? categoryId : 'total';
+}
+
 function startReview(result: Proposal) {
+    // Scanning again keeps the account that was picked.
+    const accountId = form.account_id || props.accounts[0]?.id.toString();
     const known = new Set(expenseCategories.value.map((c) => c.id));
     const toCategory = (id: number | null) =>
         id !== null && known.has(id) ? id.toString() : '';
 
     proposal.value = result;
     description.value = result.merchant ?? '';
-    adjustTo.value = '';
     lines.value =
         result.mode === 'split'
             ? result.lines.map((line) => ({
@@ -221,11 +227,11 @@ function startReview(result: Proposal) {
 
     form.reset();
     form.clearErrors();
-    form.account_id =
-        form.account_id || (props.accounts[0]?.id.toString() ?? '');
+    form.account_id = accountId ?? '';
     form.date = result.date ?? toInputFormat(new Date());
     form.token = result.token;
     clearEdits();
+    adjustTo.value = groups.value[0]?.category_id ?? '';
     step.value = 'review';
 }
 
@@ -234,7 +240,20 @@ function clearEdits() {
 }
 
 // Moving a line to another category makes any typed group amount stale.
-watch(lines, clearEdits, { deep: true });
+watch(
+    lines,
+    () => {
+        if (isSplit.value) {
+            clearEdits();
+        }
+
+        // The group picked for the difference may be gone after regrouping.
+        if (!groups.value.some((g) => g.category_id === adjustTo.value)) {
+            adjustTo.value = groups.value[0]?.category_id ?? '';
+        }
+    },
+    { deep: true },
+);
 
 /** The same rule as the server: to the cent, or up to the next whole unit. */
 function applyMode(cents: number): number {
@@ -257,7 +276,8 @@ const groups = computed(() => {
         name:
             expenseCategories.value.find((c) => c.id.toString() === category_id)
                 ?.name ?? 'No category',
-        amount: edited[category_id] ?? (applyMode(cents) / 100).toFixed(2),
+        amount:
+            edited[editKey(category_id)] ?? (applyMode(cents) / 100).toFixed(2),
     }));
 });
 
@@ -281,16 +301,10 @@ const groupOptions = computed(() =>
 );
 
 function addAdjustment() {
-    const target = adjustTo.value || groups.value[0]?.category_id;
-
-    if (target === undefined) {
-        return;
-    }
-
     lines.value.push({
         description: 'Adjustment',
         cents: differenceCents.value,
-        category_id: target,
+        category_id: adjustTo.value,
         adjustment: true,
     });
 }
@@ -575,7 +589,7 @@ watch(
                         inputmode="decimal"
                         :aria-label="`Amount for ${group.name}`"
                         @update:model-value="
-                            edited[group.category_id] = String($event)
+                            edited[editKey(group.category_id)] = String($event)
                         "
                     />
                 </div>

@@ -347,3 +347,16 @@ test('a payment that becomes due and then overdue does not repeat its alert', fu
         expect($service->notifyUser($user))->toBe(0);
     }
 });
+
+test('an account at risk only for a missing rate is not said to be below its threshold', function () {
+    $user = User::factory()->create();
+    $account = Account::factory()->create(['user_id' => $user->id, 'name' => 'Main', 'currency' => 'RON', 'balance' => 5000, 'alert_threshold' => 100]);
+    $payment = liquidityPayment($account, 10, '2026-11-10');
+    $payment->forceFill(['currency' => 'EUR'])->save();
+    $this->mock(CurrencyService::class)->shouldReceive('convert')->andReturn(null);
+
+    $service = app(LiquidityService::class);
+    $row = $service->atRisk($user)->first();
+
+    expect($service->describe($row))->toBe('Main: 5000 RON. 1 payment in EUR could not be converted: add a rate or check it');
+});

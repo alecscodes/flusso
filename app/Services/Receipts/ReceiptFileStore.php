@@ -6,6 +6,7 @@ use App\Models\User;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use RuntimeException;
 
 /**
  * Where a scanned receipt waits between the scan and the owner's confirmation.
@@ -33,7 +34,8 @@ class ReceiptFileStore
 
         $token = Str::uuid()->toString().'.'.$extension;
 
-        Storage::disk('local')->putFileAs($this->folder($user), $file, $token);
+        $stored = Storage::disk('local')->putFileAs($this->folder($user), $file, $token);
+        throw_if($stored === false, RuntimeException::class, 'The receipt could not be stored.');
 
         return $token;
     }

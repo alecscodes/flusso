@@ -7,6 +7,7 @@ use App\Models\Transaction;
 use App\Models\TransactionFile;
 use App\Models\User;
 use App\Services\Ai\AiSettings;
+use App\Services\FileUploadService;
 use App\Services\Receipts\ReceiptFileStore;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
@@ -278,4 +279,18 @@ test('the transactions page tells the dialog whether receipt scanning is availab
 
     actingAs($user)->get(route('transactions.index'))
         ->assertInertia(fn ($page) => $page->where('receiptScanEnabled', true));
+});
+
+test('a copy that fails is an error, never a transaction with a missing file', function () {
+    $disk = Mockery::mock(Storage::disk('local'));
+    $disk->shouldReceive('copy')->andReturnFalse();
+    Storage::set('local', $disk);
+    $user = User::factory()->create();
+    $transaction = Transaction::factory()->create([
+        'user_id' => $user->id, 'account_id' => Account::factory()->create(['user_id' => $user->id])->id,
+    ]);
+
+    expect(fn () => app(FileUploadService::class)->attachStoredCopy($transaction, 'receipt-uploads/x.jpg', 'x.jpg'))
+        ->toThrow(RuntimeException::class);
+    expect($transaction->files()->count())->toBe(0);
 });

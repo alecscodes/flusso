@@ -87,7 +87,7 @@ test('the period starts on the reset day and ends the day before the next one', 
     expect($insights['period'])->toBe(['start' => '2026-10-15', 'end' => '2026-11-14', 'is_current' => true])
         ->and($insights['previous_period'])->toBe(['start' => '2026-09-15', 'end' => '2026-10-14'])
         ->and($insights['summary']['expenses'])->toEqual(110)
-        ->and($insights['previous_summary']['expenses'])->toEqual(1)
+        ->and($insights['previous_summary']['expenses'])->toEqual(0) // the 14th of October is still to come by this day
         ->and($insights['navigation'])->toBe(['previous' => '2026-09-15', 'next' => null]);
 
     $later = app(InsightsService::class)->forPeriod($user, now()->setDate(2026, 11, 20));
@@ -116,7 +116,34 @@ test('without a reset date the period is the calendar month', function () {
         ->and($insights['period']['end'])->toBe('2026-11-30')
         ->and($insights['previous_period'])->toBe(['start' => '2026-10-01', 'end' => '2026-10-31'])
         ->and($insights['summary']['expenses'])->toEqual(50)
-        ->and($insights['previous_summary']['expenses'])->toEqual(5);
+        ->and($insights['previous_summary']['expenses'])->toEqual(0)
+        ->and(app(InsightsService::class)->forPeriod($user, now()->setDate(2026, 12, 1))['previous_summary']['expenses'])->toEqual(50);
+});
+
+test('a running period is compared with the same days of the previous one', function () {
+    [$user, $account] = insightsSetup();
+    $food = insightsCategory($user, 'Food');
+    $this->travelTo('2026-11-03 12:00:00');
+    insightsBook($user, $account, 'expense', 100, '2026-10-03', $food);
+    insightsBook($user, $account, 'expense', 900, '2026-10-04', $food);
+    insightsBook($user, $account, 'expense', 110, '2026-11-02', $food);
+
+    $service = app(InsightsService::class);
+    $insights = $service->forPeriod($user);
+
+    expect($insights['compared_until'])->toBe('2026-10-03')
+        ->and($insights['expense_change'])->toBe(['amount' => 10.0, 'percent' => 10.0])
+        ->and($insights['top_categories'][0]['previous_total'])->toBe(100.0)
+        ->and($insights['sentence'])->toBe('You spent 110.00 EUR so far, 10% more than by this day last period, mostly on Food.');
+
+    $this->travelTo('2026-11-30 12:00:00'); // the last day: the whole period counts
+
+    expect($service->forPeriod($user)['compared_until'])->toBe('2026-10-31');
+
+    $this->travelTo('2026-12-05 12:00:00');
+
+    expect($service->forPeriod($user, now()->setDate(2026, 11, 5))['sentence'])
+        ->toBe('You spent 110.00 EUR, 89% less than last period, mostly on Food.');
 });
 
 test('the totals are the dashboard totals', function () {
@@ -142,8 +169,9 @@ test('categories are compared with the previous period', function () {
     insightsBook($user, $account, 'expense', 100, '2026-10-10', $food);
     insightsBook($user, $account, 'expense', 200, '2026-11-10', $food);
     insightsBook($user, $account, 'expense', 40, '2026-11-11', $fun);
+    $this->travelTo('2026-12-02 12:00:00');
 
-    $insights = app(InsightsService::class)->forPeriod($user);
+    $insights = app(InsightsService::class)->forPeriod($user, now()->setDate(2026, 11, 15));
 
     expect($insights['expense_change'])->toBe(['amount' => 140.0, 'percent' => 140.0])
         ->and($insights['top_categories'][0])->toMatchArray([

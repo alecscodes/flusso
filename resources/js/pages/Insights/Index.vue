@@ -21,6 +21,7 @@ import {
     Sparkles,
     TrendingUp,
 } from '@lucide/vue';
+import { computed } from 'vue';
 
 interface Props {
     insights: Insights;
@@ -53,6 +54,13 @@ function changeClass(amount: number): string {
         ? 'text-rose-600 dark:text-rose-400'
         : 'text-emerald-600 dark:text-emerald-400';
 }
+
+// A running period is compared with the same days of the one before it.
+const previousLabel = computed(() =>
+    props.insights.period.is_current
+        ? 'by this day last period'
+        : 'last period',
+);
 
 const money = (amount: number, currency = props.insights.currency) =>
     formatCurrency(amount, currency);
@@ -135,7 +143,7 @@ const money = (amount: number, currency = props.insights.currency) =>
             <StatCard
                 title="Expenses"
                 :value="money(insights.summary.expenses)"
-                :subtitle="`${insights.summary.transaction_count} transactions · previous ${money(insights.previous_summary.expenses)}`"
+                :subtitle="`${insights.summary.transaction_count} transactions · ${previousLabel}: ${money(insights.previous_summary.expenses)}`"
                 :icon="ArrowUpRight"
                 trend="down"
             />
@@ -197,7 +205,7 @@ const money = (amount: number, currency = props.insights.currency) =>
                                 >
                                     {{ percent(category.change_percent) }}
                                     ({{ money(category.change_amount) }}) vs
-                                    last period
+                                    {{ previousLabel }}
                                 </p>
                             </div>
                         </li>

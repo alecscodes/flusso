@@ -199,10 +199,7 @@ class RecurringSuggestionService
         $previous = $amounts[$count - 2];
         $priceJumped = $previous > 0 && $latest >= self::PRICE_JUMP_FACTOR * $previous;
 
-        // A renewal at a much higher price (the 2 EUR first year, then 20) is the very case to surface.
-        $steady = $priceJumped ? array_slice($amounts, 0, $count - 1) : $amounts;
-
-        if (min($steady) <= 0 || max($steady) - min($steady) > self::AMOUNT_TOLERANCE * min($steady)) {
+        if (! $this->isSteady($amounts, $priceJumped)) {
             return null;
         }
 
@@ -231,6 +228,33 @@ class RecurringSuggestionService
             'next_expected' => $nextExpected->toDateString(),
             'price_jumped' => $priceJumped,
         ];
+    }
+
+    /**
+     * Whether the amounts are one price, or an old price followed by a new one. A much higher price
+     * (the 2 EUR first year, then 20) is the very case to surface and counts from its first charge;
+     * any other new price has to be charged at least three times.
+     *
+     * @param  array<int, float>  $amounts  oldest first
+     */
+    private function isSteady(array $amounts, bool $priceJumped): bool
+    {
+        $isOnePrice = fn (array $prices): bool => $prices === []
+            || (min($prices) > 0 && max($prices) - min($prices) <= self::AMOUNT_TOLERANCE * min($prices));
+
+        $changedAt = count($amounts) - 1;
+
+        while ($changedAt > 0 && $isOnePrice(array_slice($amounts, $changedAt - 1))) {
+            $changedAt--;
+        }
+
+        if ($changedAt === 0) {
+            return $isOnePrice($amounts);
+        }
+
+        $isMuchHigher = $priceJumped || $amounts[$changedAt] >= self::PRICE_JUMP_FACTOR * $amounts[$changedAt - 1];
+
+        return ($isMuchHigher || count($amounts) - $changedAt >= 3) && $isOnePrice(array_slice($amounts, 0, $changedAt));
     }
 
     /**

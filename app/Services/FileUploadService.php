@@ -8,6 +8,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use RuntimeException;
 use Throwable;
 
 class FileUploadService
@@ -27,9 +28,7 @@ class FileUploadService
 
             $path = $file->store('transaction-files', 'local');
 
-            if (! $path) {
-                continue;
-            }
+            throw_unless(is_string($path), RuntimeException::class, 'The attachment could not be stored.');
 
             $uploadedFiles->push($transaction->files()->create([
                 'filename' => basename($path),
@@ -52,7 +51,7 @@ class FileUploadService
         $disk = Storage::disk('local');
         $path = 'transaction-files/'.Str::uuid()->toString().'.'.pathinfo($sourcePath, PATHINFO_EXTENSION);
 
-        $disk->copy($sourcePath, $path);
+        throw_unless($disk->copy($sourcePath, $path), RuntimeException::class, 'The attachment could not be copied.');
 
         try {
             return $transaction->files()->create([

@@ -326,6 +326,7 @@ export interface InsightsPerson {
 
 export interface Insights extends InsightsCard {
     previous_period: Period;
+    compared_until: string;
     navigation: { previous: string; next: string | null };
     previous_summary: InsightsSummary;
     top_categories: InsightsTopCategory[];

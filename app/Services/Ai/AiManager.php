@@ -37,7 +37,7 @@ class AiManager
             return false;
         }
 
-        if (! in_array($config['driver'], self::KEYLESS_DRIVERS, true) && $this->apiKey($config['driver'], $config['api_key']) === null) {
+        if (! in_array($config['driver'], self::KEYLESS_DRIVERS, true) && $this->apiKey($config) === null) {
             return false;
         }
 
@@ -63,22 +63,25 @@ class AiManager
         return Ai::build([
             ...$base,
             'driver' => $config['driver'],
-            'key' => $this->apiKey($config['driver'], $config['api_key']) ?? '',
+            'key' => $this->apiKey($config) ?? '',
             ...($config['url'] !== null ? ['url' => $config['url']] : []),
             'models' => ['text' => ['default' => $config['model']]],
         ]);
     }
 
     /**
-     * The key saved in the settings, else the one the deployment sets for the provider in its environment.
+     * The key saved in the settings, else the one the deployment sets for the provider in its
+     * environment. That one belongs to the provider itself: it never goes to a custom URL.
+     *
+     * @param  array{driver: string, url: string|null, api_key: string|null, ...}  $config
      */
-    private function apiKey(string $driver, ?string $saved): ?string
+    private function apiKey(array $config): ?string
     {
-        if ($saved !== null) {
-            return $saved;
+        if ($config['api_key'] !== null || $config['url'] !== null) {
+            return $config['api_key'];
         }
 
-        $fromConfig = config("ai.providers.{$driver}.key");
+        $fromConfig = config("ai.providers.{$config['driver']}.key");
 
         return is_string($fromConfig) && $fromConfig !== '' ? $fromConfig : null;
     }

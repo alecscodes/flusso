@@ -31,13 +31,21 @@ class StatementMatcher
 
     /**
      * Match the statement's open lines (unmatched or matched; imported and
-     * ignored ones are left alone) and store the result.
+     * ignored ones are left alone) and store the result. Without an account there is nothing to
+     * compare with: lines recognised while importing into a chosen account stay as they are.
      *
      * @return array{matched: int, unmatched: int}
      */
     public function match(Statement $statement): array
     {
         $this->releaseImportsWithoutTransaction($statement);
+
+        if ($statement->account_id === null) {
+            return [
+                'matched' => $statement->lines()->where('match_status', StatementLineStatus::Matched->value)->count(),
+                'unmatched' => $statement->lines()->where('match_status', StatementLineStatus::Unmatched->value)->count(),
+            ];
+        }
 
         $analysis = $this->analyze($statement);
         $matched = 0;
@@ -61,6 +69,16 @@ class StatementMatcher
         });
 
         return ['matched' => $matched, 'unmatched' => $unmatched];
+    }
+
+    /**
+     * Open the matched lines again. Imported and ignored lines keep the owner's decision.
+     */
+    public function forget(Statement $statement): void
+    {
+        $statement->lines()
+            ->where('match_status', StatementLineStatus::Matched->value)
+            ->update(['match_status' => StatementLineStatus::Unmatched->value, 'matched_transaction_id' => null]);
     }
 
     /**

@@ -188,3 +188,22 @@ test('the transactions page tells how many transactions still lack a category', 
 test('guests cannot use the cleanup', function () {
     get(route('cleanup.index'))->assertRedirect(route('login'));
 });
+
+test('applying all reaches older transactions behind many without a suggestion', function () {
+    $user = User::factory()->create();
+    $account = Account::factory()->create(['user_id' => $user->id]);
+    $category = Category::factory()->create(['user_id' => $user->id, 'type' => 'expense']);
+    $book = fn (string $description, string $date, array $extra = []) => Transaction::factory()->create([
+        'user_id' => $user->id, 'account_id' => $account->id, 'type' => 'expense', 'amount' => 5, 'description' => $description, 'date' => $date, 'category_id' => null, ...$extra,
+    ]);
+    $book('Lidl', '2025-01-01', ['category_id' => $category->id]);
+    $book('Lidl', '2025-01-02', ['category_id' => $category->id]);
+    $old = $book('Lidl', '2025-02-01');
+    $row = $old->getAttributes();
+    unset($row['id']);
+    Transaction::query()->insert(array_map(fn (int $i) => [...$row, 'description' => "Unknown shop {$i}", 'date' => '2026-01-01'], range(1, 205)));
+
+    actingAs($user)->post(route('cleanup.applyAll'))->assertRedirect();
+
+    expect($old->fresh()->category_id)->toBe($category->id);
+});

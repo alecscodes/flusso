@@ -102,6 +102,7 @@ const urlHints: Record<string, string> = {
         <Form
             v-bind="AiController.update.form()"
             :options="{ preserveScroll: true }"
+            :reset-on-success="['api_key']"
             class="space-y-6"
             v-slot="{ errors, processing, recentlySuccessful }"
         >

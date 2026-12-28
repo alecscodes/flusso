@@ -232,6 +232,10 @@ class StatementController extends Controller
     {
         $statement->update($request->safe()->only(['institution', 'account_label', 'account_id', 'period_start', 'period_end']));
 
+        if ($statement->wasChanged('account_id')) {
+            $this->matcher->forget($statement); // what matched was in the other account
+        }
+
         $this->matcher->match($statement->refresh());
 
         FlashToast::success('Statement updated.');

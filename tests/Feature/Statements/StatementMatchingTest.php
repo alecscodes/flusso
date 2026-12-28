@@ -196,6 +196,7 @@ test('imported and ignored lines are left alone and a statement without an accou
         ->and($imported->fresh()->match_status)->toBe(StatementLineStatus::Imported);
 
     $statement->update(['account_id' => null]);
+    $matcher->forget($statement);
 
     expect($matcher->match($statement->refresh()))->toBe(['matched' => 0, 'unmatched' => 1])
         ->and($open->fresh()->match_status)->toBe(StatementLineStatus::Unmatched)

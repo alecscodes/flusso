@@ -45,7 +45,8 @@ watch(
     () => props.transactions.data,
     (rows) => {
         for (const row of rows) {
-            choices.value[row.id] ??=
+            // Also fills a choice still empty when a suggestion arrives later.
+            choices.value[row.id] ||=
                 row.suggestion?.category_id.toString() ?? '';
         }
     },

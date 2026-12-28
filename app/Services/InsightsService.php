@@ -12,7 +12,8 @@ use Carbon\CarbonInterface;
  * The period summary ("Insights"): plain numbers and short sentences, all computed
  * here from SQL and the existing services (the dashboard's totals, the category
  * spending, the payments, the people balances and the liquidity forecast). Nothing
- * in it comes from a model.
+ * in it comes from a model. A period still running is compared with the same number of days of
+ * the previous one, otherwise its first weeks would always look cheap.
  *
  * @phpstan-type Change array{amount: float, percent: float|null}
  * @phpstan-type PeriodRange array{start: CarbonImmutable, end: CarbonImmutable}
@@ -25,6 +26,7 @@ use Carbon\CarbonInterface;
  * @phpstan-type Insights array{
  *     period: array{start: string, end: string, is_current: bool},
  *     previous_period: array{start: string, end: string},
+ *     compared_until: string,
  *     navigation: array{previous: string, next: string|null},
  *     currency: string,
  *     is_estimate: bool,
@@ -79,7 +81,10 @@ class InsightsService
 
         $spending = $this->spendingByCategory($user, $period);
         $previousSpending = $this->spendingByCategory($user, $previous);
-        $topCategories = $this->topCategories($spending, $previousSpending);
+        $topCategories = $this->topCategories(
+            $spending,
+            $figures['period']['is_current'] ? $this->spendingByCategory($user, $figures['compared_range']) : $previousSpending,
+        );
 
         return [
             'period' => $figures['period'],
@@ -87,6 +92,7 @@ class InsightsService
                 'start' => $previous['start']->toDateString(),
                 'end' => $previous['end']->toDateString(),
             ],
+            'compared_until' => $figures['compared_range']['end']->toDateString(),
             'navigation' => [
                 'previous' => $previous['start']->toDateString(),
                 'next' => $period['end']->endOfDay()->lt(now()) ? $period['end']->addDay()->toDateString() : null,
@@ -102,7 +108,7 @@ class InsightsService
             'payments' => $this->payments($user),
             'people' => $this->people($user),
             'liquidity' => $this->liquidityMention($user),
-            'sentence' => $this->sentence($figures['summary']['expenses'], $figures['expense_change'], $figures['currency'], $topCategories[0]['name'] ?? null),
+            'sentence' => $this->sentence($figures['summary']['expenses'], $figures['expense_change'], $figures['currency'], $topCategories[0]['name'] ?? null, $figures['period']['is_current']),
         ];
     }
 
@@ -123,32 +129,39 @@ class InsightsService
             'is_estimate' => $figures['is_estimate'],
             'summary' => $figures['summary'],
             'expense_change' => $figures['expense_change'],
-            'sentence' => $this->sentence($figures['summary']['expenses'], $figures['expense_change'], $figures['currency'], $topCategories[0]['name'] ?? null),
+            'sentence' => $this->sentence($figures['summary']['expenses'], $figures['expense_change'], $figures['currency'], $topCategories[0]['name'] ?? null, $figures['period']['is_current']),
         ];
     }
 
     /**
-     * What the card and the full page share: the period and the one before it, the primary
-     * currency and both summaries.
+     * What the card and the full page share: the period and the one before it (and the part of it
+     * that is compared), the primary currency and both summaries.
      *
-     * @return array{range: PeriodRange, previous_range: PeriodRange, period: array{start: string, end: string, is_current: bool}, currency: string, is_estimate: bool, summary: array{income: float, expenses: float, net: float, transaction_count: int}, previous_summary: array{income: float, expenses: float, net: float, transaction_count: int}, expense_change: Change}
+     * @return array{range: PeriodRange, previous_range: PeriodRange, compared_range: PeriodRange, period: array{start: string, end: string, is_current: bool}, currency: string, is_estimate: bool, summary: array{income: float, expenses: float, net: float, transaction_count: int}, previous_summary: array{income: float, expenses: float, net: float, transaction_count: int}, expense_change: Change}
      */
     private function figures(User $user, ?CarbonInterface $anchor = null): array
     {
         $range = $user->getFinancialPeriod($anchor);
         $previousRange = $user->getFinancialPeriod($range['start']->subDay());
         $currency = $this->currencyService->getPrimaryCurrency($user);
+        $isCurrent = now()->betweenIncluded($range['start'], $range['end']);
+        $sameDay = $previousRange['start']->addDays((int) $range['start']->diffInDays(now()))->endOfDay();
+        $comparedRange = [
+            'start' => $previousRange['start'],
+            'end' => $isCurrent && $range['end']->toDateString() !== now()->toDateString() ? $sameDay->min($previousRange['end']) : $previousRange['end'],
+        ];
 
         $summary = $this->transactionService->getTransactionSummaryForPeriod($user, $range['start'], $range['end']);
-        $previousSummary = $this->transactionService->getTransactionSummaryForPeriod($user, $previousRange['start'], $previousRange['end']);
+        $previousSummary = $this->transactionService->getTransactionSummaryForPeriod($user, $comparedRange['start'], $comparedRange['end']);
 
         return [
             'range' => $range,
             'previous_range' => $previousRange,
+            'compared_range' => $comparedRange,
             'period' => [
                 'start' => $range['start']->toDateString(),
                 'end' => $range['end']->toDateString(),
-                'is_current' => now()->betweenIncluded($range['start'], $range['end']),
+                'is_current' => $isCurrent,
             ],
             'currency' => $currency,
             'is_estimate' => $this->hasForeignCurrency($user, $range, $currency),
@@ -160,20 +173,21 @@ class InsightsService
 
     /**
      * The deterministic one-sentence summary, e.g. "You spent 1,200.00 EUR, 12% more than last period, mostly on Groceries."
+     * ("so far" and "by this day last period" while the period is running).
      *
      * @param  Change  $change
      */
-    private function sentence(float $expenses, array $change, string $currency, ?string $topCategory): string
+    private function sentence(float $expenses, array $change, string $currency, ?string $topCategory, bool $isCurrent): string
     {
         if ($expenses <= 0) {
             return 'No expenses were recorded in this period.';
         }
 
-        $sentence = 'You spent '.number_format($expenses, 2).' '.$currency;
+        $sentence = 'You spent '.number_format($expenses, 2).' '.$currency.($isCurrent ? ' so far' : '');
         $percent = $change['percent'];
 
         if ($percent !== null && abs($percent) >= 0.1) {
-            $sentence .= ', '.rtrim(rtrim(number_format(abs($percent), 1), '0'), '.').'% '.($percent > 0 ? 'more' : 'less').' than last period';
+            $sentence .= ', '.rtrim(rtrim(number_format(abs($percent), 1), '0'), '.').'% '.($percent > 0 ? 'more' : 'less').($isCurrent ? ' than by this day last period' : ' than last period');
         }
 
         if ($topCategory !== null) {

@@ -13,6 +13,7 @@ use App\Services\TransactionService;
 use App\Support\FlashToast;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -22,7 +23,7 @@ use Inertia\Response;
  */
 class TransactionCleanupController extends Controller
 {
-    /** The most transactions "apply all" goes through in one go. */
+    /** The most transactions "apply all" changes in one go. */
     private const APPLY_ALL_LIMIT = 200;
 
     public function __construct(
@@ -90,22 +91,32 @@ class TransactionCleanupController extends Controller
         foreach ([TransactionType::Expense, TransactionType::Income] as $type) {
             $history = $this->suggestionService->history($user, $type);
 
+            // Every row is looked at (newest first), so rows without a suggestion never hide older ones that have one.
             $user->transactions()
                 ->uncategorized()
                 ->where('type', $type->value)
-                ->orderByDesc('date')
-                ->orderByDesc('id')
                 ->with('user')
-                ->limit(self::APPLY_ALL_LIMIT)
-                ->get()
-                ->each(function (Transaction $transaction) use ($history, &$applied): void {
-                    $suggestion = $this->suggestionService->fromHistory($history, $transaction->description);
+                ->chunkByIdDesc(self::APPLY_ALL_LIMIT, function (Collection $transactions) use ($history, &$applied): bool {
+                    foreach ($transactions as $transaction) {
+                        $suggestion = $this->suggestionService->fromHistory($history, $transaction->description);
 
-                    if ($suggestion !== null) {
+                        if ($suggestion === null) {
+                            continue;
+                        }
+
                         $this->setCategory($transaction, $suggestion['category_id']);
-                        $applied++;
+
+                        if (++$applied >= self::APPLY_ALL_LIMIT) {
+                            return false;
+                        }
                     }
+
+                    return true;
                 });
+
+            if ($applied >= self::APPLY_ALL_LIMIT) {
+                break;
+            }
         }
 
         $applied > 0

@@ -10,6 +10,8 @@ use App\Services\Statements\Normalizer;
 use App\Services\Statements\ParsedLine;
 use App\Services\Statements\PdfLineParser;
 use App\Services\Statements\StatementMatcher;
+use App\Services\Statements\StatementSearch;
+use App\Services\Statements\StatementSearchIndex;
 use App\Services\Statements\StatementService;
 use App\Services\TransactionService;
 use Illuminate\Support\Facades\Storage;
@@ -142,4 +144,49 @@ test('another users account is not used to look for look-alikes', function () {
 
     actingAs($user)->get(route('statements.show', ['statement' => $statement, 'import_account' => $foreign->id]))
         ->assertInertia(fn (Assert $page) => $page->where('importAccountId', null));
+});
+
+test('a shop whose name starts like a total is a payment, real totals are not', function (string $description, bool $kept) {
+    expect(app(PdfLineParser::class)->parse("12/05/2026 {$description}    45,00") !== null)->toBe($kept);
+})->with([
+    ['TOTAL ENERGIES ROMA', true],
+    ['BALANCE YOGA STUDIO', true],
+    ['Saldo iniziale', false],
+    ['SALDO CONTABILE FINALE AL 31/05/2026 EUR', false],
+    ['Totale movimenti in uscite', false],
+    ['Opening balance', false],
+    ['Balance brought forward', false],
+    ['Sold final', false],
+]);
+
+test('lines recognised in an unlinked statement stay recognised until the account changes', function () {
+    [$user, $account, $statement] = statementImportSetup(linked: false);
+    $known = statementImportLine($statement, -8);
+    $ignored = statementImportLine($statement, -9, ['match_status' => StatementLineStatus::Ignored]);
+    statementImportTransaction($account, '2024-03-10', 8);
+    actingAs($user)->post(route('statements.import-lines', $statement), ['account_id' => $account->id, 'import_all' => true, 'lines' => []]);
+
+    expect($known->refresh()->match_status)->toBe(StatementLineStatus::Matched);
+
+    app(StatementMatcher::class)->match($statement);
+    actingAs($user)->patch(route('statements.update', $statement), ['institution' => 'ING'])->assertSessionHasNoErrors();
+
+    expect($known->refresh()->match_status)->toBe(StatementLineStatus::Matched)
+        ->and($ignored->refresh()->match_status)->toBe(StatementLineStatus::Ignored);
+
+    actingAs($user)->patch(route('statements.update', $statement), ['account_id' => $account->id])->assertSessionHasNoErrors();
+    expect($known->refresh()->match_status)->toBe(StatementLineStatus::Matched);
+
+    actingAs($user)->patch(route('statements.update', $statement), ['account_id' => null])->assertSessionHasNoErrors();
+    expect($known->refresh())->match_status->toBe(StatementLineStatus::Unmatched)->matched_transaction_id->toBeNull();
+});
+
+test('search shows a line without a printed currency in the currency of its account', function () {
+    [$user, , $statement] = statementImportSetup('RON');
+    statementImportLine($statement, -45, ['currency' => null, 'description' => 'Kaufland']);
+    app(StatementSearchIndex::class)->index($statement);
+
+    $results = app(StatementSearch::class)->search($user, ['q' => 'Kaufland'])['results'];
+
+    expect($results[0]['lines'][0]['currency'])->toBe('RON');
 });
