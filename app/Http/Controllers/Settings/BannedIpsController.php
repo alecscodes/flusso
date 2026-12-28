@@ -37,7 +37,7 @@ class BannedIpsController extends Controller
                 'through_cloudflare' => TrustedProxies::cameThroughCloudflare($request),
                 'your_ip' => $request->ip(),
                 // A public address that passes visitors on without being trusted: a ban would hit all of them.
-                'unknown_proxy' => $request->server('HTTP_X_FORWARDED_FOR') !== null && ! TrustedProxies::contains($peer) ? $peer : null,
+                'unknown_proxy' => $request->server('HTTP_X_FORWARDED_FOR') !== null && ! TrustedProxies::contains($peer) && ! TrustedProxies::isCloudflare($peer) ? $peer : null,
             ],
         ]);
     }

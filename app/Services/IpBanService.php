@@ -48,7 +48,12 @@ class IpBanService
 
     public function ban(Request $request, ?string $reason = null): void
     {
-        $allIps = $this->getAllRealClientIps($request);
+        // One Cloudflare address carries thousands of visitors. It only shows up here when the site is
+        // behind Cloudflare and the setting says it is not.
+        $allIps = array_values(array_filter(
+            $this->getAllRealClientIps($request),
+            fn (string $ip): bool => ! TrustedProxies::isCloudflare($ip),
+        ));
 
         if (empty($allIps)) {
             return;

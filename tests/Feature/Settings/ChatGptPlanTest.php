@@ -15,6 +15,7 @@ use Firebase\JWT\JWT;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Inertia\Testing\AssertableInertia as Assert;
 use Laravel\Ai\Files\Base64Image;
@@ -384,6 +385,15 @@ test('connecting says that the key of the previous provider is gone', function (
     app(AiSettings::class)->save(chatGptOtherProvider(['driver' => 'anthropic', 'api_key' => 'sk-old']));
 
     chatGptSignIn($this->owner)->assertInertiaFlash('toast.type', 'warning');
+});
+
+test('connecting again asks the plan again, also when another provider was used in between', function () {
+    Cache::put('ai_plan_limit_reached_chatgpt', true, 900);
+    app(AiSettings::class)->save(chatGptOtherProvider(['driver' => 'ollama']));
+
+    chatGptSignIn($this->owner);
+
+    expect(app(AiManager::class)->isPlanLimitReached())->toBeFalse();
 });
 
 test('a queued statement of another user never uses the plan', function () {

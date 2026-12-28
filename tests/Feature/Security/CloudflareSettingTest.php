@@ -64,3 +64,15 @@ test('a proxy that is not trusted is pointed out', function () {
 test('only the owner changes it', function () {
     actingAs(User::factory()->create())->patch(route('settings.banned-ips.cloudflare'), ['enabled' => false])->assertForbidden();
 });
+
+test('a wrong choice never bans a Cloudflare address, and the page says to turn it on', function (string $peer, string $forwarded) {
+    TrustedProxies::setBehindCloudflare(false);
+    $this->withServerVariables(['REMOTE_ADDR' => $peer])->withHeaders([...FORGED_CLOUDFLARE, 'X-Forwarded-For' => $forwarded]);
+
+    $this->get('/_ban');
+    expect(DB::table('banned_ips')->count())->toBe(0);
+
+    actingAs($this->owner)->get(route('settings.banned-ips.index'))->assertInertia(fn (Assert $page) => $page
+        ->where('access.through_cloudflare', true)
+        ->where('access.unknown_proxy', null));
+})->with(['directly' => ['104.16.0.1', '9.9.9.9'], 'through a local proxy' => ['10.0.1.5', '104.16.0.1']]);

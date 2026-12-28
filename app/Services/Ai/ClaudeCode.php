@@ -62,6 +62,7 @@ class ClaudeCode
     private function read(string $output, bool $structured): array
     {
         $signedOut = false;
+        $limitReached = false;
 
         foreach (explode("\n", $output) as $line) {
             $event = json_decode($line, true);
@@ -70,6 +71,9 @@ class ClaudeCode
                 continue;
             }
 
+            // A short throttle by the server is reported the same way, but without a moment when it ends.
+            $limitReached = $limitReached
+                || (($event['rate_limit_info']['status'] ?? null) === 'rejected' && isset($event['rate_limit_info']['resetsAt']));
             $signedOut = $signedOut || ($event['error'] ?? null) === 'authentication_failed';
 
             if (($event['type'] ?? null) !== 'result') {
@@ -79,7 +83,8 @@ class ClaudeCode
             if ($event['is_error'] ?? true) {
                 throw new ClaudeCodeException(match (true) {
                     $signedOut, ($event['api_error_status'] ?? null) === 401 => ClaudeCodeException::SIGNED_OUT,
-                    ($event['api_error_status'] ?? null) === 429 => ClaudeCodeException::USAGE_LIMIT,
+                    $limitReached => ClaudeCodeException::USAGE_LIMIT,
+                    in_array($event['api_error_status'] ?? null, [429, 529], true) => ClaudeCodeException::BUSY,
                     default => ClaudeCodeException::FAILED,
                 });
             }

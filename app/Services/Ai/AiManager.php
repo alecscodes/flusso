@@ -240,11 +240,11 @@ class AiManager
     }
 
     /**
-     * Whether the ChatGPT plan or the Claude subscription recently answered that its limit is used up.
+     * Whether a plan (the one in use, unless named) recently answered that its limit is used up.
      */
-    public function isPlanLimitReached(): bool
+    public function isPlanLimitReached(?string $driver = null): bool
     {
-        return Cache::has($this->limitPauseKey());
+        return Cache::has($this->limitPauseKey($driver));
     }
 
     /**
@@ -260,9 +260,9 @@ class AiManager
         Cache::put($this->limitPauseKey(), true, now()->addMinutes(self::LIMIT_PAUSE_MINUTES));
     }
 
-    private function limitPauseKey(): string
+    private function limitPauseKey(?string $driver = null): string
     {
-        return self::LIMIT_PAUSE_KEY.$this->settings->all()['driver'];
+        return self::LIMIT_PAUSE_KEY.($driver ?? $this->settings->all()['driver']);
     }
 
     private function handleClaudeFailure(ClaudeCodeException $exception, Agent $agent): void
@@ -276,6 +276,7 @@ class AiManager
         $this->problem = match ($exception->reason) {
             ClaudeCodeException::USAGE_LIMIT => self::CLAUDE_LIMIT_REACHED,
             ClaudeCodeException::SIGNED_OUT => 'Claude Code is not signed in on this server. Sign in with the second command below.',
+            ClaudeCodeException::BUSY => 'Claude is too busy right now. Try again in a few minutes.',
             default => 'Claude Code gave no answer. Check the model name.',
         };
     }

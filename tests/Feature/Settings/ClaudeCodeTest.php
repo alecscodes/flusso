@@ -82,7 +82,7 @@ test('only the owner uses the subscription, and only once the program is install
     expect(app(AiManager::class)->isEnabled())->toBeFalse();
 
     actingAs($this->owner)->get(route('settings.ai.edit'))->assertInertia(fn (Assert $page) => $page
-        ->where('claudeCode', ['installed' => true, 'home' => $this->home])
+        ->where('claudeCode', ['installed' => true, 'home' => $this->home, 'limit_reached' => false])
         ->where('config.url', null)
         ->where('config.has_api_key', false));
 
@@ -99,13 +99,17 @@ test('a failure tells the owner what to do', function (string $output, string $p
 })->with([
     'signed out' => fn () => [claudeCodeOutput(['is_error' => true], [['type' => 'assistant', 'error' => 'authentication_failed']]), 'not signed in'],
     'login refused' => fn () => [claudeCodeOutput(['is_error' => true, 'api_error_status' => 401]), 'not signed in'],
+    'a short throttle' => fn () => [claudeCodeOutput(['is_error' => true, 'api_error_status' => 429], [['type' => 'rate_limit_event', 'rate_limit_info' => ['status' => 'rejected']]]), 'too busy'],
     'something else' => fn () => [claudeCodeOutput(['is_error' => true, 'api_error_status' => 404]), 'model name'],
     'no structured answer' => fn () => [claudeCodeOutput(['structured_output' => null]), 'gave no answer'],
     'a crash' => fn () => ['Segmentation fault', 'gave no answer'],
 ]);
 
 test('a used up subscription is left alone for a while', function () {
-    Process::fake(['*' => Process::result(claudeCodeOutput(['is_error' => true, 'api_error_status' => 429]), exitCode: 1)]);
+    Process::fake(['*' => Process::result(claudeCodeOutput(
+        ['is_error' => true, 'api_error_status' => 429],
+        [['type' => 'rate_limit_event', 'rate_limit_info' => ['status' => 'rejected', 'resetsAt' => now()->addHour()->timestamp]]],
+    ), exitCode: 1)]);
     actingAs($this->owner);
     $ai = app(AiManager::class);
 
@@ -114,6 +118,10 @@ test('a used up subscription is left alone for a while', function () {
 
     expect($ai->problem())->toContain('Claude subscription');
     Process::assertRanTimes(fn () => true, 1);
+
+    actingAs($this->owner)->get(route('settings.ai.edit'))->assertInertia(fn (Assert $page) => $page
+        ->where('claudeCode.limit_reached', true)
+        ->where('chatgpt.limit_reached', false));
 
     // Another provider is not held back by it.
     $settings = app(AiSettings::class);

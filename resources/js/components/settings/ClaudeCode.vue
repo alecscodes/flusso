@@ -2,12 +2,21 @@
 import { computed } from 'vue';
 
 const props = defineProps<{
-    status: { installed: boolean; home: string };
-    limitReached: boolean;
+    status: { installed: boolean; home: string; limit_reached: boolean };
 }>();
 
-const inContainer = computed(
-    () => `docker compose exec -it -e HOME=${props.status.home} app`,
+// In an empty environment and folder, so the program sees none of Flusso's keys and files.
+const run = computed(
+    () =>
+        `docker compose exec app env -i HOME=${props.status.home} TERM=xterm-256color PATH=/usr/local/bin:/usr/bin:/bin bash -c`,
+);
+const folder = 'mkdir -p "$HOME/flusso" && cd "$HOME/flusso"';
+const install = computed(
+    () =>
+        `${run.value} '${folder} && curl -fsSL https://claude.ai/install.sh | bash'`,
+);
+const signIn = computed(
+    () => `${run.value} '${folder} && "$HOME/.local/bin/claude"'`,
 );
 </script>
 
@@ -30,7 +39,7 @@ const inContainer = computed(
         </div>
 
         <p
-            v-if="limitReached"
+            v-if="status.limit_reached"
             class="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-700 dark:text-amber-300"
         >
             The limit of your Claude subscription is used up for now.
@@ -40,10 +49,9 @@ const inContainer = computed(
             <li class="space-y-2">
                 <span>Install it (again to update it):</span>
                 <pre
-                    class="overflow-x-auto rounded-lg bg-muted p-3 font-mono text-xs"
-                    >{{
-                        inContainer
-                    }} bash -c 'curl -fsSL https://claude.ai/install.sh | bash'</pre>
+                    class="rounded-lg bg-muted p-3 font-mono text-xs break-all whitespace-pre-wrap"
+                    v-text="install"
+                />
             </li>
             <li class="space-y-2">
                 <span
@@ -51,8 +59,9 @@ const inContainer = computed(
                     <span class="font-mono">/exit</span>:</span
                 >
                 <pre
-                    class="overflow-x-auto rounded-lg bg-muted p-3 font-mono text-xs"
-                    >{{ inContainer }} {{ status.home }}/.local/bin/claude</pre>
+                    class="rounded-lg bg-muted p-3 font-mono text-xs break-all whitespace-pre-wrap"
+                    v-text="signIn"
+                />
             </li>
             <li>Save the settings below and test them.</li>
         </ol>

@@ -99,8 +99,17 @@ function formatDate(dateString: string): string {
                         access.behind_cloudflare && !access.through_cloudflare
                     "
                 >
-                    If that is how everybody reaches this site, turn this off.
+                    If nobody reaches this site through Cloudflare, turn this
+                    off.
                 </template>
+            </p>
+            <p
+                v-if="access.through_cloudflare && !access.behind_cloudflare"
+                class="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-700 dark:text-amber-300"
+            >
+                This site is behind Cloudflare, so turn this on. Until then
+                Flusso cannot tell visitors apart and does not ban anybody who
+                comes through Cloudflare.
             </p>
             <p
                 v-if="access.unknown_proxy"

@@ -18,6 +18,8 @@ class TrustedProxies
 {
     private const string CLOUDFLARE_KEY = 'behind_cloudflare';
 
+    private const int CACHE_SECONDS = 600;
+
     /** https://www.cloudflare.com/ips/ */
     private const array CLOUDFLARE = [
         '173.245.48.0/20', '103.21.244.0/22', '103.22.200.0/22', '103.31.4.0/22', '141.101.64.0/18',
@@ -50,7 +52,7 @@ class TrustedProxies
     {
         // This runs before every request, even the health check of an instance without a database yet.
         try {
-            return (bool) Cache::rememberForever(self::CLOUDFLARE_KEY, fn () => (int) Setting::get(self::CLOUDFLARE_KEY, 1));
+            return (bool) Cache::remember(self::CLOUDFLARE_KEY, self::CACHE_SECONDS, fn () => (int) Setting::get(self::CLOUDFLARE_KEY, 1));
         } catch (Throwable) {
             return true;
         }
@@ -59,7 +61,7 @@ class TrustedProxies
     public static function setBehindCloudflare(bool $enabled): void
     {
         Setting::set(self::CLOUDFLARE_KEY, $enabled ? '1' : '0');
-        Cache::forget(self::CLOUDFLARE_KEY);
+        Cache::put(self::CLOUDFLARE_KEY, (int) $enabled, self::CACHE_SECONDS);
     }
 
     /**
@@ -71,10 +73,20 @@ class TrustedProxies
     }
 
     /**
-     * Whether a proxy that can be believed passed this request on from Cloudflare.
+     * Whether an address belongs to Cloudflare, whatever the owner said about using it.
+     */
+    public static function isCloudflare(?string $ip): bool
+    {
+        return $ip !== null && IpUtils::checkIp($ip, self::CLOUDFLARE);
+    }
+
+    /**
+     * Whether this request really came through Cloudflare, directly or through a proxy that can be believed.
      */
     public static function cameThroughCloudflare(Request $request): bool
     {
-        return $request->server('HTTP_CF_RAY') !== null && self::contains($request->server('REMOTE_ADDR'));
+        $peer = $request->server('REMOTE_ADDR');
+
+        return $request->server('HTTP_CF_RAY') !== null && (self::contains($peer) || self::isCloudflare($peer));
     }
 }

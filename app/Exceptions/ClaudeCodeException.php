@@ -14,6 +14,8 @@ class ClaudeCodeException extends RuntimeException
 
     public const string USAGE_LIMIT = 'usage_limit';
 
+    public const string BUSY = 'busy';
+
     public const string FAILED = 'failed';
 
     public function __construct(public readonly string $reason)

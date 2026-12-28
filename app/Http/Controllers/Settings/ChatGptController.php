@@ -42,9 +42,9 @@ class ChatGptController extends Controller
         }
 
         $request->session()->forget(self::SESSION_KEY);
-        $ai->forgetPlanLimit();
         $hadKey = $settings->hasApiKey();
         $settings->useChatGpt($chatGpt->models());
+        $ai->forgetPlanLimit();
 
         if ($hadKey) {
             FlashToast::warning('ChatGPT is connected. The API key of the previous provider was removed: enter it again if you go back to it.');

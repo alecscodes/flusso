@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import AiController from '@/actions/App/Http/Controllers/Settings/AiController';
 import ChatGptPlan from '@/components/settings/ChatGptPlan.vue';
-import { Button, Checkbox, Input, Label } from '@/components/ui';
 import ClaudeCode from '@/components/settings/ClaudeCode.vue';
+import { Button, Checkbox, Input, Label } from '@/components/ui';
 import type { ChatGptModel, ChatGptStatus } from '@/types';
 import { Form, Head } from '@inertiajs/vue3';
 import { computed, reactive, ref, watch } from 'vue';
@@ -22,7 +22,7 @@ interface Props {
     config: AiConfig;
     usage: { requests: number; input_tokens: number; output_tokens: number };
     chatgpt: ChatGptStatus;
-    claudeCode: { installed: boolean; home: string };
+    claudeCode: { installed: boolean; home: string; limit_reached: boolean };
     chatgptModels?: ChatGptModel[];
     drivers: string[];
     features: string[];
@@ -80,10 +80,19 @@ const isLocal = computed(() => driver.value === 'ollama');
 
 // A saved URL belongs to one provider: never carry it over to another one.
 watch(driver, (value) => {
+    // Back to the saved provider: show what is saved for it.
+    if (value === props.config.driver) {
+        url.value = props.config.url ?? '';
+        model.value = props.config.model ?? '';
+        vision.value = props.config.vision;
+
+        return;
+    }
+
     url.value = '';
 
     // The smallest model is enough here and uses the least of a subscription.
-    if (value === 'claude-code' && value !== props.config.driver) {
+    if (value === 'claude-code') {
         model.value = 'haiku';
         vision.value = true;
     }
@@ -221,13 +230,7 @@ const urlHints: Record<string, string> = {
                 </p>
             </div>
 
-            <ClaudeCode
-                v-if="usesClaudeCode"
-                :status="claudeCode"
-                :limit-reached="
-                    config.driver === 'claude-code' && chatgpt.limit_reached
-                "
-            />
+            <ClaudeCode v-if="usesClaudeCode" :status="claudeCode" />
 
             <ChatGptPlan
                 v-if="usesChatGpt"
