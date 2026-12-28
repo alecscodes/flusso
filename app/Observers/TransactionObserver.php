@@ -2,9 +2,11 @@
 
 namespace App\Observers;
 
+use App\Enums\StatementLineStatus;
 use App\Enums\TransactionType;
 use App\Models\Account;
 use App\Models\Payment;
+use App\Models\StatementLine;
 use App\Models\Transaction;
 use RuntimeException;
 
@@ -69,6 +71,17 @@ class TransactionObserver
                 $transaction->getOriginal('to_account_id'),
             ]);
         }
+    }
+
+    /**
+     * Before the row goes, while the foreign key still says which lines point at it: a statement
+     * line that was imported as this transaction or matched to it is open again.
+     */
+    public function deleting(Transaction $transaction): void
+    {
+        StatementLine::where('matched_transaction_id', $transaction->id)
+            ->whereIn('match_status', [StatementLineStatus::Imported->value, StatementLineStatus::Matched->value])
+            ->update(['match_status' => StatementLineStatus::Unmatched->value, 'matched_transaction_id' => null]);
     }
 
     /**

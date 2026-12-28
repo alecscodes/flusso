@@ -22,7 +22,7 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        $middleware->trustProxies(at: '*');
+        // Trusted proxies come from config/trustedproxy.php.
         $middleware->prepend(CloudflareClientIp::class);
         $middleware->encryptCookies(except: ['appearance', 'sidebar_state']);
 

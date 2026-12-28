@@ -54,7 +54,7 @@ class QuickEntryParser
 
     /**
      * @param  array<int, array{id: int, name: string, currency: string}>  $accounts  the owner's own accounts, nobody else's
-     * @return array{entries: list<array{type: string, amount: string, account_id: int|null, description: string|null, date: string}>, unparsed: list<string>}
+     * @return array{entries: list<array{type: string, amount: string, currency: string|null, account_id: int|null, description: string|null, date: string}>, unparsed: list<string>}
      */
     public function parse(string $text, array $accounts, CarbonImmutable $today): array
     {
@@ -106,7 +106,7 @@ class QuickEntryParser
 
     /**
      * @param  array<int, array{id: int, name: string, currency: string}>  $accounts
-     * @return array{type: string, amount: string, account_id: int|null, description: string|null, date: string}|null
+     * @return array{type: string, amount: string, currency: string|null, account_id: int|null, description: string|null, date: string}|null
      */
     private function parseSegment(string $segment, array $accounts, CarbonImmutable $today): ?array
     {
@@ -218,6 +218,7 @@ class QuickEntryParser
         return [
             'type' => $isIncome ? TransactionType::Income->value : TransactionType::Expense->value,
             'amount' => $chosen['amount'],
+            'currency' => $currency,
             'account_id' => $account,
             'description' => $description === '' ? null : Str::limit($description, self::MAX_DESCRIPTION_LENGTH, ''),
             'date' => ($date ?? $today)->toDateString(),
@@ -362,7 +363,9 @@ class QuickEntryParser
     /**
      * The owner's account named in the text: a whole name, else a word only one account has
      * ("revolut" together with a RON word picks the RON one among several). A currency word alone
-     * decides only when exactly one account has that currency. The matched words are consumed.
+     * decides only when exactly one account has that currency. An account in another currency than
+     * the one typed is never picked: the amount would be booked in the wrong one, so the owner
+     * chooses. The matched words are consumed.
      *
      * @param  array<int, array{id: int, name: string, currency: string}>  $accounts
      * @param  array<int, string>  $keys
@@ -394,6 +397,9 @@ class QuickEntryParser
             }
         }
 
+        $wrongCurrency = false;
+        $fits = fn (array $account): bool => $currency === null || $account['currency'] === $currency;
+
         // The longest names first, so "Revolut Savings" wins over "Revolut".
         usort($named, fn (array $a, array $b): int => count($b['words']) <=> count($a['words']));
 
@@ -404,6 +410,12 @@ class QuickEntryParser
                 $window = array_slice($words, $start, $length);
 
                 if (array_column($window, 'word') === $candidate['words']) {
+                    if (! $fits($candidate['account'])) {
+                        $wrongCurrency = true;
+
+                        continue 2;
+                    }
+
                     $this->consume($consumed, array_column($window, 'index'));
 
                     return $candidate['account']['id'];
@@ -418,9 +430,9 @@ class QuickEntryParser
 
             $holders = array_values(array_filter($named, fn (array $candidate): bool => in_array($found['word'], $candidate['words'], true)));
 
-            if (count($holders) > 1 && $currency !== null) {
-                $holders = array_values(array_filter($holders, fn (array $candidate): bool => $candidate['account']['currency'] === $currency));
-            }
+            $fitting = array_values(array_filter($holders, fn (array $candidate): bool => $fits($candidate['account'])));
+            $wrongCurrency = $wrongCurrency || ($holders !== [] && $fitting === []);
+            $holders = $fitting;
 
             if (count($holders) === 1) {
                 $this->consume($consumed, [$found['index']]);
@@ -429,7 +441,7 @@ class QuickEntryParser
             }
         }
 
-        if ($currency !== null) {
+        if ($currency !== null && ! $wrongCurrency) {
             $sameCurrency = array_values(array_filter($accounts, fn (array $account): bool => $account['currency'] === $currency));
 
             return count($sameCurrency) === 1 ? $sameCurrency[0]['id'] : null;

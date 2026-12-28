@@ -182,6 +182,8 @@ class LiquidityService
 
     /**
      * The conditions that hold for an account, each with a signature that changes when its state does.
+     * Signatures use the payments' own due dates: "needed by" moves to today every day for an
+     * overdue payment, which would raise the same alert again each morning.
      *
      * @param  AccountForecast  $row
      * @return array<string, string>
@@ -191,11 +193,11 @@ class LiquidityService
         $kinds = [];
 
         if ($row['threshold_crossed_on'] !== null) {
-            $kinds[self::KIND_THRESHOLD] = $this->cents($row['alert_threshold'] ?? 0).':'.($row['below_threshold'] ? 'now' : $row['threshold_crossed_on']);
+            $kinds[self::KIND_THRESHOLD] = $this->cents($row['alert_threshold'] ?? 0).':'.($row['below_threshold'] ? 'now' : $this->crossedByPaymentDue($row));
         }
 
         if ($row['shortfall'] > 0) {
-            $kinds[self::KIND_SHORTFALL] = $this->cents($row['shortfall']).':'.($row['needed_by'] ?? 'now');
+            $kinds[self::KIND_SHORTFALL] = $this->cents($row['shortfall']).':'.(array_last($this->countedPayments($row))['due_date'] ?? 'now');
         }
 
         $unconvertedIds = array_column(array_filter($row['payments'], fn (array $line): bool => $line['rate_missing']), 'id');
@@ -205,6 +207,37 @@ class LiquidityService
         }
 
         return $kinds;
+    }
+
+    /**
+     * The payments that count towards the totals: those with an amount in the account's currency.
+     *
+     * @param  AccountForecast  $row
+     * @return list<PaymentLine>
+     */
+    private function countedPayments(array $row): array
+    {
+        return array_values(array_filter($row['payments'], fn (array $line): bool => ! $line['rate_missing']));
+    }
+
+    /**
+     * The due date of the payment that takes the balance to the threshold.
+     *
+     * @param  AccountForecast  $row
+     */
+    private function crossedByPaymentDue(array $row): string
+    {
+        $running = $this->cents($row['balance']);
+
+        foreach ($this->countedPayments($row) as $line) {
+            $running -= $this->cents($line['amount']);
+
+            if ($running <= $this->cents($row['alert_threshold'] ?? 0)) {
+                return $line['due_date'];
+            }
+        }
+
+        return 'now';
     }
 
     /**

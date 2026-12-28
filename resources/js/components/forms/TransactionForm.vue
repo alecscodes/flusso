@@ -358,7 +358,19 @@ const quickSavingIndex = ref<number | null>(null);
 async function applyQuickEntry(entry: QuickEntry) {
     form.type = entry.type;
     await nextTick();
-    form.account_id = entry.account_id?.toString() ?? form.account_id;
+
+    const currentCurrency = accounts.value.find(
+        (a) => a.id.toString() === form.account_id,
+    )?.currency;
+
+    if (entry.account_id) {
+        form.account_id = entry.account_id.toString();
+    } else if (entry.currency && currentCurrency !== entry.currency) {
+        // "40 lei" must not land on the preselected EUR account as 40 EUR.
+        form.account_id = '';
+        quickMessage.value = `No single account in ${entry.currency} fits: choose the account.`;
+    }
+
     form.category_id = entry.category_id?.toString() ?? '';
     form.amount = entry.amount;
     form.description = entry.description ?? '';
@@ -397,7 +409,12 @@ async function readQuickEntry() {
         }
 
         if (result.entries.length > 0 && result.unparsed.length > 0) {
-            quickMessage.value = `Not understood: ${result.unparsed.join('; ')}`;
+            quickMessage.value = [
+                quickMessage.value,
+                `Not understood: ${result.unparsed.join('; ')}`,
+            ]
+                .filter(Boolean)
+                .join(' ');
         }
     } catch {
         quickMessage.value = 'Could not read that. Fill the form by hand.';
@@ -512,7 +529,16 @@ function submit() {
         to_amount: needsReceivedAmount.value ? data.to_amount : '',
         ...personFields(data),
     }))[isEditing.value ? 'put' : 'post'](props.action, {
-        onSuccess: () => emit('success'),
+        onSuccess: () => {
+            // Other lines of the same quick entry still wait: keep the dialog open for them.
+            if (!isEditing.value && quickEntries.value.length > 0) {
+                form.reset();
+
+                return;
+            }
+
+            emit('success');
+        },
     });
 }
 </script>

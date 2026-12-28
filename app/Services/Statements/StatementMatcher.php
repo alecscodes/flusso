@@ -4,6 +4,7 @@ namespace App\Services\Statements;
 
 use App\Enums\StatementLineStatus;
 use App\Enums\TransactionType;
+use App\Models\Account;
 use App\Models\Statement;
 use App\Models\StatementLine;
 use App\Models\Transaction;
@@ -179,10 +180,16 @@ class StatementMatcher
             $pool[$this->cents($signed)][] = ['transaction' => $transaction, 'signed' => $signed];
         }
 
+        $currency = Account::withTrashed()->whereKey($accountId)->value('currency');
         $options = [];
         $claims = [];
 
         foreach ($lines as $line) {
+            // 100 RON is not the 100 EUR of the account.
+            if ($line->currency !== null && strtoupper($line->currency) !== strtoupper((string) $currency)) {
+                continue;
+            }
+
             $lineDay = $this->dayNumber($line->posted_on->toDateString());
             $entries = [];
 

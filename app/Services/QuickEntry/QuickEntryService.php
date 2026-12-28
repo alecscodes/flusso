@@ -33,7 +33,7 @@ class QuickEntryService
     ) {}
 
     /**
-     * @return array{entries: list<array{type: string, amount: string, account_id: int|null, category_id: int|null, description: string|null, date: string, source: 'history'|'ai'|null}>, unparsed: list<string>}
+     * @return array{entries: list<array{type: string, amount: string, currency: string|null, account_id: int|null, category_id: int|null, description: string|null, date: string, source: 'history'|'ai'|null}>, unparsed: list<string>}
      */
     public function parse(User $user, string $text): array
     {
@@ -79,6 +79,7 @@ class QuickEntryService
             $entries[] = [
                 'type' => $entry['type'],
                 'amount' => $entry['amount'],
+                'currency' => $entry['currency'],
                 'account_id' => $entry['account_id'],
                 'category_id' => $categoryId,
                 'description' => $entry['description'],

@@ -66,6 +66,11 @@ class ReceiptFileStore
         }
     }
 
+    public function discardAll(User $user): void
+    {
+        Storage::disk('local')->deleteDirectory($this->folder($user));
+    }
+
     private function folder(User $user): string
     {
         return 'receipt-uploads/'.$user->id;

@@ -30,7 +30,7 @@ use Illuminate\Support\Str;
  */
 class StatementImporter
 {
-    /** The most lines one request takes, so a big statement cannot time out and roll everything back. */
+    /** The most lines one request turns into transactions or links, so a big statement cannot time out and roll everything back. */
     public const MAX_LINES_PER_IMPORT = 500;
 
     public function __construct(
@@ -47,32 +47,21 @@ class StatementImporter
     public function import(User $user, Statement $statement, Account $account, array $choices, bool $allUnmatched = false): array
     {
         return DB::transaction(function () use ($user, $statement, $account, $choices, $allUnmatched) {
-            $ids = array_slice(array_keys($choices), 0, self::MAX_LINES_PER_IMPORT);
-            $remaining = count($choices) - count($ids);
-
-            if ($allUnmatched) {
-                $rest = StatementLine::query()
-                    ->where('statement_id', $statement->id)
-                    ->where('user_id', $user->id)
-                    ->where('match_status', StatementLineStatus::Unmatched->value)
-                    ->whereNotIn('id', array_keys($choices));
-
-                $taken = (clone $rest)->orderBy('posted_on')->orderBy('id')->limit(max(0, self::MAX_LINES_PER_IMPORT - count($ids)))->pluck('id')->all();
-                $remaining += (clone $rest)->count() - count($taken);
-                $ids = [...$ids, ...$taken];
-            }
-
+            // Refused lines cost nothing and stay open, so only what is taken counts towards the cap:
+            // otherwise the same refused lines would fill it every time and hide the rest.
             $lines = StatementLine::query()
                 ->where('statement_id', $statement->id)
                 ->where('user_id', $user->id)
-                ->whereIn('id', array_values(array_unique($ids)))
+                ->where(fn ($query) => $query
+                    ->whereIn('id', array_keys($choices))
+                    ->when($allUnmatched, fn ($query) => $query->orWhere('match_status', StatementLineStatus::Unmatched->value)))
                 ->orderBy('posted_on')
                 ->orderBy('id')
                 ->lockForUpdate()
                 ->get();
 
             $matches = $this->matcher->matchesFor($statement, $account->id);
-            $lookAlikes = $this->matcher->candidates($statement, $lines->pluck('id')->map(fn ($id) => (int) $id)->values()->all(), $account->id);
+            $lookAlikes = $this->matcher->candidates($statement, $allUnmatched ? null : $lines->pluck('id')->map(fn ($id) => (int) $id)->values()->all(), $account->id);
 
             $categoryTypes = $user->categories()->get(['id', 'type'])
                 ->mapWithKeys(fn (Category $category) => [$category->id => $category->type->value])
@@ -82,9 +71,15 @@ class StatementImporter
                 ? $this->suggestCategories($user, $lines->filter(fn (StatementLine $line) => ! isset($choices[$line->id])))
                 : [];
 
-            $result = ['imported' => 0, 'already_in_app' => 0, 'refused' => [], 'remaining' => $remaining];
+            $result = ['imported' => 0, 'already_in_app' => 0, 'refused' => [], 'remaining' => 0];
 
-            foreach ($lines as $line) {
+            foreach ($lines as $position => $line) {
+                if ($result['imported'] + $result['already_in_app'] >= self::MAX_LINES_PER_IMPORT) {
+                    $result['remaining'] = $lines->count() - $position;
+
+                    break;
+                }
+
                 $notOpen = 'Only lines that are not in Flusso can be imported.';
 
                 if ($line->match_status !== StatementLineStatus::Unmatched) {
@@ -93,7 +88,7 @@ class StatementImporter
                     continue;
                 }
 
-                if (isset($matches[$line->id])) {
+                if (isset($matches[$line->id]) && ! ($choices[$line->id]['force'] ?? false)) {
                     if ($this->claim($line, StatementLineStatus::Matched, $matches[$line->id])) {
                         $result['already_in_app']++;
                     } else {

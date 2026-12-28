@@ -105,13 +105,13 @@ test('an amount with more than two decimals is not guessed', function () {
         ->and($result['unparsed'])->toBe(['cafea 2.5555']);
 });
 
-test('a currency word never converts the amount, even next to an account of another currency', function () {
+test('an account in another currency than the one typed is never picked', function () {
     $user = User::factory()->create();
-    $ron = quickEntryAccount($user, 'Cash RON', 'RON');
+    quickEntryAccount($user, 'Cash RON', 'RON');
+    quickEntryAccount($user, 'Revolut', 'EUR');
 
-    $result = quickEntryParse($user, 'cafea 10 eur cash ron');
-
-    expect($result['entries'][0])->toMatchArray(['amount' => '10', 'account_id' => $ron->id]);
+    expect(quickEntryParse($user, 'cafea 10 eur cash ron')['entries'][0])->toMatchArray(['amount' => '10', 'currency' => 'EUR', 'account_id' => null])
+        ->and(quickEntryParse($user, 'taxi 40 lei revolut')['entries'][0])->toMatchArray(['amount' => '40', 'currency' => 'RON', 'account_id' => null]);
 });
 
 test('accounts are matched by their own names, ignoring case and diacritics', function () {

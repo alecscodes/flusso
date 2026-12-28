@@ -2,7 +2,7 @@
 import AiController from '@/actions/App/Http/Controllers/Settings/AiController';
 import { Button, Checkbox, Input, Label } from '@/components/ui';
 import { Form, Head } from '@inertiajs/vue3';
-import { reactive, ref, watch } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 
 interface AiConfig {
     enabled: boolean;
@@ -54,7 +54,15 @@ const features = reactive<Record<string, boolean>>({
     ...props.config.features,
 });
 
-// A saved URL belongs to one provider: never carry it (and the key) over to another one.
+// The server drops a stored key when the provider or its URL changes, unless a new one is typed.
+const keyStillApplies = computed(
+    () =>
+        props.config.has_api_key &&
+        driver.value === props.config.driver &&
+        url.value.trim() === (props.config.url ?? ''),
+);
+
+// A saved URL belongs to one provider: never carry it over to another one.
 watch(driver, () => {
     url.value = '';
 });
@@ -185,9 +193,11 @@ const urlHints: Record<string, string> = {
                     type="password"
                     :error="errors.api_key"
                     :placeholder="
-                        config.has_api_key
+                        keyStillApplies
                             ? 'A key is stored. Type to replace it.'
-                            : 'Not needed for local models'
+                            : config.has_api_key
+                              ? 'Enter the key of this provider (the stored one is removed)'
+                              : 'Not needed for local models'
                     "
                     autocomplete="off"
                 />

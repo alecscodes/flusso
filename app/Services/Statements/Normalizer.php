@@ -5,8 +5,8 @@ namespace App\Services\Statements;
 use Illuminate\Support\Str;
 
 /**
- * Turns the dates and amounts found in statements (any bank, Italian or
- * English) into 'Y-m-d' and signed '-1234.56' strings, or null when unsure.
+ * Turns the dates and amounts found in statements (any bank, Italian, Romanian
+ * or English) into 'Y-m-d' and signed '-1234.56' strings, or null when unsure.
  */
 final class Normalizer
 {
@@ -23,6 +23,7 @@ final class Normalizer
         'gen' => 1, 'jan' => 1, 'feb' => 2, 'mar' => 3, 'apr' => 4, 'mag' => 5, 'may' => 5,
         'giu' => 6, 'jun' => 6, 'lug' => 7, 'jul' => 7, 'ago' => 8, 'aug' => 8,
         'set' => 9, 'sep' => 9, 'ott' => 10, 'oct' => 10, 'nov' => 11, 'dic' => 12, 'dec' => 12,
+        'ian' => 1, 'mai' => 5, 'iun' => 6, 'iul' => 7, 'noi' => 11,
     ];
 
     /**

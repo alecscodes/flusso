@@ -76,7 +76,8 @@ class AiSettings
     }
 
     /**
-     * Save the form. An empty `api_key` keeps the stored one; `clear_api_key` removes it.
+     * Save the form. An empty `api_key` keeps the stored one, unless the provider or its URL
+     * changed: a key is never sent to a server it was not entered for. `clear_api_key` removes it.
      *
      * @param  array<string, mixed>  $input
      */
@@ -87,6 +88,7 @@ class AiSettings
         $apiKey = match (true) {
             is_string($input['api_key'] ?? null) && trim($input['api_key']) !== '' => trim($input['api_key']),
             (bool) ($input['clear_api_key'] ?? false) => null,
+            $input['driver'] !== $current['driver'] || $this->filled($input['url'] ?? null) !== $current['url'] => null,
             default => $current['api_key'],
         };
 

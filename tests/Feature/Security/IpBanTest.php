@@ -335,3 +335,33 @@ test('a crash on a storage path is not a probe and bans nobody', function () {
 
     expect(DB::table('banned_ips')->where('ip', '203.0.113.66')->exists())->toBeFalse();
 });
+
+test('a visitor connecting directly cannot name another IP', function (string $header) {
+    $request = Request::create('/test', 'GET');
+    $request->server->set('REMOTE_ADDR', '9.9.9.9');
+    $request->server->set('HTTP_CF_RAY', 'forged');
+    $request->server->set($header, '8.8.8.8');
+
+    app(IpBanService::class)->ban($request, 'Test ban');
+
+    expect(DB::table('banned_ips')->pluck('ip')->all())->toBe(['9.9.9.9']);
+})->with(['HTTP_X_REAL_IP', 'HTTP_X_FORWARDED_FOR', 'HTTP_CF_CONNECTING_IP']);
+
+test('behind a private proxy only the address the proxy added is banned', function () {
+    $request = Request::create('/test', 'GET');
+    $request->server->set('REMOTE_ADDR', '172.18.0.2');
+    $request->server->set('HTTP_X_FORWARDED_FOR', '8.8.8.8, 9.9.9.9');
+
+    app(IpBanService::class)->ban($request, 'Test ban');
+
+    expect(DB::table('banned_ips')->pluck('ip')->all())->toBe(['9.9.9.9']);
+});
+
+test('the request IP ignores forwarded headers from an unknown peer', function () {
+    Route::get('/_ip', fn (Request $request) => $request->ip());
+
+    $this->withServerVariables(['REMOTE_ADDR' => '9.9.9.9'])
+        ->withHeaders(['X-Forwarded-For' => '8.8.8.8', 'CF-Connecting-IP' => '8.8.4.4'])
+        ->get('/_ip')
+        ->assertSeeText('9.9.9.9');
+});

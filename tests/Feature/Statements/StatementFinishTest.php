@@ -753,21 +753,38 @@ test('a line that several transactions fit is refused unless it is imported on i
         ->and($line->refresh()->match_status)->toBe(StatementLineStatus::Imported);
 });
 
-test('one import takes at most the cap and says how many remain', function () {
+test('refused lines never fill the cap of one import, so the rest is always reached', function () {
     [$user, $account, $statement] = statementImportSetup();
     $now = now();
 
     StatementLine::query()->insert(array_map(fn (int $i) => [
         'statement_id' => $statement->id, 'user_id' => $user->id, 'posted_on' => '2024-03-10', 'amount' => -1.00 - $i,
-        'currency' => 'USD', 'description' => "Line {$i}", 'parsed_by' => 'csv', 'match_status' => 'unmatched',
+        'currency' => $i <= 505 ? 'USD' : 'EUR', 'description' => "Line {$i}", 'parsed_by' => 'csv', 'match_status' => 'unmatched',
         'created_at' => $now, 'updated_at' => $now,
-    ], range(1, StatementImporter::MAX_LINES_PER_IMPORT + 5)));
+    ], range(1, 508)));
 
     $result = app(StatementImporter::class)->import($user, $statement, $account, [], true);
 
-    expect($result['remaining'])->toBe(5)
-        ->and($result['imported'])->toBe(0)
-        ->and(count($result['refused']))->toBe(StatementImporter::MAX_LINES_PER_IMPORT);
+    expect($result['remaining'])->toBe(0)
+        ->and($result['imported'])->toBe(3)
+        ->and(count($result['refused']))->toBe(505);
+});
+
+test('one import takes at most the cap and the next one goes on from there', function () {
+    [$user, $account, $statement] = statementImportSetup();
+    $now = now();
+    $cap = StatementImporter::MAX_LINES_PER_IMPORT;
+
+    StatementLine::query()->insert(array_map(fn (int $i) => [
+        'statement_id' => $statement->id, 'user_id' => $user->id, 'posted_on' => '2024-03-10', 'amount' => -1.00 - $i,
+        'currency' => 'EUR', 'description' => "Line {$i}", 'parsed_by' => 'csv', 'match_status' => 'unmatched',
+        'created_at' => $now, 'updated_at' => $now,
+    ], range(1, $cap + 5)));
+
+    $import = fn () => app(StatementImporter::class)->import($user, $statement, $account, [], true);
+
+    expect($import())->toMatchArray(['imported' => $cap, 'remaining' => 5])
+        ->and($import())->toMatchArray(['imported' => 5, 'remaining' => 0]);
 });
 
 test('a category is looked up once per description in one request', function () {

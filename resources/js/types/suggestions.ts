@@ -20,6 +20,8 @@ export interface CategorySuggestion {
 export interface QuickEntry {
     type: 'income' | 'expense';
     amount: string;
+    /** The currency typed in the line, if any. */
+    currency: string | null;
     account_id: number | null;
     category_id: number | null;
     description: string | null;

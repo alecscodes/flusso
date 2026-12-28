@@ -14,7 +14,7 @@ namespace App\Services\Statements;
  * stays positive and the line is flagged so the owner can fix its sign.
  *
  * @phpstan-type Marker array{kind: string, start: int, end: int}
- * @phpstan-type Row array{dates: list<string>, description: string, token: string, start: int, end: int, line: string, markers: list<Marker>|null}
+ * @phpstan-type Row array{dates: list<string>, description: string, token: string, currency: string|null, start: int, end: int, line: string, markers: list<Marker>|null}
  */
 class PdfLineParser
 {
@@ -32,6 +32,8 @@ class PdfLineParser
 
     /** How much closer the best column must be than the next one for the choice to be certain. */
     private const MIN_COLUMN_MARGIN = 3;
+
+    private const CURRENCY_SYMBOLS = ['€' => 'EUR', '$' => 'USD', '£' => 'GBP', 'LEI' => 'RON'];
 
     public function parse(string $text): ?ParseResult
     {
@@ -58,7 +60,7 @@ class PdfLineParser
                 continue;
             }
 
-            $lines[] = new ParsedLine($posted, mb_substr($row['description'], 0, 500), $value, null, $row['line'], 'pdf', $uncertain);
+            $lines[] = new ParsedLine($posted, mb_substr($row['description'], 0, 500), $value, $row['currency'], $row['line'], 'pdf', $uncertain);
         }
 
         return $lines === [] ? null : new ParseResult($lines, 'pdf', dateOrderAssumed: $order['assumed']);
@@ -113,8 +115,8 @@ class PdfLineParser
         $restOffset = $matches[3][1];
         $amounts = [];
 
-        while (count($amounts) < 2 && preg_match("/^(.*?)\\s+({$amount})(?:\\s?(?:EUR|RON|USD|GBP|€))?\$/iu", $rest, $found, PREG_OFFSET_CAPTURE) === 1) {
-            array_unshift($amounts, ['token' => $found[2][0], 'offset' => $restOffset + $found[2][1]]);
+        while (count($amounts) < 2 && preg_match("/^(.*?)\\s+({$amount})(?:\\s?(EUR|RON|LEI|USD|GBP|CHF|€|\\$|£))?\$/iu", $rest, $found, PREG_OFFSET_CAPTURE) === 1) {
+            array_unshift($amounts, ['token' => $found[2][0], 'offset' => $restOffset + $found[2][1], 'currency' => $this->currencyOf($found[2][0], $found[3][0] ?? '')]);
             $rest = $found[1][0];
         }
 
@@ -124,17 +126,37 @@ class PdfLineParser
             return null;
         }
 
+        // Two currencies on one line are what was paid abroad and what was booked: the booked one counts.
+        if (count($amounts) === 2 && $amounts[0]['currency'] !== null && $amounts[1]['currency'] !== null && $amounts[0]['currency'] !== $amounts[1]['currency']) {
+            array_shift($amounts);
+        }
+
         $start = mb_strlen(substr($line, 0, $amounts[0]['offset']));
 
         return [
             'dates' => array_filter([$matches[1][0], $matches[2][0]], fn (string $value) => $value !== ''),
             'description' => $description,
             'token' => $amounts[0]['token'],
+            'currency' => $amounts[0]['currency'],
             'start' => $start,
             'end' => $start + mb_strlen($amounts[0]['token']),
             'line' => trim((string) preg_replace('/\s+/u', ' ', $line)),
             'markers' => $markers,
         ];
+    }
+
+    /**
+     * The currency printed with an amount (a code or symbol after it, or a symbol in front), or null.
+     */
+    private function currencyOf(string $token, string $suffix): ?string
+    {
+        $code = mb_strtoupper($suffix);
+
+        if ($code === '' && preg_match('/[€$£]/u', $token, $symbol) === 1) {
+            $code = $symbol[0];
+        }
+
+        return $code === '' ? null : (self::CURRENCY_SYMBOLS[$code] ?? $code);
     }
 
     /**

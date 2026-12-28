@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Support\TrustedProxies;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -179,6 +180,13 @@ class IpBanService
     {
         $server = fn (string $key) => $_SERVER[$key] ?? $request->server($key);
 
+        $peer = $server('REMOTE_ADDR');
+
+        // Connected directly, not through a known proxy: every header is the visitor's own claim.
+        if (filled($peer) && ! TrustedProxies::contains($peer)) {
+            return $this->extractValidIps($peer);
+        }
+
         $cfRay = $server('HTTP_CF_RAY');
         $cfVisitor = $server('HTTP_CF_VISITOR');
         $isCloudflare = ! empty($cfRay) || ! empty($cfVisitor);
@@ -193,11 +201,13 @@ class IpBanService
             return array_values(array_unique($ips));
         }
 
-        // Not behind Cloudflare: try headers in priority order
+        // Not behind Cloudflare: the proxy's own X-Real-IP, else the last X-Forwarded-For entry (the
+        // one the proxy added; anything before it was sent by the visitor), else the peer itself.
         foreach (['HTTP_X_REAL_IP', 'HTTP_X_FORWARDED_FOR', 'REMOTE_ADDR'] as $header) {
             $ips = $this->extractValidIps($server($header));
-            if (! empty($ips)) {
-                return $ips;
+
+            if ($ips !== []) {
+                return [$ips[count($ips) - 1]];
             }
         }
 

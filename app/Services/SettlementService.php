@@ -242,9 +242,9 @@ class SettlementService
      */
     public function assertStillConsistent(Transaction $transaction): void
     {
-        // Every row, also those of deleted transactions: restoring them must still make sense.
-        $asExpense = $transaction->settlementsAsExpense()->with(['income' => fn ($query) => $query->withTrashed()])->get();
-        $asIncome = $transaction->settlementsAsIncome()->with(['expense' => fn ($query) => $query->withTrashed()])->get();
+        // Only the settlements the owner can see: one with a deleted transaction could not be removed, so it must not block.
+        $asExpense = $transaction->settlementsAsExpense()->live()->with('income')->get();
+        $asIncome = $transaction->settlementsAsIncome()->live()->with('expense')->get();
 
         if ($asExpense->isEmpty() && $asIncome->isEmpty()) {
             return;

@@ -132,3 +132,19 @@ test('testing the connection without a usable configuration says so', function (
 
     expect(app(AiManager::class)->isEnabled())->toBeFalse();
 });
+
+test('a stored key never follows a change of provider or URL', function (array $change, ?string $kept) {
+    $saved = ['driver' => 'openai-compatible', 'url' => 'https://one.example/v1', 'api_key' => 'secret-one'];
+    actingAs($this->owner)->patch(route('settings.ai.update'), aiPayload($saved))->assertSessionHasNoErrors();
+    actingAs($this->owner)->patch(route('settings.ai.update'), aiPayload([...$saved, 'api_key' => '', ...$change]))->assertSessionHasNoErrors();
+
+    app()->forgetInstance(AiSettings::class);
+
+    expect(app(AiSettings::class)->all()['api_key'])->toBe($kept);
+})->with([
+    'nothing changed' => [[], 'secret-one'],
+    'another model' => [['model' => 'other'], 'secret-one'],
+    'another provider' => [['driver' => 'openai', 'url' => null], null],
+    'another URL' => [['url' => 'https://two.example/v1'], null],
+    'another provider with its own key' => [['driver' => 'openai', 'url' => null, 'api_key' => 'secret-two'], 'secret-two'],
+]);

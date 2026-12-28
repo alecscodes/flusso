@@ -40,9 +40,15 @@ class AiController extends Controller
 
     public function update(AiSettingsUpdateRequest $request, AiSettings $settings): RedirectResponse
     {
+        $hadKey = $settings->hasApiKey();
+
         $settings->save($request->validated());
 
-        FlashToast::success('AI settings saved.');
+        if ($hadKey && ! $settings->hasApiKey() && ! $request->boolean('clear_api_key')) {
+            FlashToast::warning('AI settings saved. The stored key belonged to the previous provider, so it was removed: enter the key of the new one if it needs one.');
+        } else {
+            FlashToast::success('AI settings saved.');
+        }
 
         return redirect()->route('settings.ai.edit');
     }

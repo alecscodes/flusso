@@ -316,3 +316,34 @@ test('the alert threshold can be set, cleared and is validated', function () {
     actingAs($user)->put(route('accounts.update', $account), ['name' => 'Main', 'currency' => 'EUR', 'alert_threshold' => '1.234'])->assertSessionHasErrors('alert_threshold');
     actingAs($user)->post(route('accounts.store'), ['name' => 'Other', 'currency' => 'EUR', 'alert_threshold' => 'abc'])->assertSessionHasErrors('alert_threshold');
 });
+
+test('an overdue payment alerts once, not again every day it stays unpaid', function () {
+    $user = User::factory()->create();
+    $account = Account::factory()->create(['user_id' => $user->id, 'currency' => 'EUR', 'balance' => 10, 'alert_threshold' => 5]);
+    liquidityPayment($account, 50, '2026-10-28');
+    $service = app(LiquidityService::class);
+
+    expect($service->notifyUser($user))->toBe(2); // the shortfall and the threshold
+
+    foreach (range(1, 3) as $day) {
+        $this->travelTo("2026-11-0{$day} 12:00:00");
+        $this->travel(4)->days();
+
+        expect($service->notifyUser($user))->toBe(0);
+    }
+});
+
+test('a payment that becomes due and then overdue does not repeat its alert', function () {
+    $user = User::factory()->create();
+    $account = Account::factory()->create(['user_id' => $user->id, 'currency' => 'EUR', 'balance' => 10, 'alert_threshold' => 5]);
+    liquidityPayment($account, 50, '2026-11-04');
+    $service = app(LiquidityService::class);
+
+    expect($service->notifyUser($user))->toBe(2);
+
+    foreach (['2026-11-04', '2026-11-05', '2026-11-06'] as $day) {
+        $this->travelTo("{$day} 12:00:00");
+
+        expect($service->notifyUser($user))->toBe(0);
+    }
+});

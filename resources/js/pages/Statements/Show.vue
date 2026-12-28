@@ -82,6 +82,7 @@ interface ImportDraft {
     selected: boolean;
     description: string;
     category_id: string;
+    type: 'expense' | 'income';
 }
 
 interface Candidate {
@@ -97,6 +98,8 @@ interface Props {
     lines: PaginatedData<Line>;
     candidates: Record<number, Candidate[]>;
     status: string | null;
+    /** The account chosen to import a statement without one into. */
+    importAccountId: number | null;
     accounts: { id: number; name: string; currency: string }[];
     categories: CategoryOption[];
 }
@@ -107,7 +110,7 @@ const { formatDate } = useDate();
 const { formatCurrency } = useCurrency();
 
 const editing = ref(false);
-const form = useForm({
+const savedDetails = () => ({
     institution: props.statement.institution ?? '',
     account_label: props.statement.account_label ?? '',
     account_id: props.statement.account_id
@@ -115,6 +118,16 @@ const form = useForm({
         : '',
     period_start: props.statement.period_start ?? '',
     period_end: props.statement.period_end ?? '',
+});
+const form = useForm(savedDetails());
+
+// The AI may fill in the bank and period while the page is open: take them over, except in fields being edited.
+watch(savedDetails, (next, previous) => {
+    for (const key of Object.keys(next) as (keyof typeof next)[]) {
+        if (form[key] === previous[key]) {
+            form[key] = next[key];
+        }
+    }
 });
 
 const tabs = [
@@ -153,9 +166,16 @@ function saveDetails(): void {
 }
 
 function filterBy(value: string | null): void {
-    router.get(show.url(props.statement.id), value ? { status: value } : {}, {
-        preserveScroll: true,
-    });
+    router.get(
+        show.url(props.statement.id),
+        {
+            ...(value ? { status: value } : {}),
+            ...(props.importAccountId
+                ? { import_account: props.importAccountId }
+                : {}),
+        },
+        { preserveScroll: true },
+    );
 }
 
 function readAgain(): void {
@@ -185,23 +205,58 @@ function count(status: string): number {
 
 const drafts = reactive<Record<number, ImportDraft>>({});
 const importAccountId = ref(
-    props.statement.account_id ? String(props.statement.account_id) : '',
+    String(props.statement.account_id ?? props.importAccountId ?? ''),
 );
 const importErrors = ref<Record<string, string>>({});
 const importing = ref(false);
+
+// The look-alikes of an unlinked statement depend on the account it is imported into.
+function checkAgainstAccount(): void {
+    router.get(
+        show.url(props.statement.id),
+        {
+            ...(props.status ? { status: props.status } : {}),
+            ...(props.lines.current_page > 1
+                ? { page: props.lines.current_page }
+                : {}),
+            ...(importAccountId.value
+                ? { import_account: importAccountId.value }
+                : {}),
+        },
+        {
+            only: ['candidates', 'importAccountId', 'lines'],
+            preserveScroll: true,
+            preserveState: true,
+            replace: true,
+        },
+    );
+}
 
 watch(
     () => props.lines.data,
     (lines) => {
         for (const line of lines) {
-            if (line.match_status === 'unmatched' && !(line.id in drafts)) {
+            if (line.match_status !== 'unmatched') {
+                continue;
+            }
+
+            const type = lineType(line);
+            const suggested = line.suggested_category_id
+                ? String(line.suggested_category_id)
+                : '';
+            const draft = drafts[line.id];
+
+            if (!draft) {
                 drafts[line.id] = {
                     selected: false,
                     description: line.description,
-                    category_id: line.suggested_category_id
-                        ? String(line.suggested_category_id)
-                        : '',
+                    category_id: suggested,
+                    type,
                 };
+            } else if (draft.type !== type) {
+                // The sign was flipped: a category of the other kind no longer fits.
+                draft.type = type;
+                draft.category_id = suggested;
             }
         }
     },
@@ -226,10 +281,14 @@ function toggleAll(value: boolean): void {
     }
 }
 
-function categoriesFor(line: Line): CategoryOption[] {
-    const type = Number(line.amount) < 0 ? 'expense' : 'income';
+function lineType(line: Line): 'expense' | 'income' {
+    return Number(line.amount) < 0 ? 'expense' : 'income';
+}
 
-    return props.categories.filter((category) => category.type === type);
+function categoriesFor(line: Line): CategoryOption[] {
+    return props.categories.filter(
+        (category) => category.type === lineType(line),
+    );
 }
 
 function importAllSummary(): string {
@@ -576,8 +635,7 @@ function setAside(line: Line, restore: boolean): void {
                         ? 'line has'
                         : 'lines have'
                 }}
-                a sign that could not be told from the debit and credit columns
-                and
+                a sign that could not be told from the file and
                 {{ statement.sign_uncertain_count === 1 ? 'is' : 'are' }} shown
                 as money in. They are not imported until you check them: use
                 Flip sign where the amount is money out, or Sign is right where
@@ -659,6 +717,7 @@ function setAside(line: Line, restore: boolean): void {
                         <select
                             id="import_account_id"
                             v-model="importAccountId"
+                            @change="checkAgainstAccount"
                             class="flex h-11 w-full rounded-xl border border-input bg-background px-4 py-2 text-base focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none md:text-sm"
                         >
                             <option value="">Choose an account</option>
@@ -764,7 +823,7 @@ function setAside(line: Line, restore: boolean): void {
                                     )
                                 "
                                 variant="warning"
-                                title="The sign could not be read from the columns of the PDF."
+                                title="The file does not say whether this is money in or out."
                             >
                                 Check sign
                             </Badge>

@@ -36,6 +36,8 @@ afterEach(function () {
 
 function seedLegacyPlans(): void
 {
+    test()->travelTo('2026-10-27 12:00:00'); // the seeded due dates are past or future as of this day
+
     $at = ['created_at' => '2026-03-01 10:00:00', 'updated_at' => '2026-03-01 10:00:00'];
     DB::table('users')->insert(['id' => 1, 'name' => 'Owner', 'email' => 'owner@example.com', 'password' => 'x'] + $at);
     DB::table('categories')->insert(['id' => 1, 'user_id' => 1, 'name' => 'Bills', 'type' => 'expense'] + $at);
@@ -80,7 +82,6 @@ function seedLegacyPlans(): void
 }
 
 test('the migration numbers the occurrences, settles the paid state and tidies deleted rows', function () {
-    $this->travelTo('2026-10-27 12:00:00');
     seedLegacyPlans();
 
     $this->migration->up();
@@ -163,6 +164,7 @@ test('a failure part way leaves the table as it was and the migration can run ag
         ->and(DB::scalar('pragma foreign_keys'))->toBe(1);
 
     DB::statement('drop index payments_user_id_due_date_index');
+    $this->travel(1)->seconds(); // its backup file is named by the second
     $this->migration->up();
 
     expect(Schema::hasColumn('payments', 'is_paid'))->toBeFalse()
@@ -170,7 +172,6 @@ test('a failure part way leaves the table as it was and the migration can run ag
 });
 
 test('a standalone payment that was deleted and never paid does not come back as a rule', function () {
-    $this->travelTo('2026-10-27 12:00:00');
     seedLegacyPlans();
     DB::table('payments')->insert([
         'id' => 11, 'user_id' => 1, 'account_id' => 1, 'category_id' => 1, 'recurring_payment_id' => null, 'type' => 'expense', 'amount' => 10,

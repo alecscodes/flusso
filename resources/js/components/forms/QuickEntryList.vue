@@ -36,7 +36,10 @@ const rows = computed(() =>
             account,
             category,
             label: entry.description || 'No description',
-            amount: formatCurrency(entry.amount, account?.currency ?? 'EUR'),
+            amount: formatCurrency(
+                entry.amount,
+                account?.currency ?? entry.currency ?? 'EUR',
+            ),
             canSave: !!account,
         };
     }),

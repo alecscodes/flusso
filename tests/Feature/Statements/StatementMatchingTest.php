@@ -177,7 +177,7 @@ test('a transfer between currencies matches the amount that arrived', function (
     ]);
 
     $inStatement = Statement::factory()->create(['user_id' => $user->id, 'account_id' => $to->id]);
-    statementsLine($inStatement, '2024-03-10', 497.50);
+    statementsLine($inStatement, '2024-03-10', 497.50)->update(['currency' => 'RON']);
 
     expect(app(StatementMatcher::class)->match($inStatement))->toBe(['matched' => 1, 'unmatched' => 0]);
 });

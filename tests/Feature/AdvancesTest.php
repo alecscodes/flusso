@@ -766,3 +766,17 @@ test('a settlement can still be removed while its income is in the trash', funct
 
     expect(TransactionSettlement::query()->whereKey($settlement->id)->exists())->toBeFalse();
 });
+
+test('a settlement whose other side was deleted does not block editing', function () {
+    [$user, $account, $person] = advancesSetup();
+    $expense = advancesBook($user, $account, 'expense', 50, $person);
+    $income = advancesBook($user, $account, 'income', 50, $person);
+    app(SettlementService::class)->allocate($user, $income, advancesAllocation($expense, 50));
+    app(TransactionService::class)->deleteTransaction($income);
+
+    app(TransactionService::class)->updateTransaction($expense->fresh(), [
+        'type' => 'expense', 'account_id' => $account->id, 'amount' => 30, 'date' => '2026-04-12', 'counterparty_id' => null, 'is_advance' => false,
+    ]);
+
+    expect($expense->fresh())->amount->toBe('30.00')->counterparty_id->toBeNull();
+});

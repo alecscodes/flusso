@@ -127,16 +127,17 @@ class StatementController extends Controller
             ]);
         }
 
-        FlashToast::success(count($added) === 1
-            ? 'Statement added to your vault.'
-            : count($added).' statements added to your vault.');
+        // One toast is shown per response, so everything worth saying goes in it.
+        $message = count($added) === 1 ? 'Statement added to your vault.' : count($added).' statements added to your vault.';
 
         if (collect($added)->contains(fn (Statement $statement) => $statement->parse_status === StatementParseStatus::PendingAi)) {
-            FlashToast::info('The AI is reading what could not be read directly. This can take a few minutes.');
+            $message .= ' The AI is reading what could not be read directly, which can take a few minutes.';
         }
 
         if ($duplicates !== []) {
-            FlashToast::warning('Skipped, already in your vault: '.implode(', ', $duplicates));
+            FlashToast::warning($message.' Skipped, already in your vault: '.implode(', ', $duplicates));
+        } else {
+            FlashToast::success($message);
         }
 
         return count($added) === 1 && $duplicates === []
@@ -163,7 +164,10 @@ class StatementController extends Controller
             ->withQueryString();
 
         $pageIds = $lines->getCollection()->pluck('id')->all();
-        $candidates = $this->matcher->candidates($statement, $pageIds);
+        // A statement without an account is checked against the one chosen to import into.
+        $chosen = $statement->account_id === null ? (int) $request->query('import_account') : 0;
+        $importAccountId = $chosen !== 0 && $request->user()->accounts()->whereKey($chosen)->exists() ? $chosen : null;
+        $candidates = $this->matcher->candidates($statement, $pageIds, $importAccountId);
         $suggestedCategories = $this->importer->suggestCategories(
             $request->user(),
             $lines->getCollection()->filter(fn (StatementLine $line) => $line->match_status === StatementLineStatus::Unmatched),
@@ -213,6 +217,7 @@ class StatementController extends Controller
                 ->map(fn (array $transactions) => array_map($this->transactionSummary(...), array_slice($transactions, 0, self::CANDIDATES_PER_LINE)))
                 ->all(),
             'status' => $status?->value,
+            'importAccountId' => $importAccountId,
             'accounts' => $this->accountOptions($request->user()),
             'categories' => $request->user()->categories()->orderBy('name')->get(['id', 'name', 'type'])
                 ->map(fn (Category $category) => ['id' => $category->id, 'name' => $category->name, 'type' => $category->type->value])

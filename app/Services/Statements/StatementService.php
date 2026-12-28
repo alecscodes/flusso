@@ -146,9 +146,17 @@ class StatementService
             return;
         }
 
-        $this->replaceLines($statement, $result, [
+        $outcome = $this->replaceLines($statement, $result, [
             'parse_status' => $result->partial ? StatementParseStatus::AiPartial : StatementParseStatus::Done,
         ]);
+
+        if ($outcome === StatementReadOutcome::Refused) {
+            // The owner decided a line meanwhile: the lines they work with stay, and nothing is waited for any more.
+            Statement::query()
+                ->whereKey($statement->id)
+                ->where('parse_status', StatementParseStatus::PendingAi->value)
+                ->update(['parse_status' => StatementParseStatus::Done->value]);
+        }
     }
 
     /**
