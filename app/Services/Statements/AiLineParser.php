@@ -14,13 +14,17 @@ use ArrayAccess;
  */
 class AiLineParser
 {
-    public const MAX_CHUNKS = 6;
+    public const MAX_CHUNKS = 12;
 
     public const MAX_LINES = 1500;
 
-    private const CHUNK_CHARACTERS = 6000;
+    /** Small enough for a local model on a plain CPU to list the rows of one chunk within its timeout. */
+    private const CHUNK_CHARACTERS = 3000;
 
-    private const TIMEOUT_SECONDS = 60;
+    private const TIMEOUT_SECONDS = 240;
+
+    /** For all the chunks together: ends well before the job that runs this is killed (600 seconds). */
+    private const TOTAL_SECONDS = 540;
 
     public function __construct(private readonly AiManager $ai) {}
 
@@ -39,9 +43,14 @@ class AiLineParser
         $chunks = $this->chunks($text);
         $truncated = count($chunks) > $maxChunks;
         $partial = false;
+        $startedAt = hrtime(true);
 
         foreach (array_slice($chunks, 0, $maxChunks) as $chunk) {
-            $response = $this->ai->prompt(new StatementLinesAgent, "Bank statement text:\n\n".$chunk, [], self::TIMEOUT_SECONDS);
+            $secondsLeft = self::TOTAL_SECONDS - (int) ((hrtime(true) - $startedAt) / 1e9);
+
+            $response = $secondsLeft > 0
+                ? $this->ai->prompt(new StatementLinesAgent, "Bank statement text:\n\n".$chunk, [], min(self::TIMEOUT_SECONDS, $secondsLeft))
+                : null;
 
             if ($response === null) {
                 // A later chunk the model could not read: what was read so far is only part of the file.

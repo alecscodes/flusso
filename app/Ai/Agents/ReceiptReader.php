@@ -2,9 +2,11 @@
 
 namespace App\Ai\Agents;
 
+use App\Ai\Concerns\AnswersDirectly;
 use App\Enums\ReceiptScanMode;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Ai\Contracts\Agent;
+use Laravel\Ai\Contracts\HasProviderOptions;
 use Laravel\Ai\Contracts\HasStructuredOutput;
 use Laravel\Ai\Promptable;
 use Stringable;
@@ -13,9 +15,9 @@ use Stringable;
  * Reads a shopping receipt (Italian, Romanian or English) into a few fields. It
  * only proposes: the owner reviews everything before anything is saved.
  */
-class ReceiptReader implements Agent, HasStructuredOutput
+class ReceiptReader implements Agent, HasProviderOptions, HasStructuredOutput
 {
-    use Promptable;
+    use AnswersDirectly, Promptable;
 
     public function __construct(private readonly ReceiptScanMode $mode) {}
 

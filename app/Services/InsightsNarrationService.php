@@ -6,6 +6,8 @@ use App\Ai\Agents\InsightsNarrator;
 use App\Enums\AiFeature;
 use App\Models\User;
 use App\Services\Ai\AiManager;
+use ArrayAccess;
+use DateTimeInterface;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 
@@ -22,6 +24,8 @@ class InsightsNarrationService
     public const MAX_LENGTH = 600;
 
     private const CACHE_DAYS = 14;
+
+    private const RETRY_MINUTES = 5;
 
     private const LANGUAGES = ['ro' => 'Romanian', 'it' => 'Italian', 'en' => 'English'];
 
@@ -48,14 +52,17 @@ class InsightsNarrationService
             hash('sha256', json_encode([$input, $language], JSON_THROW_ON_ERROR)),
         );
 
-        $text = Cache::remember($key, now()->addDays(self::CACHE_DAYS), function () use ($input, $language): ?string {
-            $prompt = "Answer in {$language}.\nFigures:\n".json_encode($input, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
-            $response = $this->ai->prompt(new InsightsNarrator, $prompt, timeout: 30);
+        // A failure is remembered for a few minutes, so a model that is down does not slow every visit.
+        $ttl = fn (string $text): DateTimeInterface => $text === '' ? now()->addMinutes(self::RETRY_MINUTES) : now()->addDays(self::CACHE_DAYS);
 
-            return $response === null ? null : $this->clean($response->text);
+        $text = Cache::remember($key, $ttl, function () use ($input, $language): string {
+            $prompt = "Answer in {$language}.\nFigures:\n".json_encode($input, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+            $response = $this->ai->prompt(new InsightsNarrator, $prompt, timeout: 60);
+
+            return $response instanceof ArrayAccess && is_string($response['summary'] ?? null) ? (string) $this->clean($response['summary']) : '';
         });
 
-        return is_string($text) && $text !== '' ? ['text' => $text, 'source' => 'ai'] : $template;
+        return $text !== '' ? ['text' => $text, 'source' => 'ai'] : $template;
     }
 
     /**
@@ -68,6 +75,7 @@ class InsightsNarrationService
     {
         return [
             'period' => ['start' => $insights['period']['start'], 'end' => $insights['period']['end']],
+            'is_running' => $insights['period']['is_current'],
             'currency' => $insights['currency'],
             'is_estimate' => $insights['is_estimate'],
             'income' => $insights['summary']['income'],

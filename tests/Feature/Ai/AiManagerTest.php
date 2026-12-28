@@ -1,10 +1,15 @@
 <?php
 
+use App\Ai\Agents\ConnectionCheckAgent;
 use App\Enums\AiFeature;
 use App\Services\Ai\AiManager;
 use App\Services\Ai\AiSettings;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Laravel\Ai\Contracts\HasProviderOptions;
+use Laravel\Ai\Enums\Lab;
 use Laravel\Ai\Providers\Provider;
 
 use function Laravel\Ai\agent;
@@ -93,4 +98,21 @@ test('a local provider works without a key', function () {
     configureAi(['driver' => 'ollama', 'api_key' => '']);
 
     expect(app(AiManager::class)->isEnabled())->toBeTrue();
+});
+
+test('a local model answers without thinking and with room for a long prompt, others get no such options', function () {
+    Http::fake(['*/api/chat' => Http::response(['message' => ['role' => 'assistant', 'content' => '{"ok":true}'], 'done' => true])]);
+    app(AiSettings::class)->save(['enabled' => true, 'driver' => 'ollama', 'url' => 'http://ollama.test:11434', 'model' => 'qwen3:4b', 'vision' => false, 'features' => []]);
+
+    expect(app(AiManager::class)->prompt(new ConnectionCheckAgent, 'Ping'))->not->toBeNull();
+
+    Http::assertSent(fn (Request $request) => $request['think'] === false && $request['options']['num_ctx'] === 8192);
+
+    foreach (File::files(app_path('Ai/Agents')) as $file) {
+        $agent = (new ReflectionClass('App\\Ai\\Agents\\'.$file->getBasename('.php')))->newInstanceWithoutConstructor();
+
+        expect($agent)->toBeInstanceOf(HasProviderOptions::class)
+            ->and($agent->providerOptions(Lab::Ollama))->toHaveKey('think', false)
+            ->and($agent->providerOptions(Lab::OpenAI))->toBe([]);
+    }
 });

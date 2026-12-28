@@ -14,7 +14,8 @@ class ReceiptOcr
     public function read(string $imagePath): ?string
     {
         try {
-            $process = new Process(['tesseract', $imagePath, 'stdout', '-l', 'eng+ita+ron']);
+            // One thread: its OpenMP threads stall for minutes while a local model keeps every core busy.
+            $process = new Process(['tesseract', $imagePath, 'stdout', '-l', 'eng+ita+ron'], env: ['OMP_THREAD_LIMIT' => '1']);
             $process->setTimeout(60);
             $process->run();
 

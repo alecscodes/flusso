@@ -2,8 +2,10 @@
 
 namespace App\Ai\Agents;
 
+use App\Ai\Concerns\AnswersDirectly;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Ai\Contracts\Agent;
+use Laravel\Ai\Contracts\HasProviderOptions;
 use Laravel\Ai\Contracts\HasStructuredOutput;
 use Laravel\Ai\Promptable;
 
@@ -12,9 +14,9 @@ use Laravel\Ai\Promptable;
  * the amount, account and date are taken out. It never sees amounts, accounts or balances,
  * and its answer is only a suggestion checked against the real category ids.
  */
-class QuickEntryAgent implements Agent, HasStructuredOutput
+class QuickEntryAgent implements Agent, HasProviderOptions, HasStructuredOutput
 {
-    use Promptable;
+    use AnswersDirectly, Promptable;
 
     public function instructions(): string
     {

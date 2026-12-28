@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Settings;
 
+use App\Ai\Agents\ConnectionCheckAgent;
 use App\Enums\AiFeature;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Settings\AiSettingsUpdateRequest;
@@ -11,8 +12,6 @@ use App\Support\FlashToast;
 use Illuminate\Http\RedirectResponse;
 use Inertia\Inertia;
 use Inertia\Response;
-
-use function Laravel\Ai\agent;
 
 class AiController extends Controller
 {
@@ -64,7 +63,7 @@ class AiController extends Controller
             return redirect()->route('settings.ai.edit');
         }
 
-        $response = $ai->prompt(agent(instructions: 'Reply with the single word OK.'), 'Ping', timeout: 30);
+        $response = $ai->prompt(new ConnectionCheckAgent, 'Ping', timeout: 60);
 
         if ($response === null) {
             FlashToast::error('The model did not answer. Check the URL, the key and the model name.');

@@ -57,9 +57,7 @@ function changeClass(amount: number): string {
 
 // A running period is compared with the same days of the one before it.
 const previousLabel = computed(() =>
-    props.insights.period.is_current
-        ? 'by this day last period'
-        : 'last period',
+    props.insights.period.is_current ? 'same days last period' : 'last period',
 );
 
 const money = (amount: number, currency = props.insights.currency) =>

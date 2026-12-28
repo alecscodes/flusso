@@ -2,8 +2,10 @@
 
 namespace App\Ai\Agents;
 
+use App\Ai\Concerns\AnswersDirectly;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Ai\Contracts\Agent;
+use Laravel\Ai\Contracts\HasProviderOptions;
 use Laravel\Ai\Contracts\HasStructuredOutput;
 use Laravel\Ai\Promptable;
 use Stringable;
@@ -13,9 +15,9 @@ use Stringable;
  * for layouts the deterministic parsers cannot read: its output is validated
  * line by line and never written anywhere without that.
  */
-class StatementLinesAgent implements Agent, HasStructuredOutput
+class StatementLinesAgent implements Agent, HasProviderOptions, HasStructuredOutput
 {
-    use Promptable;
+    use AnswersDirectly, Promptable;
 
     /**
      * Get the instructions that the agent should follow.

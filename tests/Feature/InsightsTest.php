@@ -383,7 +383,7 @@ test('the narrator only receives figures and category names', function () {
         'description' => 'Secret dentist visit', 'counterparty_id' => $person->id, 'is_advance' => true,
     ]);
 
-    InsightsNarrator::fake(['You spent 123.45 EUR, mostly on Groceries.']);
+    InsightsNarrator::fake([['summary' => 'You spent 123.45 EUR, mostly on Groceries.']]);
 
     $insights = app(InsightsService::class)->forPeriod($user);
     $result = app(InsightsNarrationService::class)->narrate($user, $insights, 'ro');
@@ -404,7 +404,7 @@ test('the narrative is cached per input so a reload never calls the model again'
     [$user, $account] = insightsSetup();
     $food = insightsCategory($user, 'Food');
     insightsBook($user, $account, 'expense', 50, '2026-11-02', $food);
-    InsightsNarrator::fake(['First paragraph.', 'Second paragraph.']);
+    InsightsNarrator::fake([['summary' => 'First paragraph.'], ['summary' => 'Second paragraph.']]);
     $narration = app(InsightsNarrationService::class);
 
     $first = $narration->narrate($user, app(InsightsService::class)->forPeriod($user), 'en');
@@ -434,7 +434,7 @@ test('the template sentence is used when AI is off', function () {
     InsightsNarrator::assertNeverPrompted();
 });
 
-test('a failing model gives the template sentence and is not cached', function () {
+test('a failing model gives the template sentence and is tried again a few minutes later', function () {
     insightsEnableAi();
     [$user, $account] = insightsSetup();
     insightsBook($user, $account, 'expense', 50, '2026-11-02', insightsCategory($user, 'Food'));
@@ -444,7 +444,11 @@ test('a failing model gives the template sentence and is not cached', function (
 
     expect($narration->narrate($user, $insights))->toBe(['text' => $insights['sentence'], 'source' => 'template']);
 
-    InsightsNarrator::fake(['Recovered.']);
+    InsightsNarrator::fake([['summary' => 'Recovered.']]);
+
+    expect($narration->narrate($user, $insights)['source'])->toBe('template');
+
+    $this->travel(6)->minutes();
 
     expect($narration->narrate($user, $insights))->toBe(['text' => 'Recovered.', 'source' => 'ai']);
 });
@@ -456,14 +460,14 @@ test('the model output is stripped of tags, capped and never empty', function ()
     $insights = app(InsightsService::class)->forPeriod($user);
     $narration = app(InsightsNarrationService::class);
 
-    InsightsNarrator::fake(["   \n  "]);
+    InsightsNarrator::fake([['summary' => "   \n  "]]);
     expect($narration->narrate($user, $insights)['source'])->toBe('template');
 
     $insights['summary']['expenses'] = 51.0;
-    InsightsNarrator::fake(['<b>You spent</b> <i>a lot</i>']);
+    InsightsNarrator::fake([['summary' => '<b>You spent</b> <i>a lot</i>']]);
     expect($narration->narrate($user, $insights)['text'])->toBe('You spent a lot');
 
     $insights['summary']['expenses'] = 52.0;
-    InsightsNarrator::fake([str_repeat('word ', 300)]);
+    InsightsNarrator::fake([['summary' => str_repeat('word ', 300)]]);
     expect(mb_strlen($narration->narrate($user, $insights)['text']))->toBeLessThanOrEqual(600);
 });

@@ -26,7 +26,7 @@ const checkboxClasses = computed(() =>
         'disabled:cursor-not-allowed disabled:opacity-50',
         props.modelValue
             ? 'border-primary bg-primary text-primary-foreground'
-            : 'border-input hover:border-primary/50',
+            : 'border-muted-foreground/50 hover:border-primary/50',
         props.class
     )
 );
