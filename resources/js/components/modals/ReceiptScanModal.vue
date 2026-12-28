@@ -57,6 +57,7 @@ const emit = defineEmits<{
 
 const MODE_KEY = 'flusso.receipts.mode';
 const AMOUNTS_KEY = 'flusso.receipts.amounts';
+const ACCOUNT_KEY = 'flusso.receipts.account';
 // A difference up to this is rounding noise and not worth a warning.
 const TOLERANCE_CENTS = 5;
 
@@ -200,8 +201,15 @@ function editKey(categoryId: string): string {
 }
 
 function startReview(result: Proposal) {
-    // Scanning again keeps the account that was picked.
-    const accountId = form.account_id || props.accounts[0]?.id.toString();
+    // The account picked before, or the only one. Never a guess: the wrong account is also the wrong currency.
+    const accountIds = props.accounts.map((a) => a.id.toString());
+    const accountId =
+        accountIds.find((id) => id === form.account_id) ??
+        remembered(
+            ACCOUNT_KEY,
+            accountIds,
+            accountIds.length === 1 ? accountIds[0] : '',
+        );
     const known = new Set(expenseCategories.value.map((c) => c.id));
     const toCategory = (id: number | null) =>
         id !== null && known.has(id) ? id.toString() : '';
@@ -227,7 +235,7 @@ function startReview(result: Proposal) {
 
     form.reset();
     form.clearErrors();
-    form.account_id = accountId ?? '';
+    form.account_id = accountId;
     form.date = result.date ?? toInputFormat(new Date());
     form.token = result.token;
     clearEdits();
@@ -328,7 +336,10 @@ function submit() {
             description: description.value,
         })),
     })).post(store.url(), {
-        onSuccess: () => emit('close'),
+        onSuccess: () => {
+            remember(ACCOUNT_KEY, form.account_id);
+            emit('close');
+        },
     });
 }
 
@@ -594,7 +605,10 @@ watch(
                     />
                 </div>
                 <p class="text-xs text-muted-foreground">
-                    Amounts are in {{ currency }}, the currency of the account.
+                    <template v-if="form.account_id">
+                        Amounts are in {{ currency }}, the currency of the
+                        account.
+                    </template>
                     You can change any number before saving.
                 </p>
             </div>
@@ -654,7 +668,9 @@ watch(
                 <Button
                     type="submit"
                     :form="formId"
-                    :disabled="form.processing || invalidAmount"
+                    :disabled="
+                        form.processing || invalidAmount || !form.account_id
+                    "
                 >
                     Create
                     {{ groups.length === 1 ? 'transaction' : 'transactions' }}
