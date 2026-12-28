@@ -326,8 +326,9 @@ function advancesNetScenario(): array
     return [$user, $person, $food];
 }
 
-test('totals count advances in full by default', function () {
+test('with the setting off, totals count advances in full', function () {
     [$user, , $food] = advancesNetScenario();
+    $user->update(['count_advances_until_settled' => false]);
     $service = app(TransactionService::class);
 
     $summary = $service->getTransactionSummaryForPeriod($user, now()->startOfMonth(), now()->endOfMonth());
@@ -341,9 +342,9 @@ test('totals count advances in full by default', function () {
         ->and($spending[0]['total'])->toEqual(140);
 });
 
-test('with the setting on, settled amounts leave the spending and the income', function () {
+test('by default, settled amounts leave the spending and the income', function () {
     [$user, , $food] = advancesNetScenario();
-    $user->update(['count_advances_until_settled' => true]);
+    expect($user->count_advances_until_settled)->toBeTrue();
     $service = app(TransactionService::class);
 
     $summary = $service->getTransactionSummaryForPeriod($user->fresh(), now()->startOfMonth(), now()->endOfMonth());
@@ -378,6 +379,7 @@ test('a settlement reduces the spending of the period of the expense', function 
     $march = advancesBook($user, $account, 'expense', 100, $person, ['date' => '2026-03-20']);
     $april = advancesBook($user, $account, 'income', 100, $person, ['date' => '2026-04-12']);
     app(SettlementService::class)->allocate($user, $april, advancesAllocation($march, 100));
+    $user->update(['count_advances_until_settled' => false]);
     $service = app(TransactionService::class);
 
     $marchStart = now()->setDate(2026, 3, 1)->startOfDay();
@@ -391,12 +393,12 @@ test('a settlement reduces the spending of the period of the expense', function 
         ->and($service->getTransactionSummaryForPeriod($user->fresh(), now()->startOfMonth(), now()->endOfMonth())['expenses'])->toEqual(0);
 });
 
-test('the setting is off by default and can be changed in the finance settings', function () {
+test('the setting is on by default and can be changed in the finance settings', function () {
     $user = User::factory()->create();
 
     actingAs($user)->get(route('settings.finance.edit'))->assertInertia(fn ($page) => $page
         ->component('Settings/Finance')
-        ->where('countAdvancesUntilSettled', false));
+        ->where('countAdvancesUntilSettled', true));
 
     actingAs($user)->patch(route('settings.finance.update'), ['reset_date' => 5, 'count_advances_until_settled' => 1])->assertSessionHasNoErrors();
 

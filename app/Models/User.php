@@ -29,7 +29,7 @@ class User extends Authenticatable implements OAuthenticatable
      *
      * @var array<string, mixed>
      */
-    protected $attributes = ['reset_date' => null, 'count_advances_until_settled' => false];
+    protected $attributes = ['reset_date' => null, 'count_advances_until_settled' => true];
 
     /**
      * Get the attributes that should be cast.

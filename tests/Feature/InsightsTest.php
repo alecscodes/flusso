@@ -237,6 +237,7 @@ test('the net-of-advances setting is honoured', function () {
     $income = $book('income', 60, false);
     app(SettlementService::class)->allocate($user, $income, [['expense_id' => $advance->id, 'amount' => 60]]);
 
+    $user->update(['count_advances_until_settled' => false]);
     $gross = app(InsightsService::class)->forPeriod($user);
 
     expect($gross['summary']['expenses'])->toEqual(140)

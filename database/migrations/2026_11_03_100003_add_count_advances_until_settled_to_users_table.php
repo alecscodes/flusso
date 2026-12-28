@@ -12,7 +12,7 @@ return new class extends Migration
     public function up(): void
     {
         Schema::table('users', function (Blueprint $table) {
-            $table->boolean('count_advances_until_settled')->default(false);
+            $table->boolean('count_advances_until_settled')->default(true);
         });
     }
 

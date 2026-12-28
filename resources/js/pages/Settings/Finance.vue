@@ -74,7 +74,8 @@ const countNet = ref(props.countAdvancesUntilSettled ?? false);
                         <p class="mt-1 text-xs text-muted-foreground">
                             Money you paid for other people stops counting as
                             your spending (and what they paid back as income)
-                            once it is settled. Off by default.
+                            once it is settled. Turn it off to see every payment
+                            in full.
                         </p>
                     </div>
                 </div>

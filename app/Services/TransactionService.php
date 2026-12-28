@@ -163,7 +163,7 @@ class TransactionService
             ->groupBy('type', 'currency')
             ->get();
 
-        // Opt-in: advances count only until they are settled, and so does the money that settled them.
+        // Unless switched off: advances count only until they are settled, and so does the money that settled them.
         if ($user->count_advances_until_settled) {
             foreach ([TransactionType::Income, TransactionType::Expense] as $side) {
                 $settled = $this->settlementService->settledAmounts(
@@ -214,7 +214,7 @@ class TransactionService
             ->groupBy('category_id', 'currency')
             ->get();
 
-        // Opt-in: advances count only until they are settled, in the period of the expense.
+        // Unless switched off: advances count only until they are settled, in the period of the expense.
         if ($user->count_advances_until_settled) {
             $settled = $this->settlementService->settledAmounts(
                 Transaction::query()->where('user_id', $user->id)->filter($filters)->inPeriod($startDate, $endDate)
