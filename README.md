@@ -126,6 +126,7 @@ Flusso automatically bans IPs for suspicious activity:
 - 2 failed login attempts
 - Accessing non-existent routes (e.g. `/wp-admin`)
 - Finds the visitor's IP from the proxy headers (Cloudflare, `X-Real-IP`, `X-Forwarded-For`), which are only believed when the request comes from a private network, Cloudflare or an IP in `TRUSTED_PROXIES`
+- Not using Cloudflare? Turn off **This site is behind Cloudflare** in **Settings → Banned IPs**, otherwise visitors could fake their address
 - With Cloudflare in front, let the server's firewall accept ports 80/443 only from Cloudflare
 
 Bans expire after 90 days (`ip:unban --expired` runs daily).
@@ -164,9 +165,8 @@ mkdir -p storage/app/oauth && test -f storage/app/oauth/oauth-private.key || php
 
 - **A local model**, free and private: `docker compose --profile ai up -d`, then `docker compose exec ollama ollama pull qwen3:4b`. Provider `ollama`, model `qwen3:4b`, URL `http://ollama:11434`.
 - **Your ChatGPT plan**: choose `ChatGPT plan` and **Continue with ChatGPT**. OpenAI decides which plans qualify (it announced Plus and Pro). It uses the same limits as ChatGPT; in [ChatGPT → Settings → Usage](https://chatgpt.com/settings/usage) you can cap Flusso's weekly share and refuse extra credits. The plan is personal, so only the person who connected it gets AI features.
+- **Your Claude subscription**: choose `Claude subscription (Claude Code)` and follow the two commands shown there. You install the official Claude Code program in the storage volume and sign in yourself; Flusso only starts it, for the owner alone, and never sees the login. Anthropic [recommends API keys for apps](https://code.claude.com/docs/en/legal-and-compliance) and may change its rules, so use only your own subscription, for your own instance.
 - **An API key** of OpenAI, Anthropic, Gemini, OpenRouter and others. Set a spending limit at the provider too.
-
-A Claude subscription (Pro, Max) cannot pay for the AI inside Flusso, because Anthropic asks apps to use API keys. It does work the other way around: see [Connect Claude](#-connect-claude).
 
 Flusso stops after 1,000 AI requests a month unless you change the limit. Local models through Ollama have none.
 

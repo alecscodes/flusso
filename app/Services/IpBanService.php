@@ -197,7 +197,7 @@ class IpBanService
 
         $cfRay = $server('HTTP_CF_RAY');
         $cfVisitor = $server('HTTP_CF_VISITOR');
-        $isCloudflare = ! empty($cfRay) || ! empty($cfVisitor);
+        $isCloudflare = TrustedProxies::behindCloudflare() && (! empty($cfRay) || ! empty($cfVisitor));
 
         if ($isCloudflare) {
             $ips = array_merge(

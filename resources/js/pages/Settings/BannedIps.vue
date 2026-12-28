@@ -1,6 +1,9 @@
 <script setup lang="ts">
-import { Badge, Button } from '@/components/ui';
-import { destroy as unbanIpRoute } from '@/routes/settings/banned-ips';
+import { Badge, Button, Switch } from '@/components/ui';
+import {
+    cloudflare as cloudflareRoute,
+    destroy as unbanIpRoute,
+} from '@/routes/settings/banned-ips';
 import { Head, router } from '@inertiajs/vue3';
 import { ShieldOff, Trash2 } from '@lucide/vue';
 
@@ -12,6 +15,12 @@ interface BannedIp {
 
 interface Props {
     bannedIps: BannedIp[];
+    access: {
+        behind_cloudflare: boolean;
+        through_cloudflare: boolean;
+        your_ip: string | null;
+        unknown_proxy: string | null;
+    };
 }
 
 defineProps<Props>();
@@ -26,6 +35,10 @@ function unbanIp(ip: string): void {
             },
         });
     }
+}
+
+function setCloudflare(enabled: boolean): void {
+    router.patch(cloudflareRoute.url(), { enabled }, { preserveScroll: true });
 }
 
 function formatDate(dateString: string): string {
@@ -43,6 +56,64 @@ function formatDate(dateString: string): string {
             </h2>
             <p class="mt-1 text-sm text-muted-foreground">
                 View and manage IP addresses that have been automatically banned
+            </p>
+        </div>
+
+        <div
+            class="space-y-3 rounded-2xl border border-border bg-card p-4 sm:p-6"
+        >
+            <div class="flex items-start justify-between gap-4">
+                <div class="space-y-1">
+                    <p
+                        id="cloudflare-label"
+                        class="text-sm font-medium text-foreground"
+                    >
+                        This site is behind Cloudflare
+                    </p>
+                    <p class="text-sm text-muted-foreground">
+                        Turn it off if you do not use Cloudflare: otherwise a
+                        visitor could pretend to have another IP address and
+                        avoid a ban, or get somebody else banned.
+                    </p>
+                </div>
+                <Switch
+                    aria-labelledby="cloudflare-label"
+                    :model-value="access.behind_cloudflare"
+                    @update:model-value="setCloudflare"
+                />
+            </div>
+            <p class="text-sm break-words text-muted-foreground">
+                You came
+                {{
+                    access.through_cloudflare
+                        ? 'through Cloudflare'
+                        : 'without Cloudflare'
+                }}
+                just now, and Flusso sees your address as
+                <span class="font-mono text-foreground">{{
+                    access.your_ip ?? 'unknown'
+                }}</span
+                >.
+                <template
+                    v-if="
+                        access.behind_cloudflare && !access.through_cloudflare
+                    "
+                >
+                    If that is how everybody reaches this site, turn this off.
+                </template>
+            </p>
+            <p
+                v-if="access.unknown_proxy"
+                class="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-700 dark:text-amber-300"
+            >
+                Your visit came through
+                <span class="font-mono">{{ access.unknown_proxy }}</span
+                >, which Flusso does not trust. If that is your own proxy, set
+                <span class="font-mono"
+                    >TRUSTED_PROXIES={{ access.unknown_proxy }}</span
+                >
+                in <span class="font-mono">.env</span>: until then everybody
+                shares its address, and one ban locks everybody out.
             </p>
         </div>
 

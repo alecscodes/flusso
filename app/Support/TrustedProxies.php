@@ -2,15 +2,22 @@
 
 namespace App\Support;
 
+use App\Models\Setting;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Symfony\Component\HttpFoundation\IpUtils;
+use Throwable;
 
 /**
  * The only peers whose client-IP headers are believed: a reverse proxy on a private
  * network (Traefik, Caddy, nginx in Docker), Cloudflare's edge, and whatever
  * TRUSTED_PROXIES adds. Anyone else could name any IP and dodge, or cause, a ban.
+ * Sites without Cloudflare can say so: then its headers are a visitor's own claim too.
  */
 class TrustedProxies
 {
+    private const string CLOUDFLARE_KEY = 'behind_cloudflare';
+
     /** https://www.cloudflare.com/ips/ */
     private const array CLOUDFLARE = [
         '173.245.48.0/20', '103.21.244.0/22', '103.22.200.0/22', '103.31.4.0/22', '141.101.64.0/18',
@@ -34,5 +41,40 @@ class TrustedProxies
     public static function contains(?string $ip): bool
     {
         return $ip !== null && $ip !== '' && IpUtils::checkIp($ip, (array) config('trustedproxy.proxies'));
+    }
+
+    /**
+     * Whether Cloudflare's headers count. On until the owner says otherwise.
+     */
+    public static function behindCloudflare(): bool
+    {
+        // This runs before every request, even the health check of an instance without a database yet.
+        try {
+            return (bool) Cache::rememberForever(self::CLOUDFLARE_KEY, fn () => (int) Setting::get(self::CLOUDFLARE_KEY, 1));
+        } catch (Throwable) {
+            return true;
+        }
+    }
+
+    public static function setBehindCloudflare(bool $enabled): void
+    {
+        Setting::set(self::CLOUDFLARE_KEY, $enabled ? '1' : '0');
+        Cache::forget(self::CLOUDFLARE_KEY);
+    }
+
+    /**
+     * Stop believing Cloudflare's addresses for this request.
+     */
+    public static function withoutCloudflare(): void
+    {
+        config(['trustedproxy.proxies' => array_values(array_diff((array) config('trustedproxy.proxies'), self::CLOUDFLARE))]);
+    }
+
+    /**
+     * Whether a proxy that can be believed passed this request on from Cloudflare.
+     */
+    public static function cameThroughCloudflare(Request $request): bool
+    {
+        return $request->server('HTTP_CF_RAY') !== null && self::contains($request->server('REMOTE_ADDR'));
     }
 }

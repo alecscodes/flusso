@@ -28,6 +28,14 @@ return [
         'region' => env('AWS_DEFAULT_REGION', 'us-east-1'),
     ],
 
+    /*
+     * The home of the official Claude Code program (Settings > AI > Claude Code): the owner installs
+     * it there and signs in themselves. On the storage volume by default, so it survives an update.
+     */
+    'claude_code' => [
+        'home' => env('CLAUDE_HOME', storage_path('app/claude')),
+    ],
+
     'slack' => [
         'notifications' => [
             'bot_user_oauth_token' => env('SLACK_BOT_USER_OAUTH_TOKEN'),

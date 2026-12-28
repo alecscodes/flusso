@@ -3,6 +3,7 @@
 use App\Http\Controllers\Settings\AiController;
 use App\Http\Controllers\Settings\BannedIpsController;
 use App\Http\Controllers\Settings\ChatGptController;
+use App\Http\Controllers\Settings\CloudflareController;
 use App\Http\Controllers\Settings\ConnectedAppsController;
 use App\Http\Controllers\Settings\FinanceController;
 use App\Http\Controllers\Settings\PasswordController;
@@ -45,6 +46,7 @@ Route::middleware('auth')->group(function () {
         Route::delete('settings/ai/chatgpt', [ChatGptController::class, 'destroy'])->name('settings.ai.chatgpt.destroy');
 
         Route::get('settings/banned-ips', [BannedIpsController::class, 'index'])->name('settings.banned-ips.index');
+        Route::patch('settings/banned-ips/cloudflare', CloudflareController::class)->name('settings.banned-ips.cloudflare');
         Route::delete('settings/banned-ips/unban', [BannedIpsController::class, 'destroy'])->name('settings.banned-ips.destroy');
     });
 

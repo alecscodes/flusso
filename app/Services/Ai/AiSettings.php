@@ -20,6 +20,9 @@ class AiSettings
     /** The owner's ChatGPT plan instead of an API key. */
     public const CHATGPT = 'chatgpt';
 
+    /** The owner's Claude Code program, with their own Claude subscription. */
+    public const CLAUDE_CODE = 'claude-code';
+
     /** Plenty for one household; keeps a mistake or a loop from running up a bill. */
     public const DEFAULT_MONTHLY_LIMIT = 1000;
 
@@ -37,6 +40,7 @@ class AiSettings
         'openai',
         self::CHATGPT,
         'anthropic',
+        self::CLAUDE_CODE,
         'gemini',
         'openrouter',
         'groq',
@@ -127,8 +131,8 @@ class AiSettings
     {
         $current = $this->all();
 
-        // The ChatGPT plan has its own tokens and only one address.
-        if ($input['driver'] === self::CHATGPT) {
+        // These have their own login and only one address.
+        if (in_array($input['driver'], [self::CHATGPT, self::CLAUDE_CODE], true)) {
             $input = [...$input, 'url' => null, 'api_key' => null, 'clear_api_key' => true];
         }
 

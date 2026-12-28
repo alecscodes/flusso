@@ -10,6 +10,7 @@ use App\Services\Ai\AiManager;
 use App\Services\Ai\AiSettings;
 use App\Services\Ai\AiUsage;
 use App\Services\Ai\ChatGptConnection;
+use App\Services\Ai\ClaudeCode;
 use App\Support\FlashToast;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -21,7 +22,7 @@ class AiController extends Controller
     /**
      * Show the AI settings. The API key is never sent to the browser, only whether one is stored.
      */
-    public function edit(Request $request, AiSettings $settings, AiManager $ai, AiUsage $usage, ChatGptConnection $chatGpt): Response
+    public function edit(Request $request, AiSettings $settings, AiManager $ai, AiUsage $usage, ChatGptConnection $chatGpt, ClaudeCode $claudeCode): Response
     {
         $config = $settings->all();
         $pending = $request->session()->get(ChatGptController::SESSION_KEY);
@@ -44,6 +45,7 @@ class AiController extends Controller
                 'usage_url' => ChatGptConnection::USAGE_URL,
                 'limit_reached' => $ai->isPlanLimitReached(),
             ],
+            'claudeCode' => ['installed' => $claudeCode->isInstalled(), 'home' => $claudeCode->home()],
             'chatgptModels' => Inertia::defer(fn () => $chatGpt->isConnected() ? $chatGpt->models() : []),
             'drivers' => AiSettings::DRIVERS,
             'features' => array_map(fn (AiFeature $feature) => $feature->value, AiFeature::cases()),

@@ -2,6 +2,7 @@
 import AiController from '@/actions/App/Http/Controllers/Settings/AiController';
 import ChatGptPlan from '@/components/settings/ChatGptPlan.vue';
 import { Button, Checkbox, Input, Label } from '@/components/ui';
+import ClaudeCode from '@/components/settings/ClaudeCode.vue';
 import type { ChatGptModel, ChatGptStatus } from '@/types';
 import { Form, Head } from '@inertiajs/vue3';
 import { computed, reactive, ref, watch } from 'vue';
@@ -21,6 +22,7 @@ interface Props {
     config: AiConfig;
     usage: { requests: number; input_tokens: number; output_tokens: number };
     chatgpt: ChatGptStatus;
+    claudeCode: { installed: boolean; home: string };
     chatgptModels?: ChatGptModel[];
     drivers: string[];
     features: string[];
@@ -71,11 +73,20 @@ const keyStillApplies = computed(
 );
 
 const usesChatGpt = computed(() => driver.value === 'chatgpt');
+const usesClaudeCode = computed(() => driver.value === 'claude-code');
+// These bring their own login, so there is no URL or key to enter.
+const usesOwnLogin = computed(() => usesChatGpt.value || usesClaudeCode.value);
 const isLocal = computed(() => driver.value === 'ollama');
 
 // A saved URL belongs to one provider: never carry it over to another one.
-watch(driver, () => {
+watch(driver, (value) => {
     url.value = '';
+
+    // The smallest model is enough here and uses the least of a subscription.
+    if (value === 'claude-code' && value !== props.config.driver) {
+        model.value = 'haiku';
+        vision.value = true;
+    }
 });
 
 // A model of another provider means nothing to the ChatGPT plan: take the first it offers.
@@ -119,6 +130,7 @@ const driverLabels: Record<string, string> = {
     openai: 'OpenAI (API key)',
     chatgpt: 'ChatGPT plan (no API key)',
     anthropic: 'Anthropic Claude (API key)',
+    'claude-code': 'Claude subscription (Claude Code)',
     gemini: 'Google Gemini',
     openrouter: 'OpenRouter',
     groq: 'Groq',
@@ -144,8 +156,8 @@ const urlHints: Record<string, string> = {
             <h2 class="text-xl font-semibold text-foreground">AI</h2>
             <p class="mt-1 text-sm text-muted-foreground">
                 Use any model you like: a local one through Ollama, or a hosted
-                one (OpenAI, Anthropic, Gemini, OpenRouter…), or your ChatGPT
-                plan. Everything keeps working without it.
+                one (OpenAI, Anthropic, Gemini, OpenRouter…), or your ChatGPT or
+                Claude subscription. Everything keeps working without it.
             </p>
         </div>
 
@@ -204,13 +216,18 @@ const urlHints: Record<string, string> = {
                     v-if="driver === 'anthropic'"
                     class="text-xs text-muted-foreground"
                 >
-                    Anthropic asks apps to use an API key, so a Claude
-                    subscription (Pro, Max) cannot pay for this. You can still
-                    connect Claude itself to Flusso: add
-                    <span class="font-mono">/mcp</span> of this site as a
-                    connector in Claude.
+                    To use your Claude subscription (Pro, Max) instead of an API
+                    key, choose “Claude subscription (Claude Code)”.
                 </p>
             </div>
+
+            <ClaudeCode
+                v-if="usesClaudeCode"
+                :status="claudeCode"
+                :limit-reached="
+                    config.driver === 'claude-code' && chatgpt.limit_reached
+                "
+            />
 
             <ChatGptPlan
                 v-if="usesChatGpt"
@@ -234,6 +251,10 @@ const urlHints: Record<string, string> = {
                     autocomplete="off"
                     @update:model-value="onModelInput"
                 />
+                <p v-if="usesClaudeCode" class="text-xs text-muted-foreground">
+                    haiku, sonnet or opus. haiku is enough for Flusso and uses
+                    the least of your subscription.
+                </p>
                 <template v-if="usesChatGpt && chatgpt.connected">
                     <p
                         v-if="chatgptModels === undefined"
@@ -258,7 +279,7 @@ const urlHints: Record<string, string> = {
                 </template>
             </div>
 
-            <div v-if="!usesChatGpt" class="space-y-2">
+            <div v-if="!usesOwnLogin" class="space-y-2">
                 <Label for="url">Base URL (optional)</Label>
                 <Input
                     id="url"
@@ -274,7 +295,7 @@ const urlHints: Record<string, string> = {
                 />
             </div>
 
-            <div v-if="!usesChatGpt" class="space-y-2">
+            <div v-if="!usesOwnLogin" class="space-y-2">
                 <Label for="api_key">API key</Label>
                 <Input
                     id="api_key"
@@ -336,7 +357,7 @@ const urlHints: Record<string, string> = {
                     {{ number.format(usage.input_tokens) }} tokens sent and
                     {{ number.format(usage.output_tokens) }} received. After the
                     limit Flusso works without AI until next month.
-                    <template v-if="!usesChatGpt">
+                    <template v-if="!usesOwnLogin">
                         With an API key, set a spending limit at the provider
                         too: that is the real ceiling on the cost.
                     </template>

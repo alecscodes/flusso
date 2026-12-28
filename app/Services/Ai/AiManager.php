@@ -3,14 +3,18 @@
 namespace App\Services\Ai;
 
 use App\Ai\Gateways\ChatGptPlanGateway;
+use App\Ai\Gateways\ClaudeCodeGateway;
 use App\Enums\AiFeature;
 use App\Exceptions\ChatGptPlanException;
+use App\Exceptions\ClaudeCodeException;
+use App\Models\User;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Laravel\Ai\Ai;
 use Laravel\Ai\Contracts\Agent;
+use Laravel\Ai\Providers\AnthropicProvider;
 use Laravel\Ai\Providers\OpenAiProvider;
 use Laravel\Ai\Providers\Provider;
 use Laravel\Ai\Responses\AgentResponse;
@@ -28,9 +32,11 @@ class AiManager
 
     private const string PLAN_LIMIT_REACHED = 'Your ChatGPT plan, or the limit you set for Flusso in ChatGPT, is used up for now.';
 
-    private const string LIMIT_PAUSE_KEY = 'chatgpt_limit_reached';
+    private const string CLAUDE_LIMIT_REACHED = 'The limit of your Claude subscription is used up for now.';
 
-    /** How long to leave a used up ChatGPT plan alone before asking it again. */
+    private const string LIMIT_PAUSE_KEY = 'ai_plan_limit_reached_';
+
+    /** How long to leave a used up plan alone before asking it again. */
     private const int LIMIT_PAUSE_MINUTES = 15;
 
     /** Why the last prompt() returned nothing, in words for the owner. */
@@ -40,6 +46,7 @@ class AiManager
         private readonly AiSettings $settings,
         private readonly ChatGptConnection $chatGpt,
         private readonly AiUsage $usage,
+        private readonly ClaudeCode $claudeCode,
     ) {}
 
     /**
@@ -59,6 +66,10 @@ class AiManager
 
         if ($config['driver'] === AiSettings::CHATGPT) {
             if (! $this->chatGpt->isAvailableTo(Auth::user())) {
+                return false;
+            }
+        } elseif ($config['driver'] === AiSettings::CLAUDE_CODE) {
+            if (! $this->isClaudeCodeAvailableTo(Auth::user())) {
                 return false;
             }
         } elseif (! in_array($config['driver'], self::KEYLESS_DRIVERS, true) && $this->apiKey($config) === null) {
@@ -84,6 +95,13 @@ class AiManager
             return $this->chatGptProvider((string) $config['model']);
         }
 
+        if ($config['driver'] === AiSettings::CLAUDE_CODE) {
+            /** @var AnthropicProvider $provider */
+            $provider = Ai::build(['driver' => 'anthropic', 'key' => '', 'models' => ['text' => ['default' => $config['model']]]]);
+
+            return $provider->useTextGateway(new ClaudeCodeGateway($this->claudeCode));
+        }
+
         // Start from the SDK's own entry for the driver so default URLs stay intact.
         /** @var array<string, mixed> $base */
         $base = config("ai.providers.{$config['driver']}", ['driver' => $config['driver']]);
@@ -95,6 +113,14 @@ class AiManager
             ...($config['url'] !== null ? ['url' => $config['url']] : []),
             'models' => ['text' => ['default' => $config['model']]],
         ]);
+    }
+
+    /**
+     * The program is signed in with the owner's own subscription, which is for them alone.
+     */
+    private function isClaudeCodeAvailableTo(?User $user): bool
+    {
+        return $user !== null && $user->can('manage-instance') && $this->claudeCode->isInstalled();
     }
 
     /**
@@ -162,7 +188,7 @@ class AiManager
         }
 
         if ($this->isPlanLimitReached()) {
-            $this->problem = self::PLAN_LIMIT_REACHED;
+            $this->problem = $this->settings->all()['driver'] === AiSettings::CLAUDE_CODE ? self::CLAUDE_LIMIT_REACHED : self::PLAN_LIMIT_REACHED;
 
             return null;
         }
@@ -190,6 +216,10 @@ class AiManager
             $this->handlePlanFailure($exception, $agent);
 
             return null;
+        } catch (ClaudeCodeException $exception) {
+            $this->handleClaudeFailure($exception, $agent);
+
+            return null;
         } catch (Throwable $exception) {
             // Only the class: the message can carry the request URL (and a key in it) or an echo of the prompt.
             Log::warning('AI request failed.', [
@@ -210,19 +240,44 @@ class AiManager
     }
 
     /**
-     * Whether the ChatGPT plan recently answered that its limit is used up.
+     * Whether the ChatGPT plan or the Claude subscription recently answered that its limit is used up.
      */
     public function isPlanLimitReached(): bool
     {
-        return $this->settings->all()['driver'] === AiSettings::CHATGPT && Cache::has(self::LIMIT_PAUSE_KEY);
+        return Cache::has($this->limitPauseKey());
     }
 
     /**
-     * Ask the ChatGPT plan again, because the owner may just have raised its limit.
+     * Ask the plan again, because the owner may just have raised its limit.
      */
     public function forgetPlanLimit(): void
     {
-        Cache::forget(self::LIMIT_PAUSE_KEY);
+        Cache::forget($this->limitPauseKey());
+    }
+
+    private function pauseForPlanLimit(): void
+    {
+        Cache::put($this->limitPauseKey(), true, now()->addMinutes(self::LIMIT_PAUSE_MINUTES));
+    }
+
+    private function limitPauseKey(): string
+    {
+        return self::LIMIT_PAUSE_KEY.$this->settings->all()['driver'];
+    }
+
+    private function handleClaudeFailure(ClaudeCodeException $exception, Agent $agent): void
+    {
+        Log::warning('AI request through Claude Code failed.', ['agent' => $agent::class, 'reason' => $exception->reason]);
+
+        if ($exception->reason === ClaudeCodeException::USAGE_LIMIT) {
+            $this->pauseForPlanLimit();
+        }
+
+        $this->problem = match ($exception->reason) {
+            ClaudeCodeException::USAGE_LIMIT => self::CLAUDE_LIMIT_REACHED,
+            ClaudeCodeException::SIGNED_OUT => 'Claude Code is not signed in on this server. Sign in with the second command below.',
+            default => 'Claude Code gave no answer. Check the model name.',
+        };
     }
 
     private function handlePlanFailure(ChatGptPlanException $exception, Agent $agent): void
@@ -234,7 +289,7 @@ class AiManager
         ]);
 
         if ($exception->isUsageLimit()) {
-            Cache::put(self::LIMIT_PAUSE_KEY, true, now()->addMinutes(self::LIMIT_PAUSE_MINUTES));
+            $this->pauseForPlanLimit();
         }
 
         // The plan was disconnected in ChatGPT, or the token went bad: renewing it tells which.
