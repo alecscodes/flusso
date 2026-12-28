@@ -8,8 +8,11 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Settings\AiSettingsUpdateRequest;
 use App\Services\Ai\AiManager;
 use App\Services\Ai\AiSettings;
+use App\Services\Ai\AiUsage;
+use App\Services\Ai\ChatGptConnection;
 use App\Support\FlashToast;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -18,9 +21,10 @@ class AiController extends Controller
     /**
      * Show the AI settings. The API key is never sent to the browser, only whether one is stored.
      */
-    public function edit(AiSettings $settings): Response
+    public function edit(Request $request, AiSettings $settings, AiManager $ai, AiUsage $usage, ChatGptConnection $chatGpt): Response
     {
         $config = $settings->all();
+        $pending = $request->session()->get(ChatGptController::SESSION_KEY);
 
         return Inertia::render('Settings/Ai', [
             'config' => [
@@ -30,8 +34,17 @@ class AiController extends Controller
                 'model' => $config['model'],
                 'has_api_key' => $config['api_key'] !== null,
                 'vision' => $config['vision'],
+                'monthly_limit' => $config['monthly_limit'],
                 'features' => $config['features'],
             ],
+            'usage' => $usage->thisMonth(),
+            'chatgpt' => [
+                ...$chatGpt->status(),
+                'sign_in_url' => is_array($pending) && $pending['expires_at'] > now()->getTimestamp() ? $pending['url'] : null,
+                'usage_url' => ChatGptConnection::USAGE_URL,
+                'limit_reached' => $ai->isPlanLimitReached(),
+            ],
+            'chatgptModels' => Inertia::defer(fn () => $chatGpt->isConnected() ? $chatGpt->models() : []),
             'drivers' => AiSettings::DRIVERS,
             'features' => array_map(fn (AiFeature $feature) => $feature->value, AiFeature::cases()),
         ]);
@@ -63,10 +76,11 @@ class AiController extends Controller
             return redirect()->route('settings.ai.edit');
         }
 
+        $ai->forgetPlanLimit();
         $response = $ai->prompt(new ConnectionCheckAgent, 'Ping', timeout: 60);
 
         if ($response === null) {
-            FlashToast::error('The model did not answer. Check the URL, the key and the model name.');
+            FlashToast::error($ai->problem() ?? 'The model did not answer. Check the URL, the key and the model name.');
         } else {
             FlashToast::success('The model answered.');
         }

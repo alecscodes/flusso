@@ -22,6 +22,7 @@ class AiSettingsUpdateRequest extends FormRequest
             'api_key' => ['nullable', 'string', 'max:1000'],
             'clear_api_key' => ['nullable', 'boolean'],
             'vision' => ['required', 'boolean'],
+            'monthly_limit' => ['nullable', 'integer', 'min:1', 'max:1000000'],
             'features' => ['required', 'array'],
             ...collect(AiFeature::cases())->mapWithKeys(fn (AiFeature $feature) => [
                 "features.{$feature->value}" => ['required', 'boolean'],

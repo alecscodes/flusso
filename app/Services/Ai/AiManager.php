@@ -2,10 +2,16 @@
 
 namespace App\Services\Ai;
 
+use App\Ai\Gateways\ChatGptPlanGateway;
 use App\Enums\AiFeature;
+use App\Exceptions\ChatGptPlanException;
+use Illuminate\Contracts\Events\Dispatcher;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Laravel\Ai\Ai;
 use Laravel\Ai\Contracts\Agent;
+use Laravel\Ai\Providers\OpenAiProvider;
 use Laravel\Ai\Providers\Provider;
 use Laravel\Ai\Responses\AgentResponse;
 use Throwable;
@@ -20,7 +26,21 @@ class AiManager
     /** Drivers that work without an API key (local models and gateways). */
     private const KEYLESS_DRIVERS = ['ollama', 'openai-compatible'];
 
-    public function __construct(private readonly AiSettings $settings) {}
+    private const string PLAN_LIMIT_REACHED = 'Your ChatGPT plan, or the limit you set for Flusso in ChatGPT, is used up for now.';
+
+    private const string LIMIT_PAUSE_KEY = 'chatgpt_limit_reached';
+
+    /** How long to leave a used up ChatGPT plan alone before asking it again. */
+    private const int LIMIT_PAUSE_MINUTES = 15;
+
+    /** Why the last prompt() returned nothing, in words for the owner. */
+    private ?string $problem = null;
+
+    public function __construct(
+        private readonly AiSettings $settings,
+        private readonly ChatGptConnection $chatGpt,
+        private readonly AiUsage $usage,
+    ) {}
 
     /**
      * Whether AI is switched on and complete enough to be called (optionally for one feature).
@@ -37,7 +57,11 @@ class AiManager
             return false;
         }
 
-        if (! in_array($config['driver'], self::KEYLESS_DRIVERS, true) && $this->apiKey($config) === null) {
+        if ($config['driver'] === AiSettings::CHATGPT) {
+            if (! $this->chatGpt->isAvailableTo(Auth::user())) {
+                return false;
+            }
+        } elseif (! in_array($config['driver'], self::KEYLESS_DRIVERS, true) && $this->apiKey($config) === null) {
             return false;
         }
 
@@ -56,6 +80,10 @@ class AiManager
     {
         $config = $this->settings->all();
 
+        if ($config['driver'] === AiSettings::CHATGPT) {
+            return $this->chatGptProvider((string) $config['model']);
+        }
+
         // Start from the SDK's own entry for the driver so default URLs stay intact.
         /** @var array<string, mixed> $base */
         $base = config("ai.providers.{$config['driver']}", ['driver' => $config['driver']]);
@@ -67,6 +95,29 @@ class AiManager
             ...($config['url'] !== null ? ['url' => $config['url']] : []),
             'models' => ['text' => ['default' => $config['model']]],
         ]);
+    }
+
+    /**
+     * OpenAI paid by the owner's ChatGPT plan. The token only ever goes to OpenAI's own address.
+     */
+    private function chatGptProvider(string $model): Provider
+    {
+        $token = $this->chatGpt->accessToken();
+
+        if ($token === null) {
+            throw new ChatGptPlanException($this->chatGpt->isConnected() ? 'renewal_failed' : 'sign_in_required');
+        }
+
+        /** @var OpenAiProvider $provider */
+        $provider = Ai::build([
+            'driver' => 'openai',
+            'key' => $token,
+            'url' => ChatGptConnection::API_URL,
+            'store' => false,
+            'models' => ['text' => ['default' => $model]],
+        ]);
+
+        return $provider->useTextGateway(new ChatGptPlanGateway(app(Dispatcher::class)));
     }
 
     /**
@@ -104,12 +155,41 @@ class AiManager
      */
     public function prompt(Agent $agent, string $prompt, array $attachments = [], int $timeout = 90): ?AgentResponse
     {
+        $this->problem = null;
+
         if (! $this->isEnabled()) {
             return null;
         }
 
+        if ($this->isPlanLimitReached()) {
+            $this->problem = self::PLAN_LIMIT_REACHED;
+
+            return null;
+        }
+
         try {
-            return $agent->prompt($prompt, attachments: $attachments, provider: [$this->provider()], timeout: $timeout);
+            $provider = $this->provider();
+
+            // A local model costs nothing, so it does not use up what the paid ones may use.
+            $isCounted = $this->settings->all()['driver'] !== 'ollama';
+
+            if ($isCounted && ! $this->usage->reserve($this->settings->monthlyLimit())) {
+                $this->problem = 'The monthly limit of AI requests set below is reached.';
+
+                return null;
+            }
+
+            $response = $agent->prompt($prompt, attachments: $attachments, provider: [$provider], timeout: $timeout);
+
+            if ($isCounted) {
+                $this->usage->record($response->usage->inputTokens, $response->usage->outputTokens);
+            }
+
+            return $response;
+        } catch (ChatGptPlanException $exception) {
+            $this->handlePlanFailure($exception, $agent);
+
+            return null;
         } catch (Throwable $exception) {
             // Only the class: the message can carry the request URL (and a key in it) or an echo of the prompt.
             Log::warning('AI request failed.', [
@@ -119,5 +199,60 @@ class AiManager
 
             return null;
         }
+    }
+
+    /**
+     * Why the last prompt() returned nothing, when there is something the owner can do about it.
+     */
+    public function problem(): ?string
+    {
+        return $this->problem;
+    }
+
+    /**
+     * Whether the ChatGPT plan recently answered that its limit is used up.
+     */
+    public function isPlanLimitReached(): bool
+    {
+        return $this->settings->all()['driver'] === AiSettings::CHATGPT && Cache::has(self::LIMIT_PAUSE_KEY);
+    }
+
+    /**
+     * Ask the ChatGPT plan again, because the owner may just have raised its limit.
+     */
+    public function forgetPlanLimit(): void
+    {
+        Cache::forget(self::LIMIT_PAUSE_KEY);
+    }
+
+    private function handlePlanFailure(ChatGptPlanException $exception, Agent $agent): void
+    {
+        Log::warning('AI request on the ChatGPT plan failed.', [
+            'agent' => $agent::class,
+            'code' => $exception->errorCode,
+            'status' => $exception->status,
+        ]);
+
+        if ($exception->isUsageLimit()) {
+            Cache::put(self::LIMIT_PAUSE_KEY, true, now()->addMinutes(self::LIMIT_PAUSE_MINUTES));
+        }
+
+        // The plan was disconnected in ChatGPT, or the token went bad: renewing it tells which.
+        if ($exception->status === 401) {
+            try {
+                $token = $this->chatGpt->accessToken();
+                $token = $token === null ? null : $this->chatGpt->refresh($token);
+            } catch (Throwable) {
+                $token = null;
+            }
+        }
+
+        $this->problem = match (true) {
+            $exception->isUsageLimit() => self::PLAN_LIMIT_REACHED,
+            $exception->isNotEligible() => 'This ChatGPT account or plan cannot be used in other apps.',
+            $exception->errorCode === 'renewal_failed' => 'OpenAI could not renew the ChatGPT session right now. Try again in a few minutes.',
+            ! $this->chatGpt->isConnected() => 'The ChatGPT session ended. Continue with ChatGPT again.',
+            default => null,
+        };
     }
 }

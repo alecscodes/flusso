@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Settings\AiController;
 use App\Http\Controllers\Settings\BannedIpsController;
+use App\Http\Controllers\Settings\ChatGptController;
 use App\Http\Controllers\Settings\ConnectedAppsController;
 use App\Http\Controllers\Settings\FinanceController;
 use App\Http\Controllers\Settings\PasswordController;
@@ -39,6 +40,9 @@ Route::middleware('auth')->group(function () {
         Route::get('settings/ai', [AiController::class, 'edit'])->name('settings.ai.edit');
         Route::patch('settings/ai', [AiController::class, 'update'])->name('settings.ai.update');
         Route::post('settings/ai/test', [AiController::class, 'test'])->middleware('throttle:6,1')->name('settings.ai.test');
+        Route::post('settings/ai/chatgpt', [ChatGptController::class, 'store'])->middleware('throttle:10,1')->name('settings.ai.chatgpt.store');
+        Route::patch('settings/ai/chatgpt', [ChatGptController::class, 'update'])->middleware('throttle:10,1')->name('settings.ai.chatgpt.update');
+        Route::delete('settings/ai/chatgpt', [ChatGptController::class, 'destroy'])->name('settings.ai.chatgpt.destroy');
 
         Route::get('settings/banned-ips', [BannedIpsController::class, 'index'])->name('settings.banned-ips.index');
         Route::delete('settings/banned-ips/unban', [BannedIpsController::class, 'destroy'])->name('settings.banned-ips.destroy');

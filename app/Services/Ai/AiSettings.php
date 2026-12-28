@@ -11,11 +11,17 @@ use Illuminate\Support\Facades\Crypt;
  * The instance-wide AI configuration, kept in one `settings` row. The API key is
  * encrypted at rest and never leaves this class except through `all()`/`apiKey()`.
  *
- * @phpstan-type AiConfig array{enabled: bool, driver: string, url: string|null, model: string|null, api_key: string|null, vision: bool, features: array<string, bool>}
+ * @phpstan-type AiConfig array{enabled: bool, driver: string, url: string|null, model: string|null, api_key: string|null, vision: bool, monthly_limit: int|null, features: array<string, bool>}
  */
 class AiSettings
 {
     public const KEY = 'ai_config';
+
+    /** The owner's ChatGPT plan instead of an API key. */
+    public const CHATGPT = 'chatgpt';
+
+    /** Plenty for one household; keeps a mistake or a loop from running up a bill. */
+    public const DEFAULT_MONTHLY_LIMIT = 1000;
 
     /** @var AiConfig|null */
     private ?array $config = null;
@@ -29,6 +35,7 @@ class AiSettings
         'ollama',
         'openai-compatible',
         'openai',
+        self::CHATGPT,
         'anthropic',
         'gemini',
         'openrouter',
@@ -66,6 +73,7 @@ class AiSettings
             'model' => $this->filled($stored['model'] ?? null),
             'api_key' => $this->decrypt($stored['api_key'] ?? null),
             'vision' => (bool) ($stored['vision'] ?? false),
+            'monthly_limit' => array_key_exists('monthly_limit', $stored) ? $this->limit($stored['monthly_limit']) : self::DEFAULT_MONTHLY_LIMIT,
             'features' => $features,
         ];
     }
@@ -73,6 +81,40 @@ class AiSettings
     public function hasApiKey(): bool
     {
         return $this->all()['api_key'] !== null;
+    }
+
+    /**
+     * The most requests to send in a calendar month, or null for no limit. Local models cost nothing.
+     */
+    public function monthlyLimit(): ?int
+    {
+        $config = $this->all();
+
+        return $config['driver'] === 'ollama' ? null : $config['monthly_limit'];
+    }
+
+    /**
+     * Use the ChatGPT plan that was just connected, with the first model it offers unless one was
+     * chosen before. When the models cannot be listed, a model chosen before stays.
+     *
+     * @param  list<array{slug: string, name: string, vision: bool}>  $models
+     */
+    public function useChatGpt(array $models): void
+    {
+        $current = $this->all();
+        $keepsModel = $current['driver'] === self::CHATGPT
+            && $current['model'] !== null
+            && ($models === [] || in_array($current['model'], array_column($models, 'slug'), true));
+        $model = $keepsModel ? $current['model'] : ($models[0]['slug'] ?? null);
+
+        $this->save([
+            ...$current,
+            'enabled' => $model !== null,
+            'driver' => self::CHATGPT,
+            'model' => $model,
+            'api_key' => null,
+            'vision' => $keepsModel ? $current['vision'] : ($models[0]['vision'] ?? false),
+        ]);
     }
 
     /**
@@ -84,6 +126,11 @@ class AiSettings
     public function save(array $input): void
     {
         $current = $this->all();
+
+        // The ChatGPT plan has its own tokens and only one address.
+        if ($input['driver'] === self::CHATGPT) {
+            $input = [...$input, 'url' => null, 'api_key' => null, 'clear_api_key' => true];
+        }
 
         $apiKey = match (true) {
             is_string($input['api_key'] ?? null) && trim($input['api_key']) !== '' => trim($input['api_key']),
@@ -104,10 +151,16 @@ class AiSettings
             'model' => $this->filled($input['model'] ?? null),
             'api_key' => $apiKey === null ? null : Crypt::encryptString($apiKey),
             'vision' => (bool) ($input['vision'] ?? false),
+            'monthly_limit' => array_key_exists('monthly_limit', $input) ? $this->limit($input['monthly_limit']) : $current['monthly_limit'],
             'features' => $features,
         ], JSON_THROW_ON_ERROR));
 
         $this->config = null;
+    }
+
+    private function limit(mixed $value): ?int
+    {
+        return is_numeric($value) && (int) $value > 0 ? (int) $value : null;
     }
 
     private function filled(mixed $value): ?string

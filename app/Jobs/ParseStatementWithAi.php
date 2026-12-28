@@ -8,6 +8,7 @@ use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -40,8 +41,18 @@ class ParseStatementWithAi implements ShouldBeUnique, ShouldQueue
     {
         $statement = Statement::query()->find($this->statementId);
 
-        if ($statement !== null) {
+        if ($statement === null) {
+            return;
+        }
+
+        // Whose work this is decides whether the AI may be used (a ChatGPT plan is personal).
+        $previous = Auth::user();
+        Auth::setUser($statement->user);
+
+        try {
             $statements->completeWithAi($statement);
+        } finally {
+            $previous === null ? Auth::forgetUser() : Auth::setUser($previous);
         }
     }
 

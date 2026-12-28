@@ -1,5 +1,6 @@
 <?php
 
+use App\Services\Ai\ChatGptConnection;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schedule;
 use Laravel\Passport\Client;
@@ -12,6 +13,9 @@ Schedule::command('accounts:verify-balances')->daily()
     ->onFailure(fn () => Log::error('Account balances differ from the ledger; run accounts:verify-balances.'));
 
 Schedule::command('liquidity:notify')->dailyAt('07:00')->withoutOverlapping();
+
+// A ChatGPT session ends after 30 days without use.
+Schedule::call(fn () => app(ChatGptConnection::class)->keepAlive())->name('keep chatgpt session')->daily();
 
 Schedule::command('model:prune')->daily();
 

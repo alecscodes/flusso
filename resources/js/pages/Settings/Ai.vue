@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import AiController from '@/actions/App/Http/Controllers/Settings/AiController';
+import ChatGptPlan from '@/components/settings/ChatGptPlan.vue';
 import { Button, Checkbox, Input, Label } from '@/components/ui';
+import type { ChatGptModel, ChatGptStatus } from '@/types';
 import { Form, Head } from '@inertiajs/vue3';
 import { computed, reactive, ref, watch } from 'vue';
 
@@ -11,11 +13,15 @@ interface AiConfig {
     model: string | null;
     has_api_key: boolean;
     vision: boolean;
+    monthly_limit: number | null;
     features: Record<string, boolean>;
 }
 
 interface Props {
     config: AiConfig;
+    usage: { requests: number; input_tokens: number; output_tokens: number };
+    chatgpt: ChatGptStatus;
+    chatgptModels?: ChatGptModel[];
     drivers: string[];
     features: string[];
 }
@@ -49,6 +55,8 @@ const enabled = ref(props.config.enabled);
 const vision = ref(props.config.vision);
 const driver = ref(props.config.driver);
 const url = ref(props.config.url ?? '');
+const model = ref(props.config.model ?? '');
+const monthlyLimit = ref<string | number>(props.config.monthly_limit ?? '');
 const clearApiKey = ref(false);
 const features = reactive<Record<string, boolean>>({
     ...props.config.features,
@@ -62,22 +70,64 @@ const keyStillApplies = computed(
         url.value.trim() === (props.config.url ?? ''),
 );
 
+const usesChatGpt = computed(() => driver.value === 'chatgpt');
+const isLocal = computed(() => driver.value === 'ollama');
+
 // A saved URL belongs to one provider: never carry it over to another one.
 watch(driver, () => {
     url.value = '';
 });
+
+// A model of another provider means nothing to the ChatGPT plan: take the first it offers.
+watch([usesChatGpt, () => props.chatgptModels], ([isChatGpt, models]) => {
+    if (!isChatGpt || !models?.length) {
+        return;
+    }
+
+    if (!models.some((item) => item.slug === model.value)) {
+        model.value = models[0].slug;
+        vision.value = models[0].vision;
+    }
+});
+
+// What the chosen ChatGPT model can do is known, so nobody has to tick it.
+function onModelInput(value: string | number) {
+    const known = props.chatgptModels?.find((item) => item.slug === value);
+
+    if (usesChatGpt.value && known) {
+        vision.value = known.vision;
+    }
+}
 
 watch(
     () => props.config,
     (config) => {
         enabled.value = config.enabled;
         url.value = config.url ?? '';
+        model.value = config.model ?? '';
+        monthlyLimit.value = config.monthly_limit ?? '';
         vision.value = config.vision;
         driver.value = config.driver;
         clearApiKey.value = false;
         Object.assign(features, config.features);
     },
 );
+
+const driverLabels: Record<string, string> = {
+    ollama: 'Ollama (local, free)',
+    'openai-compatible': 'OpenAI-compatible server',
+    openai: 'OpenAI (API key)',
+    chatgpt: 'ChatGPT plan (no API key)',
+    anthropic: 'Anthropic Claude (API key)',
+    gemini: 'Google Gemini',
+    openrouter: 'OpenRouter',
+    groq: 'Groq',
+    mistral: 'Mistral',
+    deepseek: 'DeepSeek',
+    xai: 'xAI',
+};
+
+const number = new Intl.NumberFormat();
 
 const urlHints: Record<string, string> = {
     ollama: 'http://localhost:11434 (or http://ollama:11434 in Docker)',
@@ -94,8 +144,8 @@ const urlHints: Record<string, string> = {
             <h2 class="text-xl font-semibold text-foreground">AI</h2>
             <p class="mt-1 text-sm text-muted-foreground">
                 Use any model you like: a local one through Ollama, or a hosted
-                one (OpenAI, Anthropic, Gemini, OpenRouter, a free tier…).
-                Everything keeps working without it.
+                one (OpenAI, Anthropic, Gemini, OpenRouter…), or your ChatGPT
+                plan. Everything keeps working without it.
             </p>
         </div>
 
@@ -144,30 +194,71 @@ const urlHints: Record<string, string> = {
                     class="flex h-11 w-full rounded-xl border border-input bg-background px-4 py-2 text-base focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none md:text-sm"
                 >
                     <option v-for="item in drivers" :key="item" :value="item">
-                        {{ item }}
+                        {{ driverLabels[item] ?? item }}
                     </option>
                 </select>
                 <p v-if="errors.driver" class="text-sm text-destructive">
                     {{ errors.driver }}
                 </p>
+                <p
+                    v-if="driver === 'anthropic'"
+                    class="text-xs text-muted-foreground"
+                >
+                    Anthropic asks apps to use an API key, so a Claude
+                    subscription (Pro, Max) cannot pay for this. You can still
+                    connect Claude itself to Flusso: add
+                    <span class="font-mono">/mcp</span> of this site as a
+                    connector in Claude.
+                </p>
             </div>
+
+            <ChatGptPlan
+                v-if="usesChatGpt"
+                :status="chatgpt"
+                :in-use="config.driver === 'chatgpt' && config.enabled"
+            />
 
             <div class="space-y-2">
                 <Label for="model">Model</Label>
                 <Input
                     id="model"
                     name="model"
-                    :default-value="config.model ?? ''"
+                    v-model="model"
                     :error="errors.model"
-                    placeholder="e.g. qwen3:4b, gpt-5-mini, claude-haiku-5-5"
+                    :list="usesChatGpt ? 'chatgpt-models' : undefined"
+                    :placeholder="
+                        usesChatGpt
+                            ? 'Filled in once ChatGPT is connected'
+                            : 'e.g. qwen3:4b, gpt-5-mini, claude-haiku-5-5'
+                    "
                     autocomplete="off"
+                    @update:model-value="onModelInput"
                 />
-                <p v-if="errors.model" class="text-sm text-destructive">
-                    {{ errors.model }}
-                </p>
+                <template v-if="usesChatGpt && chatgpt.connected">
+                    <p
+                        v-if="chatgptModels === undefined"
+                        class="h-4 w-48 animate-pulse rounded bg-muted"
+                    />
+                    <p v-else class="text-xs text-muted-foreground">
+                        {{
+                            chatgptModels.length
+                                ? `Your plan offers: ${chatgptModels.map((item) => item.slug).join(', ')}. The smaller ones use less of it.`
+                                : 'The models of your plan could not be listed.'
+                        }}
+                    </p>
+                    <datalist id="chatgpt-models">
+                        <option
+                            v-for="item in chatgptModels ?? []"
+                            :key="item.slug"
+                            :value="item.slug"
+                        >
+                            {{ item.name }}
+                        </option>
+                    </datalist>
+                </template>
             </div>
 
-            <div class="space-y-2">
+            <div v-if="!usesChatGpt" class="space-y-2">
                 <Label for="url">Base URL (optional)</Label>
                 <Input
                     id="url"
@@ -181,12 +272,9 @@ const urlHints: Record<string, string> = {
                     "
                     autocomplete="off"
                 />
-                <p v-if="errors.url" class="text-sm text-destructive">
-                    {{ errors.url }}
-                </p>
             </div>
 
-            <div class="space-y-2">
+            <div v-if="!usesChatGpt" class="space-y-2">
                 <Label for="api_key">API key</Label>
                 <Input
                     id="api_key"
@@ -211,9 +299,6 @@ const urlHints: Record<string, string> = {
                 <p class="text-xs text-muted-foreground">
                     Stored encrypted, never shown again.
                 </p>
-                <p v-if="errors.api_key" class="text-sm text-destructive">
-                    {{ errors.api_key }}
-                </p>
             </div>
 
             <div
@@ -233,6 +318,29 @@ const urlHints: Record<string, string> = {
                         local model.
                     </p>
                 </div>
+            </div>
+
+            <div v-if="!isLocal" class="space-y-2">
+                <Label for="monthly_limit">Monthly limit of AI requests</Label>
+                <Input
+                    id="monthly_limit"
+                    name="monthly_limit"
+                    type="number"
+                    min="1"
+                    v-model="monthlyLimit"
+                    :error="errors.monthly_limit"
+                    placeholder="No limit"
+                />
+                <p class="text-xs text-muted-foreground">
+                    This month: {{ number.format(usage.requests) }} requests,
+                    {{ number.format(usage.input_tokens) }} tokens sent and
+                    {{ number.format(usage.output_tokens) }} received. After the
+                    limit Flusso works without AI until next month.
+                    <template v-if="!usesChatGpt">
+                        With an API key, set a spending limit at the provider
+                        too: that is the real ceiling on the cost.
+                    </template>
+                </p>
             </div>
 
             <div class="space-y-3">

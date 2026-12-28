@@ -347,3 +347,19 @@ export interface InsightsNarrative {
     text: string;
     source: 'ai' | 'template';
 }
+
+/** The connection of the owner's ChatGPT plan (Settings > AI). */
+export interface ChatGptStatus {
+    connected: boolean;
+    known: boolean;
+    email: string | null;
+    sign_in_url: string | null;
+    usage_url: string;
+    limit_reached: boolean;
+}
+
+export interface ChatGptModel {
+    slug: string;
+    name: string;
+    vision: boolean;
+}

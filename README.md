@@ -158,6 +158,18 @@ mkdir -p storage/app/oauth && test -f storage/app/oauth/oauth-private.key || php
 
 `/mcp`, `/oauth/*` and `/.well-known/*` are exempt from the bot blocker and the IP ban. Access tokens last 30 days, refresh tokens a year; revoke access by deleting rows in `oauth_access_tokens`.
 
+### ✨ AI (optional)
+
+**Settings → AI** takes any of these; everything keeps working without it.
+
+- **A local model**, free and private: `docker compose --profile ai up -d`, then `docker compose exec ollama ollama pull qwen3:4b`. Provider `ollama`, model `qwen3:4b`, URL `http://ollama:11434`.
+- **Your ChatGPT plan**: choose `ChatGPT plan` and **Continue with ChatGPT**. OpenAI decides which plans qualify (it announced Plus and Pro). It uses the same limits as ChatGPT; in [ChatGPT → Settings → Usage](https://chatgpt.com/settings/usage) you can cap Flusso's weekly share and refuse extra credits. The plan is personal, so only the person who connected it gets AI features.
+- **An API key** of OpenAI, Anthropic, Gemini, OpenRouter and others. Set a spending limit at the provider too.
+
+A Claude subscription (Pro, Max) cannot pay for the AI inside Flusso, because Anthropic asks apps to use API keys. It does work the other way around: see [Connect Claude](#-connect-claude).
+
+Flusso stops after 1,000 AI requests a month unless you change the limit. Local models through Ollama have none.
+
 ---
 
 ## 🔧 Artisan Commands
