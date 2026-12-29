@@ -554,6 +554,21 @@ test('a payment edited by hand or skipped before a schedule change survives it',
         ->and($edited->fresh()->amount)->toBe('350.00');
 });
 
+test('a payment edited far ahead does not cost any instalment when the schedule changes', function () {
+    $this->travelTo('2026-04-15 12:00:00');
+    $rule = plannedPayment(User::factory()->create(), ['start_date' => '2026-02-01', 'installments' => 12]);
+    $november = $rule->payments()->where('due_date', '2026-11-01')->sole();
+    actingAs($rule->user)->patch(route('payments.update', $november), ['amount' => 350, 'due_date' => '2026-11-01', 'account_id' => $rule->account_id])->assertSessionHasNoErrors();
+
+    editRule($rule, ['start_date' => '2026-02-05']);
+
+    expect(scheduleRows($rule))->toBe([
+        '0 2026-02-01 due', '1 2026-03-01 due', '2 2026-04-01 due', '3 2026-11-01 edited',
+        '4 2026-05-05 due', '5 2026-06-05 due', '6 2026-07-05 due', '7 2026-08-05 due',
+        '8 2026-09-05 due', '9 2026-10-05 due', '10 2026-11-05 due', '11 2026-12-05 due',
+    ]);
+});
+
 test('a schedule changed while the rule is paused applies when it resumes', function () {
     $this->travelTo('2026-04-15 12:00:00');
     $rule = plannedPayment(User::factory()->create(), ['start_date' => '2026-03-05']);

@@ -92,7 +92,6 @@ class StatementImporter
                     continue;
                 }
 
-                // Before looking for it in the app: with the wrong sign it would be linked to the wrong transaction.
                 if ($line->sign_uncertain) {
                     $result['refused'][] = ['line_id' => $line->id, 'reason' => 'The sign of this line is uncertain (money in or out): flip it, or confirm it is right, before importing.'];
 

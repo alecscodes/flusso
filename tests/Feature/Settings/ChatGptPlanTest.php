@@ -364,6 +364,16 @@ test('a token that still works is used when renewing it fails for now', function
     expect($ai->prompt(new ConnectionCheckAgent, 'Ping'))->toBeNull()->and($ai->problem())->toContain('right now');
 });
 
+test('a token that still works is used while another request is busy with the connection', function () {
+    chatGptSignIn($this->owner);
+    $this->travel(57)->minutes();
+    chatGptFake(['api.openai.com/v1/responses' => Http::response(chatGptAnswer())]);
+    Sleep::fake(syncWithCarbon: true);
+    Cache::lock('chatgpt_connection', 300)->get();
+
+    expect(chatGptAsk()['ok'])->toBeTrue();
+});
+
 test('a server clock that is a little behind does not stop the sign-in', function () {
     chatGptSignIn($this->owner, ['iat' => time() + 30])->assertSessionHasNoErrors();
 

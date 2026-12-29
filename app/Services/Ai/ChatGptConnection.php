@@ -237,50 +237,55 @@ class ChatGptConnection
      */
     public function refresh(string $staleToken): ?string
     {
-        return $this->exclusively(function () use ($staleToken): ?string {
-            $connection = $this->load();
+        try {
+            return $this->exclusively(function () use ($staleToken): ?string {
+                $connection = $this->load();
 
-            if ($connection === null || $connection['refresh_token'] === null) {
-                return null;
-            }
-
-            if ($connection['access_token'] !== $staleToken) {
-                return $connection['access_token'];
-            }
-
-            try {
-                $response = $this->post(self::TOKEN_URL, [
-                    'grant_type' => 'refresh_token',
-                    'client_id' => $connection['client_id'],
-                    'refresh_token' => $connection['refresh_token'],
-                    'resource' => self::API_URL,
-                ]);
-            } catch (ConnectionException) {
-                return null;
-            }
-
-            $code = $response->successful() ? null : ChatGptPlanException::codeOf($response);
-
-            if ($code !== null || ! is_string($response->json('access_token'))) {
-                Log::warning('Renewing the ChatGPT session failed.', ['code' => $code]);
-
-                if (in_array($code, self::DEAD_SESSION, true)) {
-                    $this->save([...$connection, 'access_token' => null, 'refresh_token' => null]);
+                if ($connection === null || $connection['refresh_token'] === null) {
+                    return null;
                 }
 
-                return null;
-            }
+                if ($connection['access_token'] !== $staleToken) {
+                    return $connection['access_token'];
+                }
 
-            $this->save([
-                ...$connection,
-                'access_token' => $response->json('access_token'),
-                'refresh_token' => $response->json('refresh_token') ?? $connection['refresh_token'],
-                'expires_at' => now()->getTimestamp() + (int) $response->json('expires_in', 0),
-                'refreshed_at' => now()->getTimestamp(),
-            ]);
+                try {
+                    $response = $this->post(self::TOKEN_URL, [
+                        'grant_type' => 'refresh_token',
+                        'client_id' => $connection['client_id'],
+                        'refresh_token' => $connection['refresh_token'],
+                        'resource' => self::API_URL,
+                    ]);
+                } catch (ConnectionException) {
+                    return null;
+                }
 
-            return $response->json('access_token');
-        });
+                $code = $response->successful() ? null : ChatGptPlanException::codeOf($response);
+
+                if ($code !== null || ! is_string($response->json('access_token'))) {
+                    Log::warning('Renewing the ChatGPT session failed.', ['code' => $code]);
+
+                    if (in_array($code, self::DEAD_SESSION, true)) {
+                        $this->save([...$connection, 'access_token' => null, 'refresh_token' => null]);
+                    }
+
+                    return null;
+                }
+
+                $this->save([
+                    ...$connection,
+                    'access_token' => $response->json('access_token'),
+                    'refresh_token' => $response->json('refresh_token') ?? $connection['refresh_token'],
+                    'expires_at' => now()->getTimestamp() + (int) $response->json('expires_in', 0),
+                    'refreshed_at' => now()->getTimestamp(),
+                ]);
+
+                return $response->json('access_token');
+            });
+        } catch (ChatGptSignInException) {
+            // Another request is still busy with the connection.
+            return null;
+        }
     }
 
     /**

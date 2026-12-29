@@ -134,15 +134,18 @@ class RecurringPaymentService
     }
 
     /**
-     * Make room for a changed schedule: the untouched upcoming occurrences go, and the first
-     * new date from today on takes the number after the ones that stay (paid, skipped,
-     * past-due or edited by hand).
+     * Make room for a changed schedule: the untouched upcoming occurrences go, the ones that
+     * stay (paid, skipped, past-due or edited by hand) are numbered without gaps, so that each
+     * counts as one instalment, and the first new date from today on takes the number after them.
      */
     private function reschedule(RecurringPayment $rule): void
     {
         $today = now()->toDateString();
 
         $rule->payments()->pending()->where('is_overridden', false)->where('due_date', '>=', $today)->delete();
+
+        $kept = $rule->payments()->orderBy('occurrence')->get();
+        $kept->each(fn (Payment $payment, int $position) => $payment->update(['occurrence' => $position]));
 
         $rule->first_occurrence = 0;
         $pastDates = 0;
@@ -151,7 +154,7 @@ class RecurringPaymentService
             $pastDates++;
         }
 
-        $rule->first_occurrence = ($rule->payments()->max('occurrence') ?? -1) + 1 - $pastDates;
+        $rule->first_occurrence = $kept->count() - $pastDates;
     }
 
     /**

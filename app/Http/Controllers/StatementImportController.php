@@ -127,15 +127,14 @@ class StatementImportController extends Controller
     {
         $this->authorize('update', $statement);
 
-        $confirmed = StatementLine::query()
-            ->whereKey($line->id)
-            ->where('sign_uncertain', true)
-            ->whereIn('match_status', [StatementLineStatus::Unmatched->value, StatementLineStatus::Matched->value])
-            ->update(['sign_uncertain' => false, 'sign_reviewed' => true]);
+        $confirmed = $this->uncertainLines($statement)->whereKey($line->id)->update(['sign_uncertain' => false, 'sign_reviewed' => true]);
 
-        $confirmed === 1
-            ? FlashToast::success('Sign confirmed.')
-            : FlashToast::error('Only a line with an uncertain sign that is not imported or ignored can be confirmed.');
+        if ($confirmed === 1) {
+            $this->matcher->match($statement);
+            FlashToast::success('Sign confirmed.');
+        } else {
+            FlashToast::error('Only a line with an uncertain sign that is not imported or ignored can be confirmed.');
+        }
 
         return redirect()->back(fallback: route('statements.show', $statement));
     }
@@ -148,6 +147,8 @@ class StatementImportController extends Controller
         $this->authorize('update', $statement);
 
         $confirmed = $this->uncertainLines($statement)->update(['sign_uncertain' => false, 'sign_reviewed' => true]);
+
+        $this->matcher->match($statement);
 
         FlashToast::success($confirmed === 1 ? '1 sign confirmed.' : "{$confirmed} signs confirmed.");
 

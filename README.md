@@ -125,7 +125,7 @@ Flusso automatically bans IPs for suspicious activity:
 
 - 2 failed login attempts within an hour, without a successful login in between
 - Accessing non-existent routes (e.g. `/wp-admin`), unless another website made the browser do it
-- Finds the visitor's IP from the proxy headers (Cloudflare, `X-Real-IP`, `X-Forwarded-For`), which are only believed when the request comes from a private network, Cloudflare or an IP in `TRUSTED_PROXIES`
+- Finds the visitor's IP from the proxy headers (Cloudflare, `X-Forwarded-For`), which are only believed when the request comes from a private network, Cloudflare or an IP in `TRUSTED_PROXIES`
 - Not using Cloudflare? Turn off **This site is behind Cloudflare** in **Settings → Banned IPs**, otherwise visitors could fake their address
 - With Cloudflare in front, let the server's firewall accept ports 80/443 only from Cloudflare
 

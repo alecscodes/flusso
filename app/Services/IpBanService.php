@@ -210,17 +210,7 @@ class IpBanService
             ]));
         }
 
-        // Not behind Cloudflare: the proxy's own X-Real-IP, else the last X-Forwarded-For entry (the
-        // one the proxy added; anything before it was sent by the visitor), else the peer itself.
-        foreach (['HTTP_X_REAL_IP', 'HTTP_X_FORWARDED_FOR', 'REMOTE_ADDR'] as $header) {
-            $ips = $this->extractPublicIps($request->server($header));
-
-            if ($ips !== []) {
-                return [end($ips)];
-            }
-        }
-
-        return [];
+        return $this->extractPublicIps($request->ip());
     }
 
     /**

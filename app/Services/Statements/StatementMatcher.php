@@ -173,7 +173,8 @@ class StatementMatcher
             $options[$line->id] = $roundedUp === $cents ? $entries : [...$entries, ...$this->entries($line, $pool[$roundedUp] ?? [])];
             $chosen = $this->choose($entries);
 
-            if ($chosen !== null) {
+            // With the wrong sign the line would be linked to the wrong transaction.
+            if ($chosen !== null && ! $line->sign_uncertain) {
                 $claims[$chosen['transaction']->id][] = ['line' => $line->id, 'days' => $chosen['days'], 'score' => $chosen['score']];
             }
         }

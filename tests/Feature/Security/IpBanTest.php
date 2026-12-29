@@ -388,11 +388,11 @@ test('a visitor connecting directly cannot name another IP', function (string $h
 })->with(['HTTP_X_REAL_IP', 'HTTP_X_FORWARDED_FOR', 'HTTP_CF_CONNECTING_IP']);
 
 test('behind a private proxy only the address the proxy added is banned', function () {
-    $request = Request::create('/test', 'GET');
-    $request->server->set('REMOTE_ADDR', '172.18.0.2');
-    $request->server->set('HTTP_X_FORWARDED_FOR', '8.8.8.8, 9.9.9.9');
-
-    app(IpBanService::class)->ban($request, 'Test ban');
+    $this->withServerVariables([
+        'REMOTE_ADDR' => '172.18.0.2',
+        'HTTP_X_FORWARDED_FOR' => '8.8.8.8, 9.9.9.9',
+        'HTTP_X_REAL_IP' => '8.8.4.4',
+    ])->get('/wordpress')->assertForbidden();
 
     expect(DB::table('banned_ips')->pluck('ip')->all())->toBe(['9.9.9.9']);
 });

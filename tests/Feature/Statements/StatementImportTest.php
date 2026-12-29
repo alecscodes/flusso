@@ -518,6 +518,19 @@ test('a line with an uncertain sign is not linked to a transaction either', func
         ->and($line->matched_transaction_id)->toBeNull();
 });
 
+test('a line with an uncertain sign is matched only once the owner confirms it', function (string $route) {
+    [$user, $account, $statement] = statementSetup();
+    $income = statementTransaction($account, '2024-03-10', 45.30, ['type' => TransactionType::Income]);
+    $line = statementLine($statement, 45.30, ['sign_uncertain' => true]);
+
+    actingAs($user)->patch(route('statements.update', $statement), ['account_id' => $account->id])->assertSessionHasNoErrors();
+    expect($line->refresh()->match_status)->toBe(StatementLineStatus::Unmatched);
+
+    actingAs($user)->post(route($route, ['statement' => $statement, 'line' => $line]))->assertRedirect();
+    expect($line->refresh()->match_status)->toBe(StatementLineStatus::Matched)
+        ->and($line->matched_transaction_id)->toBe($income->id);
+})->with(['statements.confirm-line-sign', 'statements.confirm-all-signs']);
+
 test('a statement without an account can be imported into two accounts, one line each', function () {
     [$user, $first, $statement] = statementSetup(linked: false);
     $second = Account::factory()->create(['user_id' => $user->id, 'currency' => 'EUR', 'balance' => 500]);
