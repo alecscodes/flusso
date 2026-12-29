@@ -1,7 +1,6 @@
 <?php
 
 use App\Ai\Agents\InsightsNarrator;
-use App\Enums\AiFeature;
 use App\Enums\TransactionType;
 use App\Models\Account;
 use App\Models\Category;
@@ -10,7 +9,6 @@ use App\Models\Payment;
 use App\Models\RecurringPayment;
 use App\Models\Transaction;
 use App\Models\User;
-use App\Services\Ai\AiSettings;
 use App\Services\DashboardService;
 use App\Services\InsightsNarrationService;
 use App\Services\InsightsService;
@@ -59,18 +57,6 @@ function insightsBook(User $user, Account $account, string $type, float $amount,
         'currency' => $account->currency,
         'date' => $date,
         ...$extra,
-    ]);
-}
-
-function insightsEnableAi(bool $insights = true): void
-{
-    app(AiSettings::class)->save([
-        'enabled' => true,
-        'driver' => 'ollama',
-        'url' => 'http://ollama.test:11434',
-        'model' => 'qwen3:4b',
-        'vision' => false,
-        'features' => [...collect(AiFeature::cases())->mapWithKeys(fn (AiFeature $feature) => [$feature->value => true])->all(), 'insights' => $insights],
     ]);
 }
 
@@ -325,7 +311,7 @@ test('the dashboard card equals the matching fields of the full insights with fa
         $full = $service->forPeriod($user);
     });
 
-    expect($card)->toEqual(Arr::only($full, ['period', 'currency', 'is_estimate', 'summary', 'expense_change', 'sentence']))
+    expect($card)->toEqual(Arr::only($full, ['period', 'currency', 'is_estimate', 'summary', 'sentence']))
         ->and($card['sentence'])->toContain('mostly on Rent')
         ->and($cardQueries)->toBeLessThanOrEqual(15)
         ->and($cardQueries * 2)->toBeLessThanOrEqual($fullQueries);
@@ -374,7 +360,7 @@ test('the dashboard still renders with the insights card', function () {
 });
 
 test('the narrator only receives figures and category names', function () {
-    insightsEnableAi();
+    enableAi();
     [$user, $account] = insightsSetup();
     $account->update(['name' => 'Hidden savings']);
     $account->forceFill(['balance' => 98765.43])->save();
@@ -401,7 +387,7 @@ test('the narrator only receives figures and category names', function () {
 });
 
 test('the narrative is cached per input so a reload never calls the model again', function () {
-    insightsEnableAi();
+    enableAi();
     [$user, $account] = insightsSetup();
     $food = insightsCategory($user, 'Food');
     insightsBook($user, $account, 'expense', 50, '2026-11-02', $food);
@@ -428,7 +414,7 @@ test('the template sentence is used when AI is off', function () {
 
     expect(app(InsightsNarrationService::class)->narrate($user, $insights))->toBe(['text' => $insights['sentence'], 'source' => 'template']);
 
-    insightsEnableAi(false);
+    enableAi(['insights' => false]);
 
     expect(app(InsightsNarrationService::class)->narrate($user, $insights)['source'])->toBe('template');
 
@@ -436,7 +422,7 @@ test('the template sentence is used when AI is off', function () {
 });
 
 test('a failing model gives the template sentence and is tried again a few minutes later', function () {
-    insightsEnableAi();
+    enableAi();
     [$user, $account] = insightsSetup();
     insightsBook($user, $account, 'expense', 50, '2026-11-02', insightsCategory($user, 'Food'));
     Http::fake(['*' => Http::response('boom', 500)]);
@@ -455,7 +441,7 @@ test('a failing model gives the template sentence and is tried again a few minut
 });
 
 test('the model output is stripped of tags, capped and never empty', function () {
-    insightsEnableAi();
+    enableAi();
     [$user, $account] = insightsSetup();
     insightsBook($user, $account, 'expense', 50, '2026-11-02', insightsCategory($user, 'Food'));
     $insights = app(InsightsService::class)->forPeriod($user);
@@ -491,7 +477,7 @@ test('what is already booked for later in the period is not compared with the da
 });
 
 test('a bigger expense booked for later is not in what was spent so far', function () {
-    insightsEnableAi();
+    enableAi();
     [$user, $account] = insightsSetup();
     insightsBook($user, $account, 'expense', 100, '2026-10-02', insightsCategory($user, 'Old'));
     $food = insightsCategory($user, 'Food');

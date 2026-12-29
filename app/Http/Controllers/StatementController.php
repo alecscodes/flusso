@@ -195,7 +195,6 @@ class StatementController extends Controller
             ->keyBy('match_status');
 
         $counts = $groups->map(fn (object $group) => (int) $group->total);
-        $openStatuses = [StatementLineStatus::Unmatched->value, StatementLineStatus::Matched->value];
 
         return Inertia::render('Statements/Show', [
             'statement' => [
@@ -208,7 +207,7 @@ class StatementController extends Controller
                 'has_text' => filled($statement->extracted_text),
                 'counts' => collect(StatementLineStatus::cases())->mapWithKeys(fn (StatementLineStatus $case) => [$case->value => (int) ($counts[$case->value] ?? 0)])->all(),
                 'unmatched_totals' => $this->unmatchedTotals($statement),
-                'sign_uncertain_count' => (int) $groups->only($openStatuses)->sum(fn (object $group) => (int) $group->uncertain),
+                'sign_uncertain_count' => (int) $groups->only(array_column(StatementLineStatus::OPEN, 'value'))->sum(fn (object $group) => (int) $group->uncertain),
                 'can_reparse' => (int) $groups->sum(fn (object $group) => (int) $group->reviewed) === 0 && ($counts[StatementLineStatus::Imported->value] ?? 0) + ($counts[StatementLineStatus::Ignored->value] ?? 0) === 0,
             ],
             'lines' => $lines->through(fn (StatementLine $line) => [

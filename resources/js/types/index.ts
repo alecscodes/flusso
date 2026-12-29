@@ -118,8 +118,8 @@ export interface RecurringSuggestion {
 
 /** A suggestion the owner hid and can bring back. */
 export interface DismissedSuggestion {
+    /** The merchant, normalised: also what is shown. */
     key: string;
-    label: string;
     kind: 'not_recurring' | 'temporary';
     /** Only for a temporary one: the day it comes back. */
     snooze_until: string | null;
@@ -208,23 +208,9 @@ export interface LiquidityPaymentLine {
     rate_missing: boolean;
 }
 
+/** An account at risk: its sentence and the payments behind it. */
 export interface LiquidityForecast {
     account_id: number;
-    account_name: string;
-    currency: string;
-    balance: number;
-    balance_after: number;
-    alert_threshold: number | null;
-    below_threshold: boolean;
-    due_total: number;
-    shortfall: number;
-    needed_by: string | null;
-    negative_on: string | null;
-    threshold_crossed_on: string | null;
-    is_at_risk: boolean;
-    is_estimate: boolean;
-    has_unconverted_payments: boolean;
-    days: number;
     message: string;
     payments: LiquidityPaymentLine[];
 }

@@ -19,7 +19,7 @@ import {
     store as storeSettlement,
 } from '@/routes/settlements';
 import type { CounterpartyBalanceRow } from '@/types';
-import { Head, Link, router, useForm } from '@inertiajs/vue3';
+import { Head, Link, useForm } from '@inertiajs/vue3';
 import { ArrowLeft } from '@lucide/vue';
 import { computed, ref, watch } from 'vue';
 
@@ -188,7 +188,7 @@ const settle = () => {
     form.post(storeSettlement.url(), { preserveScroll: true });
 };
 
-const removing = ref(false);
+const removal = useForm({});
 
 const removeSettlement = (settlement: SettlementRow) => {
     if (
@@ -196,10 +196,8 @@ const removeSettlement = (settlement: SettlementRow) => {
             `Remove this settlement of ${formatCurrency(settlement.amount, settlement.advance.currency)}? Both transactions stay.`,
         )
     ) {
-        router.delete(destroySettlement.url(settlement.id), {
+        removal.delete(destroySettlement.url(settlement.id), {
             preserveScroll: true,
-            onStart: () => (removing.value = true),
-            onFinish: () => (removing.value = false),
         });
     }
 };
@@ -300,7 +298,7 @@ const formErrors = computed(() => Object.values(form.errors));
                             variant="ghost"
                             size="sm"
                             class="text-destructive hover:bg-destructive/10 hover:text-destructive"
-                            :disabled="removing"
+                            :disabled="removal.processing"
                             @click="removeSettlement(settlement)"
                         >
                             Remove
@@ -577,7 +575,7 @@ const formErrors = computed(() => Object.values(form.errors));
                         variant="ghost"
                         size="sm"
                         class="text-destructive hover:bg-destructive/10 hover:text-destructive"
-                        :disabled="removing"
+                        :disabled="removal.processing"
                         @click="removeSettlement(settlement)"
                     >
                         Remove

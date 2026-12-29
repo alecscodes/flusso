@@ -6,6 +6,7 @@ use App\Enums\TransactionType;
 use App\Models\Transaction;
 use App\Models\TransactionSettlement;
 use App\Models\User;
+use App\Support\Money;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -19,35 +20,19 @@ use stdClass;
 class SettlementService
 {
     /**
-     * An amount in cents.
-     */
-    public static function cents(mixed $amount): int
-    {
-        return (int) round(((float) $amount) * 100);
-    }
-
-    /**
-     * Cents back to a decimal string, e.g. 1050 -> "10.50".
-     */
-    public static function decimal(int $cents): string
-    {
-        return number_format($cents / 100, 2, '.', '');
-    }
-
-    /**
      * How much of each transaction is already settled, in cents. Incomes count what
      * they paid, expenses what was paid towards them.
      *
-     * @param  array<int, int>  $transactionIds
+     * @param  array<int, int>|Builder<Transaction>  $transactionIds  the ids, or a query that selects them
      * @return array<int, int> transaction id => cents
      */
-    public function settledCents(array $transactionIds, TransactionType $side): array
+    public function settledCents(array|Builder $transactionIds, TransactionType $side): array
     {
         if ($transactionIds === []) {
             return [];
         }
 
-        $column = $this->column($side);
+        $column = $side === TransactionType::Income ? 'income_transaction_id' : 'expense_transaction_id';
 
         return TransactionSettlement::query()
             ->live()
@@ -56,7 +41,7 @@ class SettlementService
             ->selectRaw("{$column} as transaction_id, sum(amount) as settled")
             ->toBase()
             ->get()
-            ->mapWithKeys(fn (stdClass $row) => [(int) $row->transaction_id => self::cents($row->settled)])
+            ->mapWithKeys(fn (stdClass $row) => [(int) $row->transaction_id => Money::cents($row->settled)])
             ->all();
     }
 
@@ -80,7 +65,7 @@ class SettlementService
                 $this->fail('income_id', 'This income is not from anyone yet: choose the person first.');
             }
 
-            $available = self::cents($income->amount) - ($this->settledCents([$income->id], TransactionType::Income)[$income->id] ?? 0);
+            $available = Money::cents($income->amount) - ($this->settledCents([$income->id], TransactionType::Income)[$income->id] ?? 0);
             $settlements = new Collection;
 
             foreach ($allocations as $index => $allocation) {
@@ -102,20 +87,20 @@ class SettlementService
                     $this->fail("allocations.{$index}.expense_id", "Settling between different currencies is not supported yet: the income is in {$income->currency}, the expense in {$expense->currency}.");
                 }
 
-                $cents = self::cents($allocation['amount']);
+                $cents = Money::cents($allocation['amount']);
 
                 if ($cents <= 0) {
                     $this->fail("allocations.{$index}.amount", 'The amount to settle must be greater than zero.');
                 }
 
-                $remaining = self::cents($expense->amount) - ($this->settledCents([$expense->id], TransactionType::Expense)[$expense->id] ?? 0);
+                $remaining = Money::cents($expense->amount) - ($this->settledCents([$expense->id], TransactionType::Expense)[$expense->id] ?? 0);
 
                 if ($cents > $remaining) {
-                    $this->fail("allocations.{$index}.amount", 'Only '.self::decimal(max($remaining, 0))." is left to settle on that expense ({$expense->currency}).");
+                    $this->fail("allocations.{$index}.amount", 'Only '.Money::decimal(max($remaining, 0))." is left to settle on that expense ({$expense->currency}).");
                 }
 
                 if ($cents > $available) {
-                    $this->fail("allocations.{$index}.amount", 'Only '.self::decimal(max($available, 0))." of this income is left to allocate ({$income->currency}).");
+                    $this->fail("allocations.{$index}.amount", 'Only '.Money::decimal(max($available, 0))." of this income is left to allocate ({$income->currency}).");
                 }
 
                 $available -= $cents;
@@ -124,7 +109,7 @@ class SettlementService
                     'income_transaction_id' => $income->id,
                     'expense_transaction_id' => $expense->id,
                 ]);
-                $settlement->fill(['amount' => self::decimal(self::cents($settlement->amount) + $cents)])->save();
+                $settlement->fill(['amount' => Money::decimal(Money::cents($settlement->amount) + $cents)])->save();
                 $settlements->push($settlement);
             }
 
@@ -151,7 +136,7 @@ class SettlementService
             $cents = min($advance['remaining'], $availableCents);
 
             if ($cents > 0) {
-                $allocations[] = ['expense_id' => $advance['id'], 'amount' => self::decimal($cents)];
+                $allocations[] = ['expense_id' => $advance['id'], 'amount' => Money::decimal($cents)];
                 $availableCents -= $cents;
             }
         }
@@ -181,10 +166,10 @@ class SettlementService
             $this->fail('counterparty_id', 'This income already settles expenses: remove those settlements before changing its type.');
         }
 
-        $settledCents = self::cents($asExpense->sum('amount') + $asIncome->sum('amount'));
+        $settledCents = Money::cents($asExpense->sum('amount') + $asIncome->sum('amount'));
 
-        if ($settledCents > self::cents($transaction->amount)) {
-            $this->fail('amount', 'The amount cannot be less than the '.self::decimal($settledCents).' already settled.');
+        if ($settledCents > Money::cents($transaction->amount)) {
+            $this->fail('amount', 'The amount cannot be less than the '.Money::decimal($settledCents).' already settled.');
         }
 
         $others = $asExpense->map(fn (TransactionSettlement $settlement) => $settlement->income)
@@ -211,38 +196,21 @@ class SettlementService
      */
     public function settledAmounts(Builder $transactions, TransactionType $side): array
     {
-        $column = $this->column($side);
+        $settled = $this->settledCents($transactions->clone()->select('id'), $side);
 
-        $settled = TransactionSettlement::query()
-            ->live()
-            ->whereIn($column, $transactions->clone()->select('id'))
-            ->groupBy($column)
-            ->selectRaw("{$column} as transaction_id, sum(amount) as settled")
-            ->toBase()
-            ->get()
-            ->mapWithKeys(fn (stdClass $row) => [(int) $row->transaction_id => self::cents($row->settled)]);
-
-        if ($settled->isEmpty()) {
+        if ($settled === []) {
             return [];
         }
 
         $groups = [];
 
-        foreach ($transactions->clone()->whereKey($settled->keys()->all())->get(['id', 'category_id', 'currency']) as $transaction) {
+        foreach ($transactions->clone()->whereKey(array_keys($settled))->get(['id', 'category_id', 'currency']) as $transaction) {
             $key = $transaction->category_id.'|'.$transaction->currency;
             $groups[$key] ??= ['category_id' => $transaction->category_id, 'currency' => $transaction->currency, 'settled' => 0];
             $groups[$key]['settled'] += $settled[$transaction->id];
         }
 
         return array_values($groups);
-    }
-
-    /**
-     * The settlement column that points to a transaction of this side.
-     */
-    private function column(TransactionType $side): string
-    {
-        return $side === TransactionType::Income ? 'income_transaction_id' : 'expense_transaction_id';
     }
 
     /**

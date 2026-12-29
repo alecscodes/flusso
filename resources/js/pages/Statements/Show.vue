@@ -12,6 +12,7 @@ import {
     SearchableSelect,
 } from '@/components/ui';
 import { useDate } from '@/composables';
+import { accountOptions } from '@/lib/accounts';
 import {
     lineStatuses,
     statementOrigin,
@@ -144,13 +145,6 @@ watch(savedDetails, (next, previous) => {
         }
     }
 });
-
-const accountOptions = computed(() =>
-    props.accounts.map((account) => ({
-        value: String(account.id),
-        label: `${account.name} (${account.currency})`,
-    })),
-);
 
 const tabs = [
     { value: null, label: 'All' },
@@ -543,7 +537,7 @@ const setAside = (line: Line, restore: boolean): void => {
                                         value: '',
                                         label: 'None (account not in Flusso)',
                                     },
-                                    ...accountOptions,
+                                    ...accountOptions(accounts),
                                 ]"
                                 :error="form.errors.account_id"
                             />
@@ -738,7 +732,7 @@ const setAside = (line: Line, restore: boolean): void => {
                             placeholder="Choose an account"
                             search-placeholder="Search account..."
                             class="sm:w-64"
-                            :options="accountOptions"
+                            :options="accountOptions(accounts)"
                             @update:model-value="checkAgainstAccount"
                         />
                     </div>

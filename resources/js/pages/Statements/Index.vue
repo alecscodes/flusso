@@ -12,6 +12,7 @@ import {
     SearchableSelect,
 } from '@/components/ui';
 import { useDate } from '@/composables';
+import { accountOptions } from '@/lib/accounts';
 import {
     lineStatuses,
     statementOrigin,
@@ -107,13 +108,6 @@ const showMoreFilters = ref(
         props.filters.amount_min ||
         props.filters.amount_max
     ),
-);
-
-const accountOptions = computed(() =>
-    props.accounts.map((account) => ({
-        value: String(account.id),
-        label: `${account.name} (${account.currency})`,
-    })),
 );
 
 const fileInput = ref<HTMLInputElement | null>(null);
@@ -273,7 +267,7 @@ const clearSearch = (): void => {
                                 search-placeholder="Search account..."
                                 :options="[
                                     { value: '', label: 'All accounts' },
-                                    ...accountOptions,
+                                    ...accountOptions(accounts),
                                 ]"
                             />
                         </div>
@@ -472,7 +466,7 @@ const clearSearch = (): void => {
                                 search-placeholder="Search account..."
                                 :options="[
                                     { value: '', label: 'None' },
-                                    ...accountOptions,
+                                    ...accountOptions(accounts),
                                 ]"
                                 :error="uploadForm.errors.account_id"
                             />

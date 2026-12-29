@@ -94,7 +94,7 @@ const isBelowThreshold = computed(
                     </p>
                 </div>
             </div>
-            <Dropdown v-if="showActions" align="right" placement="below">
+            <Dropdown v-if="showActions" placement="below">
                 <template #trigger="{ open }">
                     <button
                         type="button"

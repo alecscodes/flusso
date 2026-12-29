@@ -37,6 +37,7 @@ class StatementService
     public function __construct(
         private readonly PdfTextExtractor $pdfText,
         private readonly StatementParser $parser,
+        private readonly AiLineParser $ai,
         private readonly StatementSearchIndex $index,
         private readonly StatementMatcher $matcher,
     ) {}
@@ -129,7 +130,7 @@ class StatementService
         $textTruncated = strlen($text) > self::MAX_TEXT_BYTES;
         $text = mb_strcut((string) mb_convert_encoding(str_replace("\0", '', $text), 'UTF-8', 'UTF-8'), 0, self::MAX_TEXT_BYTES);
         $result = $this->parser->parse($text, ! $statement->isPdf());
-        $needsAi = $result->lines === [] && $text !== '' && $this->parser->canUseAi();
+        $needsAi = $result->lines === [] && $text !== '' && $this->ai->isAvailable();
 
         $outcome = $this->replaceLines($statement, $result, [
             'extracted_text' => $text === '' ? null : $text,
@@ -154,7 +155,7 @@ class StatementService
             return;
         }
 
-        $result = $this->parser->parseWithAi((string) $statement->extracted_text);
+        $result = $this->ai->parse((string) $statement->extracted_text);
 
         if ($result === null) {
             $this->markAiFailed($statement->id);

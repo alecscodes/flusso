@@ -45,7 +45,7 @@ const showAgain = (item: DismissedSuggestion) => {
             >
                 <div class="min-w-0">
                     <p class="truncate font-medium text-foreground">
-                        {{ item.label }}
+                        {{ item.key }}
                     </p>
                     <p class="text-sm text-muted-foreground">
                         <template v-if="item.snooze_until">

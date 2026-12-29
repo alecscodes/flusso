@@ -9,6 +9,7 @@ import {
     Textarea,
 } from '@/components/ui';
 import { useDate } from '@/composables';
+import { accountOptions } from '@/lib/accounts';
 import { options as counterpartyOptions } from '@/routes/counterparties';
 import { rates } from '@/routes/currency';
 import type { Account, Category, Transaction } from '@/types';
@@ -148,15 +149,8 @@ const destinationAccount = computed(() =>
     accounts.value.find((a) => a.id.toString() === form.to_account_id),
 );
 
-const accountOptions = computed(() =>
-    accounts.value.map((a) => ({
-        value: a.id.toString(),
-        label: `${a.name} (${a.currency})${a.deleted_at ? ' · archived' : ''}`,
-    })),
-);
-
 const destinationOptions = computed(() =>
-    accountOptions.value.filter((o) => o.value !== form.account_id),
+    accountOptions(accounts.value).filter((o) => o.value !== form.account_id),
 );
 
 // An edited transaction keeps its category even if that was deleted since.
@@ -623,7 +617,7 @@ const submit = () => {
                         name="account_id"
                         placeholder="Select account"
                         search-placeholder="Search account..."
-                        :options="accountOptions"
+                        :options="accountOptions(accounts)"
                         required
                         :error="form.errors.account_id"
                     />

@@ -111,9 +111,12 @@ test('the rate endpoint offers today\'s rate but never an old one, which the for
     actingAs($user)->getJson(route('currency.rates', ['from' => 'EUR', 'to' => 'RON']))->assertNotFound();
     // Rounded as it is stored, so the first conversion of the day equals the later ones.
     actingAs($user)->getJson(route('currency.rates', ['from' => 'EUR', 'to' => 'USD']))
-        ->assertExactJson(['from' => 'EUR', 'to' => 'USD', 'rate' => 1.123457, 'date' => '2026-04-15']);
+        ->assertExactJson(['rate' => 1.123457]);
 
-    expect(CurrencyExchangeRate::where('to_currency', 'usd')->sole()->rate)->toBe('1.123457');
+    $stored = CurrencyExchangeRate::where('to_currency', 'usd')->sole();
+    expect($stored->rate)->toBe('1.123457')
+        ->and($stored->from_currency)->toBe('eur')
+        ->and($stored->date->toDateString())->toBe('2026-04-15');
 });
 
 test('the rate endpoint only looks up three letters and is throttled', function () {

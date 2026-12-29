@@ -14,10 +14,11 @@ import {
     useLastValue,
     usePaymentActions,
 } from '@/composables';
+import { accountOptions } from '@/lib/accounts';
 import { markPaid, update } from '@/routes/payments';
 import type { Account } from '@/types';
 import { useForm } from '@inertiajs/vue3';
-import { computed, onBeforeUnmount, useId, watch } from 'vue';
+import { onBeforeUnmount, useId, watch } from 'vue';
 
 /**
  * The two dialogs behind every payment card: pay (prefilled, one tap to
@@ -34,13 +35,6 @@ const lastEditing = useLastValue(editing);
 const { toInputFormat } = useDate();
 const payFormId = useId();
 const editFormId = useId();
-
-const accountOptions = computed(() =>
-    props.accounts.map((a) => ({
-        value: a.id.toString(),
-        label: `${a.name} (${a.currency})`,
-    })),
-);
 
 const errorOf = (errors: object): string | undefined =>
     (errors as Record<string, string>).payment;
@@ -153,7 +147,7 @@ onBeforeUnmount(() => {
                         v-model="payForm.account_id"
                         placeholder="Select account"
                         search-placeholder="Search account..."
-                        :options="accountOptions"
+                        :options="accountOptions(accounts)"
                         required
                         :error="payForm.errors.account_id"
                     />
@@ -238,7 +232,7 @@ onBeforeUnmount(() => {
                         v-model="editForm.account_id"
                         placeholder="Select account"
                         search-placeholder="Search account..."
-                        :options="accountOptions"
+                        :options="accountOptions(accounts)"
                         required
                         :error="editForm.errors.account_id"
                     />

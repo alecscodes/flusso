@@ -5,7 +5,6 @@ export interface TransactionShortcut {
     type: 'income' | 'expense';
     amount: string;
     description: string | null;
-    count: number;
 }
 
 /** A category proposed for a description: only ever a suggestion, the owner confirms it. */

@@ -1,32 +1,15 @@
 <?php
 
 use App\Ai\Agents\CategorySuggestionAgent;
-use App\Enums\AiFeature;
 use App\Models\Account;
 use App\Models\Category;
 use App\Models\Transaction;
 use App\Models\User;
-use App\Services\Ai\AiSettings;
 use Illuminate\Support\Carbon;
 use Laravel\Ai\Prompts\AgentPrompt;
 
 use function Pest\Laravel\actingAs;
 use function Pest\Laravel\postJson;
-
-/**
- * @param  array<string, bool>  $features
- */
-function quickEntryEnableAi(array $features = []): void
-{
-    app(AiSettings::class)->save([
-        'enabled' => true,
-        'driver' => 'ollama',
-        'url' => 'http://ollama.test:11434',
-        'model' => 'qwen3:4b',
-        'vision' => false,
-        'features' => [...collect(AiFeature::cases())->mapWithKeys(fn (AiFeature $feature) => [$feature->value => true])->all(), ...$features],
-    ]);
-}
 
 function quickEntryAccount(User $user, string $name, string $currency = 'EUR'): Account
 {
@@ -237,7 +220,7 @@ test('without a match and with AI off the category is left empty and the model i
 test('the model is not asked when its feature is switched off', function () {
     $user = User::factory()->create();
     quickEntryCategory($user, 'Food');
-    quickEntryEnableAi(['quick_entry' => false]);
+    enableAi(['quick_entry' => false]);
     CategorySuggestionAgent::fake();
 
     quickEntryParse($user, 'zorzon 17');
@@ -250,7 +233,7 @@ test('the model picks a category for what history cannot, and its answer is whit
     $food = quickEntryCategory($user, 'Food');
     $salary = quickEntryCategory($user, 'Salary', 'income');
     $foreign = quickEntryCategory(User::factory()->create(), 'Foreign');
-    quickEntryEnableAi();
+    enableAi();
 
     CategorySuggestionAgent::fake([
         ['category_id' => $food->id, 'reason' => 'x'],
@@ -271,7 +254,7 @@ test('the model picks a category for what history cannot, and its answer is whit
 test('after a call that fails the model is not asked again in the same request', function () {
     $user = User::factory()->create();
     quickEntryCategory($user, 'Food');
-    quickEntryEnableAi();
+    enableAi();
     $calls = 0;
     CategorySuggestionAgent::fake(function () use (&$calls) {
         $calls++;
@@ -290,7 +273,7 @@ test('the prompt holds only the leftover description and the category names', fu
     $user = User::factory()->create();
     $food = quickEntryCategory($user, 'Food');
     Account::factory()->create(['user_id' => $user->id, 'name' => 'Secret savings', 'balance' => 987.65]);
-    quickEntryEnableAi();
+    enableAi();
     CategorySuggestionAgent::fake([['category_id' => $food->id, 'reason' => 'x']]);
 
     quickEntryParse($user, 'zorzon 12.34 secret savings ieri');

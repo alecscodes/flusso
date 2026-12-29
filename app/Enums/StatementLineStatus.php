@@ -11,4 +11,7 @@ enum StatementLineStatus: string
     case Matched = 'matched';
     case Imported = 'imported';
     case Ignored = 'ignored';
+
+    /** The statuses of a line the owner has not decided on: neither imported nor ignored. */
+    public const array OPEN = [self::Unmatched, self::Matched];
 }

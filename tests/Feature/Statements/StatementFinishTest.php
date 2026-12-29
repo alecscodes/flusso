@@ -302,7 +302,7 @@ test('nothing is queued when AI is off or the deterministic parsers read the lin
     Queue::fake();
 
     if ($aiOn) {
-        statementEnableAi();
+        enableAi();
     }
 
     $user = User::factory()->create();
@@ -560,7 +560,7 @@ test('candidates for the lines of a page are the same as for the whole statement
 });
 
 test('when the model fails on a later chunk, the lines read so far are kept but marked as partial', function () {
-    statementEnableAi();
+    enableAi();
     Queue::fake();
 
     $user = User::factory()->create();
@@ -589,7 +589,7 @@ test('when the model fails on a later chunk, the lines read so far are kept but 
 });
 
 test('an AI amount whose sign contradicts the text is flagged as uncertain', function () {
-    statementEnableAi();
+    enableAi();
     Queue::fake();
 
     $user = User::factory()->create();
@@ -629,7 +629,7 @@ test('every kind of minus sign makes an amount negative, in numbers, CSV and PDF
 })->with('statementMinuses');
 
 test('an AI amount is checked against a minus sign of any kind in the text', function (string $minus) {
-    statementEnableAi();
+    enableAi();
     Queue::fake();
 
     $user = User::factory()->create();
@@ -761,7 +761,7 @@ test('a category is looked up once per description in one request', function () 
 });
 
 test('lines are kept when a re-read finds nothing, and when the AI fails, but replaced when it reads more', function () {
-    statementEnableAi();
+    enableAi();
     Queue::fake();
 
     $user = User::factory()->create();

@@ -14,9 +14,8 @@ import {
 import { useCurrency, useDate } from '@/composables';
 import { assign, show, store } from '@/routes/counterparties';
 import type { CounterpartyBalance } from '@/types';
-import { Head, Link, router, useForm } from '@inertiajs/vue3';
+import { Head, Link, useForm } from '@inertiajs/vue3';
 import { Plus, Users } from '@lucide/vue';
-import { ref } from 'vue';
 
 interface Suggestion {
     transaction_id: number;
@@ -47,18 +46,13 @@ const addPerson = () => {
     });
 };
 
-const linking = ref(false);
+const linkForm = useForm({ transaction_id: 0 });
 
 const link = (suggestion: Suggestion) => {
-    router.post(
-        assign.url(suggestion.counterparty_id),
-        { transaction_id: suggestion.transaction_id },
-        {
-            preserveScroll: true,
-            onStart: () => (linking.value = true),
-            onFinish: () => (linking.value = false),
-        },
-    );
+    linkForm.transaction_id = suggestion.transaction_id;
+    linkForm.post(assign.url(suggestion.counterparty_id), {
+        preserveScroll: true,
+    });
 };
 </script>
 
@@ -130,7 +124,7 @@ const link = (suggestion: Suggestion) => {
                     <Button
                         size="sm"
                         variant="outline"
-                        :disabled="linking"
+                        :disabled="linkForm.processing"
                         @click="link(suggestion)"
                     >
                         Link to {{ suggestion.counterparty_name }}

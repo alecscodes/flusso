@@ -46,12 +46,7 @@ class CategoryService
     public function updateCategory(Category $category, array $data): Category
     {
         DB::transaction(function () use ($category, $data) {
-            $category->update([
-                'name' => $data['name'] ?? $category->name,
-                'type' => $data['type'] ?? $category->type,
-                'icon' => array_key_exists('icon', $data) ? $data['icon'] : $category->icon,
-                'color' => array_key_exists('color', $data) ? $data['color'] : $category->color,
-            ]);
+            $category->update($data);
 
             // Every unpaid occurrence, past-due ones too, takes its type from the category.
             if ($category->wasChanged('type')) {

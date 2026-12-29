@@ -2,6 +2,7 @@
 
 namespace App\Services\Statements;
 
+use App\Support\Money;
 use Illuminate\Support\Str;
 
 /**
@@ -73,23 +74,7 @@ final class Normalizer
         // Rounded on the third decimal, in whole numbers.
         $cents = intdiv((int) ($matches[1].str_pad(substr($matches[2] ?? '', 0, 3), 3, '0')) + 5, 10);
 
-        return self::fromCents($negative ? -$cents : $cents);
-    }
-
-    /**
-     * The whole cents of an amount with two decimals ("-1234.56" is -123456).
-     */
-    public static function cents(string $amount): int
-    {
-        return (int) str_replace('.', '', $amount);
-    }
-
-    /**
-     * The amount with two decimals of a number of cents (-123456 is "-1234.56").
-     */
-    public static function fromCents(int $cents): string
-    {
-        return ($cents < 0 ? '-' : '').sprintf('%d.%02d', intdiv(abs($cents), 100), abs($cents) % 100);
+        return Money::decimal($negative ? -$cents : $cents);
     }
 
     /**

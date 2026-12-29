@@ -1,34 +1,17 @@
 <?php
 
 use App\Ai\Agents\CategorySuggestionAgent;
-use App\Enums\AiFeature;
 use App\Enums\TransactionType;
 use App\Models\Account;
 use App\Models\Category;
 use App\Models\Transaction;
 use App\Models\User;
-use App\Services\Ai\AiSettings;
 use App\Services\CategorySuggestionService;
 use App\Support\DescriptionMatcher;
 use Laravel\Ai\Prompts\AgentPrompt;
 
 use function Pest\Laravel\actingAs;
 use function Pest\Laravel\getJson;
-
-/**
- * @param  array<string, bool>  $features
- */
-function suggestionsEnableAi(array $features = []): void
-{
-    app(AiSettings::class)->save([
-        'enabled' => true,
-        'driver' => 'ollama',
-        'url' => 'http://ollama.test:11434',
-        'model' => 'qwen3:4b',
-        'vision' => false,
-        'features' => [...collect(AiFeature::cases())->mapWithKeys(fn (AiFeature $feature) => [$feature->value => true])->all(), ...$features],
-    ]);
-}
 
 function suggestionsCategory(User $user, string $name, string $type = 'expense'): Category
 {
@@ -160,7 +143,7 @@ test('only the most recent 500 categorised transactions are compared', function 
 });
 
 test('the model is asked only without a history match and its answer is checked against the real categories', function () {
-    suggestionsEnableAi();
+    enableAi();
     $user = User::factory()->create();
     $other = User::factory()->create();
     $groceries = suggestionsCategory($user, 'Groceries');
@@ -199,10 +182,10 @@ test('the model is not asked when history already answers or the feature is off'
     suggestionsBook($user, $groceries, 'Lidl');
     CategorySuggestionAgent::fake([['category_id' => $groceries->id, 'reason' => 'x']]);
 
-    suggestionsEnableAi();
+    enableAi();
     expect(suggestionsFor($user, 'Lidl')['source'])->toBe('history');
 
-    suggestionsEnableAi(['categorize' => false]);
+    enableAi(['categorize' => false]);
     expect(suggestionsFor($user, 'Something new'))->toBeNull();
 
     CategorySuggestionAgent::assertNeverPrompted();
@@ -258,7 +241,7 @@ test('guests cannot ask for a suggestion', function () {
 });
 
 test('a reason that is not text is replaced, not an error', function () {
-    suggestionsEnableAi();
+    enableAi();
     $user = User::factory()->create();
     $health = suggestionsCategory($user, 'Health');
     CategorySuggestionAgent::fake([['category_id' => $health->id, 'reason' => ['not', 'text']]]);

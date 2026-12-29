@@ -17,7 +17,6 @@ interface Props {
     title?: string;
     description?: string;
     size?: 'sm' | 'md' | 'lg';
-    class?: string;
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -55,7 +54,6 @@ const contentClasses = computed(() =>
         'max-h-[90dvh] rounded-t-2xl sm:max-h-[calc(100dvh-2rem)] sm:rounded-2xl',
         'animate-in duration-200 fade-in-0 slide-in-from-bottom-8 sm:slide-in-from-bottom-0 sm:zoom-in-95',
         sizeClasses[props.size],
-        props.class,
     ),
 );
 

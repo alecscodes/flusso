@@ -8,6 +8,7 @@ import {
     Switch,
 } from '@/components/ui';
 import { useDate } from '@/composables';
+import { accountOptions } from '@/lib/accounts';
 import { formatAmount, intervalLabel } from '@/lib/utils';
 import type { Account, Category, RecurringPayment } from '@/types';
 import { useForm } from '@inertiajs/vue3';
@@ -74,13 +75,6 @@ const form = useForm({
             : '',
     is_active: rule?.is_active ?? true,
 });
-
-const accountOptions = computed(() =>
-    props.accounts.map((a) => ({
-        value: a.id.toString(),
-        label: `${a.name} (${a.currency})`,
-    })),
-);
 
 // An edited rule keeps its category even if that was deleted since.
 const categoryOptions = computed(() =>
@@ -213,7 +207,7 @@ const submit = () => {
                         v-model="form.account_id"
                         placeholder="Select account"
                         search-placeholder="Search account..."
-                        :options="accountOptions"
+                        :options="accountOptions(accounts)"
                         required
                         :error="form.errors.account_id"
                     />

@@ -206,8 +206,7 @@ test('an unconverted payment alerts once per state and re-arms when it clears', 
     $this->artisan('liquidity:notify')->assertSuccessful();
 
     expect($user->notifications()->count())->toBe(1)
-        ->and($user->notifications()->first()->data)->toMatchArray(['kind' => 'unconverted', 'account_id' => $account->id])
-        ->and($user->notifications()->first()->data['message'])->toContain('1 payment in EUR could not be converted');
+        ->and($user->notifications()->first()->data)->toBe(['kind' => 'unconverted', 'message' => 'Main: 500 RON. 1 payment in EUR could not be converted: add a rate or check it']);
 
     $payment->update(['skipped_at' => now()]);
     $this->artisan('liquidity:notify');
@@ -232,7 +231,9 @@ test('a user only ever sees their own accounts', function () {
 
     actingAs($stranger)->get(route('dashboard'))->assertInertia(fn ($page) => $page
         ->has('liquidity.at_risk', 1)
-        ->where('liquidity.at_risk.0.message', 'Enzfox: 9.74 RON, you need 229 RON by 2 Dec, you are short 219.26 RON'));
+        ->has('liquidity.at_risk.0', fn ($row) => $row
+            ->hasAll(['account_id', 'payments'])
+            ->where('message', 'Enzfox: 9.74 RON, you need 229 RON by 2 Dec, you are short 219.26 RON')));
 });
 
 test('an alert is sent once while the condition persists, and again once it cleared', function () {
@@ -247,7 +248,7 @@ test('an alert is sent once while the condition persists, and again once it clea
 
     expect($user->notifications()->count())->toBe(1)
         ->and($notification->type)->toBe(LiquidityAlert::class)
-        ->and($notification->data)->toMatchArray(['kind' => 'shortfall', 'account_id' => $account->id, 'shortfall' => 90.0]);
+        ->and($notification->data)->toBe(['kind' => 'shortfall', 'message' => 'Main: 10 EUR, you need 100 EUR by 5 Nov, you are short 90 EUR']);
 
     $this->travelTo('2026-11-04 12:00:00');
     $this->artisan('liquidity:notify');

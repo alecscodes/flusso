@@ -14,7 +14,7 @@ use function Pest\Laravel\actingAs;
 beforeEach(fn () => Storage::fake('local'));
 
 test('when the parsers find nothing the model reads the text and every line is validated', function () {
-    statementEnableAi();
+    enableAi();
     StatementLinesAgent::fake([[
         'lines' => [
             ['date' => '2024-03-04', 'description' => 'FARMACIA CENTRALE', 'amount' => -23.40],
@@ -47,7 +47,7 @@ test('when the parsers find nothing the model reads the text and every line is v
 
 test('the model is not asked while AI is off or its statements switch is off', function (bool $enabled) {
     if ($enabled) {
-        statementEnableAi(false);
+        enableAi(['statements' => false]);
     }
 
     StatementLinesAgent::fake();
@@ -65,7 +65,7 @@ test('the model is not asked while AI is off or its statements switch is off', f
 })->with([[false], [true]]);
 
 test('the model is not asked when a deterministic parser already read the lines', function () {
-    statementEnableAi();
+    enableAi();
     StatementLinesAgent::fake();
 
     $user = User::factory()->create();
@@ -80,7 +80,7 @@ test('the model is not asked when a deterministic parser already read the lines'
 });
 
 test('a model that returns nothing usable leaves the statement stored without lines', function () {
-    statementEnableAi();
+    enableAi();
     StatementLinesAgent::fake([['lines' => []]]);
 
     $user = User::factory()->create();

@@ -1,10 +1,8 @@
 import type { Appearance, ResolvedAppearance } from '@/types/ui';
-import { usePreferredDark } from '@vueuse/core';
-import { computed, ref, watchEffect } from 'vue';
+import { useLocalStorage, usePreferredDark } from '@vueuse/core';
+import { computed, watchEffect } from 'vue';
 
-const appearance = ref(
-    (localStorage.getItem('appearance') as Appearance | null) ?? 'system',
-);
+const appearance = useLocalStorage<Appearance>('appearance', 'system');
 const systemIsDark = usePreferredDark();
 
 const resolvedAppearance = computed<ResolvedAppearance>(() => {
@@ -19,7 +17,6 @@ const isDark = computed(() => resolvedAppearance.value === 'dark');
 
 const updateAppearance = (value: Appearance): void => {
     appearance.value = value;
-    localStorage.setItem('appearance', value);
     // The server reads the cookie to render the first paint in the right theme.
     document.cookie = `appearance=${value};path=/;max-age=${365 * 24 * 60 * 60};SameSite=Lax`;
 };

@@ -41,14 +41,6 @@ abstract class FlussoTool extends Tool
     }
 
     /**
-     * The error for a record that is not there or not the owner's.
-     */
-    protected function notFound(string $what): Response
-    {
-        return Response::error("{$what} not found.");
-    }
-
-    /**
      * The record whose id was passed, taken from the user's own records, or the not-found error.
      *
      * @template TModel of Model
@@ -58,7 +50,7 @@ abstract class FlussoTool extends Tool
      */
     protected function owned(Request $request, Relation $own, string $what): Model|Response
     {
-        return $own->find($request->validate(['id' => ['required', 'integer:strict']])['id']) ?? $this->notFound($what);
+        return $own->find($request->validate(['id' => ['required', 'integer:strict']])['id']) ?? Response::error("{$what} not found.");
     }
 
     /**

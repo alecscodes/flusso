@@ -1,39 +1,37 @@
-const currencySymbols: Record<string, string> = {
-    USD: '$',
-    EUR: '€',
-    GBP: '£',
-    JPY: '¥',
-    CHF: 'CHF',
-    CAD: 'C$',
-    AUD: 'A$',
-    CNY: '¥',
-    INR: '₹',
-    BRL: 'R$',
-    MXN: 'MX$',
-    PLN: 'zł',
-    SEK: 'kr',
-    NOK: 'kr',
-    DKK: 'kr',
-    CZK: 'Kč',
-    HUF: 'Ft',
-    RON: 'lei',
-    BGN: 'лв',
-    HRK: 'kn',
-    RUB: '₽',
-    TRY: '₺',
-    ZAR: 'R',
-    KRW: '₩',
-    SGD: 'S$',
-    HKD: 'HK$',
-    NZD: 'NZ$',
-    THB: '฿',
-    PHP: '₱',
-    IDR: 'Rp',
-    MYR: 'RM',
-    VND: '₫',
-};
-
-const supportedCurrencies = Object.keys(currencySymbols);
+const supportedCurrencies = [
+    'USD',
+    'EUR',
+    'GBP',
+    'JPY',
+    'CHF',
+    'CAD',
+    'AUD',
+    'CNY',
+    'INR',
+    'BRL',
+    'MXN',
+    'PLN',
+    'SEK',
+    'NOK',
+    'DKK',
+    'CZK',
+    'HUF',
+    'RON',
+    'BGN',
+    'HRK',
+    'RUB',
+    'TRY',
+    'ZAR',
+    'KRW',
+    'SGD',
+    'HKD',
+    'NZD',
+    'THB',
+    'PHP',
+    'IDR',
+    'MYR',
+    'VND',
+];
 
 const formatters = new Map<string, Intl.NumberFormat>();
 
@@ -63,7 +61,8 @@ const formatCurrency = (
     try {
         return formatter(currency).format(numAmount);
     } catch {
-        return `${currencySymbols[currency] || currency}${numAmount.toFixed(2)}`;
+        // Accounts opened before codes had to be three letters may have one Intl refuses.
+        return `${currency} ${numAmount.toFixed(2)}`;
     }
 };
 

@@ -2,7 +2,6 @@
 
 namespace App\Mcp\Tools;
 
-use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Attributes\Description;
@@ -21,26 +20,6 @@ class ResumePlannedPayment extends PlannedPaymentTool
      */
     public function handle(Request $request): Response
     {
-        $user = $this->user($request);
-        $rule = $this->owned($request, $user->recurringPayments(), 'Planned payment');
-
-        if ($rule instanceof Response) {
-            return $rule;
-        }
-
-        $input = [...$this->currentInput($rule), 'is_active' => true];
-        $rule = $this->plannedPayments->updateRecurringPayment($rule, $this->validatedInput($user, $input, $rule));
-
-        return Response::json($this->present($rule));
-    }
-
-    /**
-     * Get the tool's input schema.
-     */
-    public function schema(JsonSchema $schema): array
-    {
-        return [
-            'id' => $schema->integer()->description('The planned payment id.')->required(),
-        ];
+        return $this->setActive($request, true);
     }
 }

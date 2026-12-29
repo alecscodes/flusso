@@ -1,11 +1,9 @@
 <?php
 
 use App\Ai\Agents\ReceiptReader;
-use App\Enums\AiFeature;
 use App\Models\Account;
 use App\Models\Category;
 use App\Models\User;
-use App\Services\Ai\AiSettings;
 use App\Services\Receipts\ReceiptAmounts;
 use App\Services\Receipts\ReceiptOcr;
 use Illuminate\Http\UploadedFile;
@@ -16,21 +14,6 @@ use Laravel\Ai\Prompts\AgentPrompt;
 
 use function Pest\Laravel\actingAs;
 use function Pest\Laravel\post;
-
-/**
- * @param  array<string, mixed>  $overrides
- */
-function receiptsEnableAi(array $overrides = []): void
-{
-    app(AiSettings::class)->save(array_merge([
-        'enabled' => true,
-        'driver' => 'ollama',
-        'url' => 'http://ollama.test:11434',
-        'model' => 'qwen3:4b',
-        'vision' => false,
-        'features' => collect(AiFeature::cases())->mapWithKeys(fn (AiFeature $feature) => [$feature->value => true])->all(),
-    ], $overrides));
-}
 
 function receiptsImage(string $name = 'receipt.png'): UploadedFile
 {
@@ -59,7 +42,7 @@ function receiptsScan(User $user, array $data = []): TestResponse
 
 beforeEach(function () {
     Storage::fake('local');
-    receiptsEnableAi();
+    enableAi();
     receiptsOcrReturns("LIDL\nUOVA 3,10\nTOTALE 13,70");
 });
 
@@ -128,7 +111,7 @@ test('a category the model makes up, or that is not an expense category of the o
 })->with(['foreign', 'income', 'unknown']);
 
 test('a model with vision gets the image and no OCR runs', function () {
-    receiptsEnableAi(['vision' => true]);
+    enableAi(overrides: ['vision' => true]);
     test()->mock(ReceiptOcr::class, fn ($mock) => $mock->shouldReceive('read')->never());
     $user = User::factory()->create();
     ReceiptReader::fake([['merchant' => 'Shop', 'date' => '', 'total' => 5, 'category_id' => 0]]);
@@ -230,7 +213,7 @@ test('a failing model is a clear error and the form keeps working', function () 
 });
 
 test('scanning is forbidden while AI or the receipts feature is off', function (array $settings) {
-    receiptsEnableAi($settings);
+    enableAi(overrides: $settings);
     $user = User::factory()->create();
     ReceiptReader::fake();
 

@@ -8,11 +8,13 @@ import {
     SearchableSelect,
 } from '@/components/ui';
 import { useDate } from '@/composables';
+import { accountOptions } from '@/lib/accounts';
 import { formatAmount } from '@/lib/utils';
 import { scan, store } from '@/routes/receipts';
 import type { Account, Category } from '@/types';
 import { useForm, useHttp } from '@inertiajs/vue3';
 import { AlertTriangle, ScanLine } from '@lucide/vue';
+import { useLocalStorage } from '@vueuse/core';
 import { computed, reactive, ref, useId, watch } from 'vue';
 
 /**
@@ -67,35 +69,14 @@ const TOLERANCE_CENTS = 5;
 const { toInputFormat } = useDate();
 const formId = useId();
 
-const remembered = <T extends string>(
-    key: string,
-    allowed: T[],
-    fallback: T,
-) => {
-    try {
-        const value = localStorage.getItem(key);
-
-        return allowed.find((option) => option === value) ?? fallback;
-    } catch {
-        return fallback;
-    }
-};
-
-const remember = (key: string, value: string) => {
-    try {
-        localStorage.setItem(key, value);
-    } catch {
-        // Private mode or blocked storage: the choice simply is not remembered.
-    }
-};
-
-const mode = ref<ScanMode>(remembered(MODE_KEY, ['total', 'split'], 'total'));
-const amounts = ref<AmountMode>(
-    remembered(AMOUNTS_KEY, ['exact', 'round_up'], 'exact'),
-);
-
-watch(mode, (value) => remember(MODE_KEY, value));
-watch(amounts, (value) => remember(AMOUNTS_KEY, value));
+// Another tab must not change what is being reviewed in this one.
+const mode = useLocalStorage<ScanMode>(MODE_KEY, 'total', {
+    listenToStorageChanges: false,
+});
+const amounts = useLocalStorage<AmountMode>(AMOUNTS_KEY, 'exact', {
+    listenToStorageChanges: false,
+});
+const lastAccount = useLocalStorage(ACCOUNT_KEY, '');
 
 // --- Step 1: pick and read the image ----------------------------------------
 
@@ -167,13 +148,6 @@ const form = useForm({
     }>,
 });
 
-const accountOptions = computed(() =>
-    props.accounts.map((a) => ({
-        value: a.id.toString(),
-        label: `${a.name} (${a.currency})`,
-    })),
-);
-
 const expenseCategories = computed(() =>
     props.categories.filter((c) => c.type === 'expense'),
 );
@@ -214,11 +188,8 @@ const startReview = (result: Proposal) => {
     const accountIds = props.accounts.map((a) => a.id.toString());
     const accountId =
         accountIds.find((id) => id === form.account_id) ??
-        remembered(
-            ACCOUNT_KEY,
-            accountIds,
-            accountIds.length === 1 ? accountIds[0] : '',
-        );
+        accountIds.find((id) => id === lastAccount.value) ??
+        (accountIds.length === 1 ? accountIds[0] : '');
     const known = new Set(expenseCategories.value.map((c) => c.id));
     const toCategory = (id: number | null) =>
         id !== null && known.has(id) ? id.toString() : '';
@@ -344,7 +315,7 @@ const submit = () => {
         })),
     })).post(store.url(), {
         onSuccess: () => {
-            remember(ACCOUNT_KEY, form.account_id);
+            lastAccount.value = form.account_id;
             emit('close');
         },
     });
@@ -510,7 +481,7 @@ watch(
                         name="account_id"
                         placeholder="Select account"
                         search-placeholder="Search account..."
-                        :options="accountOptions"
+                        :options="accountOptions(accounts)"
                         :error="form.errors.account_id"
                         required
                     />

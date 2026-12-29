@@ -2,6 +2,8 @@
 
 namespace App\Services\Statements;
 
+use App\Support\Money;
+
 /**
  * Any bank's CSV: the header row is found by looking for a date column, a
  * description column and either one signed amount column or debit/credit columns
@@ -147,7 +149,7 @@ class GenericCsvParser
 
             $uncertain = false;
 
-            if ($columns['amount'] !== null && Normalizer::cents($amount) > 0) {
+            if ($columns['amount'] !== null && Money::cents($amount) > 0) {
                 $direction = $this->direction($columns['direction'] !== null ? ($row[$columns['direction']] ?? '') : '');
                 $amount = $direction === 'debit' ? '-'.$amount : $amount;
                 $uncertain = $direction === null && ! $signed;
@@ -230,6 +232,6 @@ class GenericCsvParser
             return null;
         }
 
-        return Normalizer::fromCents(Normalizer::cents($credit ?? '0.00') - abs(Normalizer::cents($debit ?? '0.00')));
+        return Money::decimal(Money::cents($credit ?? '0.00') - abs(Money::cents($debit ?? '0.00')));
     }
 }

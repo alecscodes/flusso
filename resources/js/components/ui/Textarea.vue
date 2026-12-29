@@ -5,7 +5,6 @@ import { computed, useAttrs, useId } from 'vue';
 interface Props {
     modelValue?: string;
     error?: string;
-    class?: string;
 }
 
 const props = defineProps<Props>();
@@ -29,7 +28,6 @@ const textareaClasses = computed(() =>
         props.error
             ? 'border-destructive focus:border-destructive focus:ring-destructive'
             : 'border-input hover:border-primary',
-        props.class,
     ),
 );
 

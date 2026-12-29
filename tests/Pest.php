@@ -142,9 +142,12 @@ function statementUploadPdf(User $user, ?string $text, string $name = 'statement
 }
 
 /**
- * Turns AI on, for statements too unless told otherwise.
+ * Turns AI on with a local model and every feature, except for what the features and overrides say.
+ *
+ * @param  array<string, bool>  $features
+ * @param  array<string, mixed>  $overrides
  */
-function statementEnableAi(bool $statementsFeature = true): void
+function enableAi(array $features = [], array $overrides = []): void
 {
     app(AiSettings::class)->save([
         'enabled' => true,
@@ -152,9 +155,8 @@ function statementEnableAi(bool $statementsFeature = true): void
         'url' => 'http://ollama.test:11434',
         'model' => 'qwen3:4b',
         'vision' => false,
-        'features' => collect(AiFeature::cases())->mapWithKeys(
-            fn (AiFeature $feature) => [$feature->value => $feature === AiFeature::Statements ? $statementsFeature : true]
-        )->all(),
+        'features' => [...array_fill_keys(array_column(AiFeature::cases(), 'value'), true), ...$features],
+        ...$overrides,
     ]);
 }
 
@@ -178,7 +180,7 @@ function statementProseText(): string
 function statementWaitingForAi(): array
 {
     Queue::fake();
-    statementEnableAi();
+    enableAi();
 
     $user = User::factory()->create();
     statementUploadPdf($user, statementProseText());

@@ -55,17 +55,12 @@ class AccountService
     /**
      * Change an account; whatever is planned on it follows its currency.
      *
-     * @param  array{name?: string, currency?: string, is_savings?: bool|null, alert_threshold?: numeric|null}  $data
+     * @param  array{name?: string, currency?: string, is_savings?: bool, alert_threshold?: numeric|null}  $data
      */
     public function updateAccount(Account $account, array $data): Account
     {
         return DB::transaction(function () use ($account, $data) {
-            $account->update([
-                'name' => $data['name'] ?? $account->name,
-                'currency' => $data['currency'] ?? $account->currency,
-                'is_savings' => $data['is_savings'] ?? $account->is_savings,
-                'alert_threshold' => array_key_exists('alert_threshold', $data) ? $data['alert_threshold'] : $account->alert_threshold,
-            ]);
+            $account->update($data);
 
             if ($account->wasChanged('currency')) {
                 // Whatever is still owed on this account follows its currency, edited by hand or not.

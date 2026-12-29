@@ -5,6 +5,9 @@ namespace App\Services;
 use App\Models\User;
 use App\Notifications\LiquidityAlert;
 
+/**
+ * @phpstan-import-type PaymentLine from LiquidityService
+ */
 class DashboardService
 {
     /**
@@ -57,13 +60,17 @@ class DashboardService
      * The "Heads up" section: accounts at risk in the next 30 days (each with its sentence)
      * and the unread alerts.
      *
-     * @return array{at_risk: list<array<string, mixed>>, alerts: list<array{id: string, message: string}>, days: int}
+     * @return array{at_risk: list<array{account_id: int, message: string, payments: list<PaymentLine>}>, alerts: list<array{id: string, message: string}>, days: int}
      */
     private function getLiquidityData(User $user): array
     {
         return [
             'at_risk' => $this->liquidityService->atRisk($user)
-                ->map(fn (array $row) => [...$row, 'message' => $this->liquidityService->describe($row)])
+                ->map(fn (array $row) => [
+                    'account_id' => $row['account_id'],
+                    'message' => $this->liquidityService->describe($row),
+                    'payments' => $row['payments'],
+                ])
                 ->all(),
             'alerts' => $user->unreadNotifications()
                 ->where('type', LiquidityAlert::class)

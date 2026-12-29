@@ -121,7 +121,7 @@ class InsightsService
      * The compact version for the dashboard card: the same numbers and sentence as
      * forPeriod(), without the history, payments, people and liquidity queries.
      *
-     * @return array{period: array{start: string, end: string, is_current: bool}, currency: string, is_estimate: bool, summary: array{income: float, expenses: float, net: float, transaction_count: int}, expense_change: Change, sentence: string}
+     * @return array{period: array{start: string, end: string, is_current: bool}, currency: string, is_estimate: bool, summary: array{income: float, expenses: float, net: float, transaction_count: int}, sentence: string}
      */
     public function cardFor(User $user): array
     {
@@ -132,7 +132,6 @@ class InsightsService
             'currency' => $figures['currency'],
             'is_estimate' => $figures['is_estimate'],
             'summary' => $figures['summary'],
-            'expense_change' => $figures['expense_change'],
             'sentence' => $this->sentence($figures['spent'], $figures['expense_change'], $figures['currency'], $this->spendingByCategory($user, $figures['to_date_range']), $figures['period']['is_current']),
         ];
     }

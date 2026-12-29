@@ -7,6 +7,7 @@ use App\Models\Counterparty;
 use App\Models\Transaction;
 use App\Models\TransactionSettlement;
 use App\Models\User;
+use App\Support\Money;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -189,12 +190,12 @@ class CounterpartyService
 
         foreach ($transactions(TransactionType::Expense)->where('is_advance', true)->get() as $row) {
             $totals[$row->counterparty_id][$row->currency] ??= $blank;
-            $totals[$row->counterparty_id][$row->currency]['advanced'] += SettlementService::cents($row->getAttribute('total'));
+            $totals[$row->counterparty_id][$row->currency]['advanced'] += Money::cents($row->getAttribute('total'));
         }
 
         foreach ($transactions(TransactionType::Income)->get() as $row) {
             $totals[$row->counterparty_id][$row->currency] ??= $blank;
-            $totals[$row->counterparty_id][$row->currency]['received'] += SettlementService::cents($row->getAttribute('total'));
+            $totals[$row->counterparty_id][$row->currency]['received'] += Money::cents($row->getAttribute('total'));
         }
 
         $settled = TransactionSettlement::query()
@@ -211,7 +212,7 @@ class CounterpartyService
 
         foreach ($settled as $row) {
             $totals[$row->counterparty_id][$row->currency] ??= $blank;
-            $totals[$row->counterparty_id][$row->currency]['settled'] += SettlementService::cents($row->total);
+            $totals[$row->counterparty_id][$row->currency]['settled'] += Money::cents($row->total);
         }
 
         $overSettledCounts = array_count_values(array_column($this->overSettled($user, $counterpartyId), 'counterparty_id'));
@@ -275,8 +276,8 @@ class CounterpartyService
                 ->get();
 
             foreach ($found as $row) {
-                $amount = SettlementService::cents($row->amount);
-                $settled = SettlementService::cents($row->settled);
+                $amount = Money::cents($row->amount);
+                $settled = Money::cents($row->settled);
                 $ids = array_map('intval', explode(',', (string) $row->settlement_ids));
                 sort($ids);
 
@@ -341,14 +342,14 @@ class CounterpartyService
                 'currency' => $expense->currency,
                 'description' => $expense->description,
                 'settled' => (float) ($settled / 100),
-                'remaining' => (float) ((SettlementService::cents($expense->amount) - $settled) / 100),
+                'remaining' => (float) ((Money::cents($expense->amount) - $settled) / 100),
             ];
         });
         $openAdvances = $advances->where('remaining', '>', 0);
 
         $repayments = $incomes->map(function (Transaction $income) use ($settledOfIncome, $openAdvances) {
             $allocated = $settledOfIncome[$income->id] ?? 0;
-            $unallocated = SettlementService::cents($income->amount) - $allocated;
+            $unallocated = Money::cents($income->amount) - $allocated;
 
             return [
                 'id' => $income->id,
@@ -360,7 +361,7 @@ class CounterpartyService
                 'unallocated' => (float) ($unallocated / 100),
                 'suggestion' => $unallocated > 0
                     ? SettlementService::fifo(
-                        $openAdvances->where('currency', $income->currency)->map(fn (array $advance) => ['id' => $advance['id'], 'remaining' => SettlementService::cents($advance['remaining'])])->all(),
+                        $openAdvances->where('currency', $income->currency)->map(fn (array $advance) => ['id' => $advance['id'], 'remaining' => Money::cents($advance['remaining'])])->all(),
                         $unallocated,
                     )
                     : [],

@@ -3,7 +3,6 @@ import AmountDisplay from '@/components/data-display/AmountDisplay.vue';
 import CategoryBadge from '@/components/data-display/CategoryBadge.vue';
 import { Dropdown, DropdownItem } from '@/components/ui';
 import { useCurrency, useDate } from '@/composables';
-import { cn } from '@/lib/utils';
 import type { Transaction } from '@/types';
 import {
     ArrowDown,
@@ -22,7 +21,6 @@ interface Props {
     showAccount?: boolean;
     /** The account whose page this row is on: transfers are then signed from its perspective. */
     contextAccountId?: number;
-    class?: string;
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -139,17 +137,12 @@ const look = computed(() => {
 
     return looks[props.transaction.type];
 });
-
-const rowClasses = computed(() =>
-    cn(
-        'group relative flex items-center gap-3 rounded-xl p-2 transition-colors hover:bg-muted/50 sm:gap-4 sm:p-3',
-        props.class,
-    ),
-);
 </script>
 
 <template>
-    <div :class="rowClasses">
+    <div
+        class="group relative flex items-center gap-3 rounded-xl p-2 transition-colors hover:bg-muted/50 sm:gap-4 sm:p-3"
+    >
         <div
             :class="[
                 'flex h-10 w-10 shrink-0 items-center justify-center rounded-xl',
@@ -205,7 +198,7 @@ const rowClasses = computed(() =>
             </div>
         </div>
 
-        <Dropdown align="right" placement="below">
+        <Dropdown placement="below">
             <template #trigger="{ open }">
                 <button
                     type="button"

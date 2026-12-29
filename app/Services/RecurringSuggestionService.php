@@ -137,7 +137,7 @@ class RecurringSuggestionService
      * What is hidden right now, to offer taking it back: "not recurring" ones and temporary ones
      * that have not ended yet, the soonest to come back first.
      *
-     * @return array<int, array{key: string, label: string, kind: string, snooze_until: string|null}>
+     * @return array<int, array{key: string, kind: string, snooze_until: string|null}>
      */
     public function dismissedFor(User $user): array
     {
@@ -147,7 +147,6 @@ class RecurringSuggestionService
             ->filter(fn (DismissedRecurringSuggestion $dismissal) => $dismissal->hidesOn($today))
             ->map(fn (DismissedRecurringSuggestion $dismissal) => [
                 'key' => $dismissal->normalized_key,
-                'label' => $dismissal->normalized_key,
                 'kind' => $dismissal->kind->value,
                 'snooze_until' => $dismissal->snooze_until?->toDateString(),
             ])

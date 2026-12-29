@@ -8,6 +8,7 @@ use App\Models\Category;
 use App\Models\Counterparty;
 use App\Models\Transaction;
 use App\Models\User;
+use App\Support\Money;
 use Carbon\CarbonInterface;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
@@ -217,7 +218,7 @@ class TransactionService
                 ))->groupBy('currency')->map(fn (Collection $group): int => $group->sum('settled'));
 
                 foreach ($rows->where('type', $side) as $row) {
-                    $row->setAttribute('total', max(0, SettlementService::cents($row->getAttribute('total')) - ($settledCents[$row->currency] ?? 0)) / 100);
+                    $row->setAttribute('total', max(0, Money::cents($row->getAttribute('total')) - ($settledCents[$row->currency] ?? 0)) / 100);
                 }
             }
         }
@@ -268,7 +269,7 @@ class TransactionService
             ))->mapWithKeys(fn (array $row) => [$row['category_id'].'|'.$row['currency'] => $row['settled']]);
 
             foreach ($rows as $row) {
-                $row->setAttribute('total', max(0, SettlementService::cents($row->getAttribute('total')) - ($settledCents[$row->category_id.'|'.$row->currency] ?? 0)) / 100);
+                $row->setAttribute('total', max(0, Money::cents($row->getAttribute('total')) - ($settledCents[$row->category_id.'|'.$row->currency] ?? 0)) / 100);
             }
 
             $rows = $rows->filter(fn ($row) => $row->getAttribute('total') > 0);

@@ -8,9 +8,10 @@ use App\Models\Account;
 use App\Models\Statement;
 use App\Models\StatementLine;
 use App\Models\Transaction;
+use App\Support\DescriptionMatcher;
+use App\Support\Money;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
 
 /**
  * Approximate matching of statement lines against the transactions of the
@@ -111,10 +112,8 @@ class StatementMatcher
      */
     private function analyze(Statement $statement, ?int $accountId, ?array $onlyLineIds = null): array
     {
-        $open = [StatementLineStatus::Unmatched->value, StatementLineStatus::Matched->value];
-
         $lines = $statement->lines()
-            ->whereIn('match_status', $open)
+            ->whereIn('match_status', StatementLineStatus::OPEN)
             ->when($onlyLineIds !== null, fn ($query) => $query->whereIn('id', $onlyLineIds))
             ->orderBy('posted_on')
             ->orderBy('id')
@@ -133,7 +132,7 @@ class StatementMatcher
         // own imported lines are taken.
         $taken = $statement->lines()
             ->whereNotNull('matched_transaction_id')
-            ->whereNotIn('match_status', $open)
+            ->whereNotIn('match_status', StatementLineStatus::OPEN)
             ->pluck('matched_transaction_id')
             ->flip()
             ->all();
@@ -165,7 +164,7 @@ class StatementMatcher
             }
 
             // Money out only matches money out (an expense, the source of a transfer), money in only money in.
-            $cents = Normalizer::cents($line->amount);
+            $cents = Money::cents($line->amount);
             $roundedUp = intdiv($cents + ($cents < 0 ? -99 : 99), 100) * 100;
             $entries = $this->entries($line, $pool[$cents] ?? []);
 
@@ -253,10 +252,10 @@ class StatementMatcher
     private function signedCents(Transaction $transaction, int $accountId): int
     {
         if ($transaction->type === TransactionType::Transfer && $transaction->to_account_id === $accountId && $transaction->account_id !== $accountId) {
-            return Normalizer::cents((string) $transaction->to_amount);
+            return Money::cents($transaction->to_amount);
         }
 
-        $cents = Normalizer::cents($transaction->amount);
+        $cents = Money::cents($transaction->amount);
 
         return $transaction->type === TransactionType::Income ? $cents : -$cents;
     }
@@ -287,7 +286,7 @@ class StatementMatcher
      */
     private function words(?string $text): array
     {
-        $words = preg_split('/[^a-z0-9]+/', Str::lower(Str::ascii((string) $text)), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $words = explode(' ', DescriptionMatcher::normalize($text));
 
         return array_values(array_unique(array_filter($words, fn (string $word) => strlen($word) >= 3)));
     }

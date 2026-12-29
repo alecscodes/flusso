@@ -106,7 +106,7 @@ class StatementImportController extends Controller
 
         $flipped = StatementLine::query()
             ->whereKey($line->id)
-            ->whereIn('match_status', [StatementLineStatus::Unmatched->value, StatementLineStatus::Matched->value])
+            ->whereIn('match_status', StatementLineStatus::OPEN)
             ->where('amount', '!=', 0)
             ->update(self::FLIPPED + ['amount' => DB::raw('-amount')]);
 
@@ -184,7 +184,7 @@ class StatementImportController extends Controller
         return StatementLine::query()
             ->where('statement_id', $statement->id)
             ->where('sign_uncertain', true)
-            ->whereIn('match_status', [StatementLineStatus::Unmatched->value, StatementLineStatus::Matched->value]);
+            ->whereIn('match_status', StatementLineStatus::OPEN);
     }
 
     /**

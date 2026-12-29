@@ -37,10 +37,7 @@ class CurrencyController extends Controller
         }
 
         return response()->json([
-            'from' => $fromCurrency,
-            'to' => $toCurrency,
             'rate' => $rate,
-            'date' => now()->toDateString(),
         ]);
     }
 }

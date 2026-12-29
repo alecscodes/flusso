@@ -8,6 +8,7 @@ use App\Models\LiquidityAlertState;
 use App\Models\Payment;
 use App\Models\User;
 use App\Notifications\LiquidityAlert;
+use App\Support\Money;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -164,7 +165,7 @@ class LiquidityService
                 }
 
                 DB::transaction(function () use ($user, $row, $kind, $signature) {
-                    $user->notify(new LiquidityAlert($row, $kind, $this->describe($row)));
+                    $user->notify(new LiquidityAlert($kind, $this->describe($row)));
                     LiquidityAlertState::updateOrCreate(
                         ['account_id' => $row['account_id'], 'kind' => $kind],
                         ['signature' => $signature, 'notified_at' => now()],
@@ -196,11 +197,11 @@ class LiquidityService
         $kinds = [];
 
         if ($row['threshold_crossed_on'] !== null) {
-            $kinds[self::KIND_THRESHOLD] = $this->cents($row['alert_threshold'] ?? 0).':'.($row['below_threshold'] ? 'now' : $this->crossedByPaymentDue($row));
+            $kinds[self::KIND_THRESHOLD] = Money::cents($row['alert_threshold'] ?? 0).':'.($row['below_threshold'] ? 'now' : $this->crossedByPaymentDue($row));
         }
 
         if ($row['shortfall'] > 0) {
-            $kinds[self::KIND_SHORTFALL] = $this->cents($row['shortfall']).':'.(array_last($this->countedPayments($row))['due_date'] ?? 'now');
+            $kinds[self::KIND_SHORTFALL] = Money::cents($row['shortfall']).':'.(array_last($this->countedPayments($row))['due_date'] ?? 'now');
         }
 
         $unconvertedIds = array_column(array_filter($row['payments'], fn (array $line): bool => $line['rate_missing']), 'id');
@@ -230,12 +231,12 @@ class LiquidityService
      */
     private function crossedByPaymentDue(array $row): string
     {
-        $running = $this->cents($row['balance']);
+        $running = Money::cents($row['balance']);
 
         foreach ($this->countedPayments($row) as $line) {
-            $running -= $this->cents($line['amount']);
+            $running -= Money::cents($line['amount']);
 
-            if ($running <= $this->cents($row['alert_threshold'] ?? 0)) {
+            if ($running <= Money::cents($row['alert_threshold'] ?? 0)) {
                 return $line['due_date'];
             }
         }
@@ -251,8 +252,8 @@ class LiquidityService
      */
     private function forecastAccount(Account $account, Collection $payments, string $today, int $days): array
     {
-        $balance = $this->cents($account->balance);
-        $threshold = $account->alert_threshold === null ? null : $this->cents($account->alert_threshold);
+        $balance = Money::cents($account->balance);
+        $threshold = $account->alert_threshold === null ? null : Money::cents($account->alert_threshold);
 
         $running = $balance;
         $dueTotal = 0;
@@ -274,7 +275,7 @@ class LiquidityService
                     'id' => $payment->id,
                     'name' => $payment->recurringPayment->name,
                     'due_date' => $dueDate,
-                    'amount' => $this->money($this->cents($payment->amount)),
+                    'amount' => $this->money(Money::cents($payment->amount)),
                     'currency' => (string) $payment->currency,
                     'overdue' => $dueDate < $today,
                     'is_estimate' => false,
@@ -344,12 +345,12 @@ class LiquidityService
         $amount = (float) $payment->amount;
 
         if (blank($payment->currency) || $payment->currency === $account->currency) {
-            return [$this->cents($amount), false];
+            return [Money::cents($amount), false];
         }
 
         $converted = $this->currencyService->convert($amount, $payment->currency, $account->currency);
 
-        return [$converted === null ? null : $this->cents($converted), $converted !== null];
+        return [$converted === null ? null : Money::cents($converted), $converted !== null];
     }
 
     /**
@@ -358,14 +359,6 @@ class LiquidityService
     private function money(int $cents): float
     {
         return round($cents / 100, 2);
-    }
-
-    /**
-     * An amount in whole cents.
-     */
-    private function cents(float|int|string $amount): int
-    {
-        return (int) round((float) $amount * 100);
     }
 
     /**

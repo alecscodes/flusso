@@ -11,6 +11,8 @@ use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\JsonSchema\Types\Type;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Validator;
+use Laravel\Mcp\Request;
+use Laravel\Mcp\Response;
 
 /**
  * Create/update/pause/resume of a planned payment share how tool arguments become
@@ -23,6 +25,34 @@ abstract class PlannedPaymentTool extends FlussoTool
      * Create a new planned payment tool instance.
      */
     public function __construct(protected RecurringPaymentService $plannedPayments) {}
+
+    /**
+     * Get the tool's input schema: only the id, for the tools that pause and resume.
+     */
+    public function schema(JsonSchema $schema): array
+    {
+        return [
+            'id' => $schema->integer()->description('The planned payment id.')->required(),
+        ];
+    }
+
+    /**
+     * Pause or resume the planned payment whose id was passed.
+     */
+    protected function setActive(Request $request, bool $isActive): Response
+    {
+        $user = $this->user($request);
+        $rule = $this->owned($request, $user->recurringPayments(), 'Planned payment');
+
+        if ($rule instanceof Response) {
+            return $rule;
+        }
+
+        $input = [...$this->currentInput($rule), 'is_active' => $isActive];
+        $rule = $this->plannedPayments->updateRecurringPayment($rule, $this->validatedInput($user, $input, $rule));
+
+        return Response::json($this->present($rule));
+    }
 
     /**
      * The rule as form input, for a tool that changes only part of it.

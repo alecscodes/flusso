@@ -4,15 +4,12 @@ import { onClickOutside } from '@vueuse/core';
 import { computed, ref } from 'vue';
 
 interface Props {
-    align?: 'left' | 'right';
     width?: 'auto' | 'md';
     placement?: 'above' | 'below';
-    class?: string;
     wrapperClass?: string;
 }
 
 const props = withDefaults(defineProps<Props>(), {
-    align: 'right',
     width: 'auto',
     placement: 'above',
 });
@@ -28,12 +25,10 @@ const widthClasses = {
 
 const contentClasses = computed(() =>
     cn(
-        'absolute z-50 rounded-xl border border-border bg-card p-1 shadow-lg',
+        'absolute right-0 z-50 rounded-xl border border-border bg-card p-1 shadow-lg',
         'animate-in duration-150 fade-in-0 zoom-in-95',
         props.placement === 'above' ? 'bottom-full mb-2' : 'top-full mt-2',
-        props.align === 'right' ? 'right-0' : 'left-0',
         widthClasses[props.width],
-        props.class,
     ),
 );
 

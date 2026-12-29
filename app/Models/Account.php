@@ -2,7 +2,7 @@
 
 namespace App\Models;
 
-use App\Services\SettlementService;
+use App\Support\Money;
 use Database\Factories\AccountFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -81,7 +81,7 @@ class Account extends Model
             )
             ->value('cents');
 
-        return SettlementService::decimal(SettlementService::cents($this->initial_balance) + (int) $cents);
+        return Money::decimal(Money::cents($this->initial_balance) + (int) $cents);
     }
 
     /**

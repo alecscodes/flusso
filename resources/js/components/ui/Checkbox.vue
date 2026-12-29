@@ -6,13 +6,11 @@ import { computed } from 'vue';
 interface Props {
     modelValue?: boolean;
     id?: string;
-    disabled?: boolean;
     class?: string;
 }
 
 const props = withDefaults(defineProps<Props>(), {
     modelValue: false,
-    disabled: false,
 });
 
 const emit = defineEmits<{
@@ -23,7 +21,6 @@ const checkboxClasses = computed(() =>
     cn(
         'peer h-5 w-5 shrink-0 rounded-md border-2 transition-all duration-200',
         'focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-        'disabled:cursor-not-allowed disabled:opacity-50',
         props.modelValue
             ? 'border-primary bg-primary text-primary-foreground'
             : 'border-muted-foreground hover:border-primary',
@@ -31,11 +28,7 @@ const checkboxClasses = computed(() =>
     ),
 );
 
-const toggle = () => {
-    if (!props.disabled) {
-        emit('update:modelValue', !props.modelValue);
-    }
-};
+const toggle = () => emit('update:modelValue', !props.modelValue);
 </script>
 
 <template>
@@ -44,7 +37,6 @@ const toggle = () => {
         role="checkbox"
         :aria-checked="modelValue"
         :id="id"
-        :disabled="disabled"
         :class="checkboxClasses"
         @click="toggle"
     >

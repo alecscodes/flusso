@@ -106,7 +106,7 @@ const isActive = (href: string) =>
             </nav>
 
             <div class="border-t border-border p-4">
-                <Dropdown align="right" width="md" wrapper-class="w-full">
+                <Dropdown width="md" wrapper-class="w-full">
                     <template #trigger="{ open }">
                         <button
                             type="button"
@@ -171,7 +171,7 @@ const isActive = (href: string) =>
                 <p
                     v-if="page.props.missingRates.length > 0"
                     role="status"
-                    class="mb-6 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-800 dark:text-amber-300"
+                    class="mb-6 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-700 dark:text-amber-300"
                 >
                     Not included in totals, no exchange rate:
                     {{ page.props.missingRates.join(', ') }}.

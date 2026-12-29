@@ -15,18 +15,15 @@ interface Props {
     placeholder?: string;
     name?: string;
     id?: string;
-    disabled?: boolean;
     required?: boolean;
     ariaLabel?: string;
     error?: string;
     class?: string;
     searchPlaceholder?: string;
-    emptyMessage?: string;
 }
 
 const props = withDefaults(defineProps<Props>(), {
     searchPlaceholder: 'Search...',
-    emptyMessage: 'No option found.',
 });
 
 const emit = defineEmits<{
@@ -69,7 +66,6 @@ const triggerClasses = computed(() =>
     cn(
         'relative flex h-11 w-full appearance-none items-center justify-between rounded-xl border bg-background px-4 py-2 pr-10 text-base transition-all duration-200 md:text-sm',
         'focus:border-primary focus:ring-2 focus:ring-ring focus:outline-none',
-        'disabled:cursor-not-allowed disabled:opacity-50',
         props.error
             ? 'border-destructive focus:border-destructive focus:ring-destructive'
             : 'border-input hover:border-primary',
@@ -183,7 +179,6 @@ const selectActive = () => {
 };
 
 const handleTriggerClick = (event: MouseEvent) => {
-    if (props.disabled) return;
     event.stopPropagation();
     open.value = !open.value;
 };
@@ -197,7 +192,6 @@ const handleTriggerClick = (event: MouseEvent) => {
             type="button"
             role="combobox"
             :class="triggerClasses"
-            :disabled="disabled"
             :aria-expanded="open"
             :aria-required="required || undefined"
             :aria-label="ariaLabel"
@@ -277,7 +271,7 @@ const handleTriggerClick = (event: MouseEvent) => {
                         v-if="filteredOptions.length === 0"
                         class="py-6 text-center text-sm text-muted-foreground"
                     >
-                        {{ emptyMessage }}
+                        No option found.
                     </p>
                 </div>
             </div>
@@ -288,7 +282,6 @@ const handleTriggerClick = (event: MouseEvent) => {
             :name="name"
             :value="modelValue ?? ''"
             :required="required"
-            :disabled="disabled"
             :class="
                 required &&
                 'pointer-events-none absolute inset-x-0 bottom-0 h-px w-full opacity-0'
