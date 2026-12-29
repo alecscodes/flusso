@@ -16,6 +16,9 @@ use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 #[IsIdempotent]
 class PausePlannedPayment extends PlannedPaymentTool
 {
+    /**
+     * Handle the tool request.
+     */
     public function handle(Request $request): Response
     {
         $user = $this->user($request);
@@ -26,11 +29,14 @@ class PausePlannedPayment extends PlannedPaymentTool
         }
 
         $input = [...$this->currentInput($rule), 'is_active' => false];
-        $rule = $this->plannedPayments->updateRecurringPayment($rule, $this->validatedInput($user, $input));
+        $rule = $this->plannedPayments->updateRecurringPayment($rule, $this->validatedInput($user, $input, $rule));
 
-        return $this->json($this->present($rule));
+        return Response::json($this->present($rule));
     }
 
+    /**
+     * Get the tool's input schema.
+     */
     public function schema(JsonSchema $schema): array
     {
         return [

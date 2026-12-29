@@ -17,8 +17,14 @@ use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 #[IsIdempotent]
 class SkipPayment extends FlussoTool
 {
+    /**
+     * Create a new skip payment instance.
+     */
     public function __construct(private PaymentService $payments) {}
 
+    /**
+     * Handle the tool request.
+     */
     public function handle(Request $request): Response
     {
         $payment = $this->owned($request, $this->user($request)->payments(), 'Payment');
@@ -29,9 +35,12 @@ class SkipPayment extends FlussoTool
 
         $this->payments->skip($payment);
 
-        return $this->json($this->payment($payment->fresh(['account', 'category'])));
+        return Response::json($this->payment($payment->fresh(['account', 'category'])));
     }
 
+    /**
+     * Get the tool's input schema.
+     */
     public function schema(JsonSchema $schema): array
     {
         return [

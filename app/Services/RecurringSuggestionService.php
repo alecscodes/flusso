@@ -9,7 +9,6 @@ use App\Models\Transaction;
 use App\Models\User;
 use App\Support\DescriptionMatcher;
 use Carbon\CarbonImmutable;
-use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
 
 /**
@@ -23,6 +22,9 @@ class RecurringSuggestionService
 {
     /** How much history is looked at. */
     public const HISTORY_MONTHS = 13;
+
+    /** How much when that shows no pattern: enough for two yearly charges, the last one past its renewal. */
+    public const YEARLY_HISTORY_MONTHS = 26;
 
     /** A temporary dismissal hides a suggestion for this many months unless told otherwise. */
     public const DEFAULT_SNOOZE_MONTHS = 6;
@@ -50,12 +52,13 @@ class RecurringSuggestionService
     ];
 
     /**
-     * @return Collection<int, array{key: string, label: string, interval_type: string, interval_value: int, amount: string, previous_amount: string, currency: string, account_id: int, category_id: int|null, occurrences: int, last_date: string, next_expected: string, price_jumped: bool}>
+     * The repeating charges that are neither planned nor dismissed, the soonest expected first.
+     *
+     * @return array<int, array{key: string, label: string, interval_type: string, interval_value: int, amount: string, previous_amount: string, currency: string, account_id: int, category_id: int|null, occurrences: int, last_date: string, next_expected: string, price_jumped: bool}>
      */
-    public function suggestionsFor(User $user, ?CarbonInterface $now = null): Collection
+    public function suggestionsFor(User $user): array
     {
-        $now ??= now();
-        $today = $now->toDateString();
+        $today = now()->toDateString();
         $currencies = $user->accounts()->pluck('currency', 'id');
         $categoryIds = $user->categories()->pluck('id')->all();
         $plannedKeys = $user->recurringPayments()->pluck('name')
@@ -70,11 +73,12 @@ class RecurringSuggestionService
             ->whereNull('recurring_payment_id')
             ->whereNotNull('description')
             ->whereIn('account_id', $currencies->keys())
-            ->where('date', '>=', $now->copy()->subMonths(self::HISTORY_MONTHS)->toDateString())
+            ->where('date', '>=', now()->subMonthsNoOverflow(self::YEARLY_HISTORY_MONTHS)->toDateString())
             ->orderBy('date')
             ->orderBy('id')
             ->get(['id', 'account_id', 'category_id', 'amount', 'description', 'date']);
 
+        $recentFrom = now()->subMonthsNoOverflow(self::HISTORY_MONTHS)->toDateString();
         $rows = [];
 
         foreach ($transactions->groupBy(fn (Transaction $transaction) => $this->merchantKey($transaction->description).'|'.$transaction->account_id) as $merchantOnAccount) {
@@ -86,7 +90,9 @@ class RecurringSuggestionService
                 continue;
             }
 
-            $row = $this->candidate($key, $group, $currencies->all(), $categoryIds, $today);
+            $recent = $group->filter(fn (Transaction $transaction) => $transaction->date->toDateString() >= $recentFrom)->values();
+            $row = $this->candidate($key, $recent, $currencies->all(), $categoryIds, $today)
+                ?? $this->candidate($key, $group, $currencies->all(), $categoryIds, $today);
 
             if ($row !== null) {
                 $rows[] = $row;
@@ -95,7 +101,7 @@ class RecurringSuggestionService
 
         usort($rows, fn (array $a, array $b) => [$a['next_expected'], $a['key']] <=> [$b['next_expected'], $b['key']]);
 
-        return $this->suggestionRows($rows);
+        return $rows;
     }
 
     /**
@@ -130,13 +136,13 @@ class RecurringSuggestionService
      * What is hidden right now, to offer taking it back: "not recurring" ones and temporary ones
      * that have not ended yet, the soonest to come back first.
      *
-     * @return Collection<int, array{key: string, label: string, kind: string, snooze_until: string|null}>
+     * @return array<int, array{key: string, label: string, kind: string, snooze_until: string|null}>
      */
-    public function dismissedFor(User $user, ?CarbonInterface $now = null): Collection
+    public function dismissedFor(User $user): array
     {
-        $today = ($now ?? now())->toDateString();
+        $today = now()->toDateString();
 
-        $rows = $user->dismissedRecurringSuggestions()->get()
+        return $user->dismissedRecurringSuggestions()->get()
             ->filter(fn (DismissedRecurringSuggestion $dismissal) => $dismissal->hidesOn($today))
             ->map(fn (DismissedRecurringSuggestion $dismissal) => [
                 'key' => $dismissal->normalized_key,
@@ -147,8 +153,6 @@ class RecurringSuggestionService
             ->sortBy([['kind', 'desc'], ['snooze_until', 'asc'], ['key', 'asc']])
             ->values()
             ->all();
-
-        return $this->dismissedRows($rows);
     }
 
     /**
@@ -160,6 +164,8 @@ class RecurringSuggestionService
     }
 
     /**
+     * The canonical name of a merchant alias, or the key itself when it is none.
+     *
      * @param  string  $key  an already normalised merchant
      */
     private function canonicalKey(string $key): string
@@ -178,6 +184,8 @@ class RecurringSuggestionService
     }
 
     /**
+     * The suggestion for one merchant, or null when its charges show no pattern or have stopped.
+     *
      * @param  Collection<int, Transaction>  $group  one merchant on one account, oldest first
      * @param  array<int, string>  $currencies  account id => currency
      * @param  array<int, int>  $categoryIds  the user's own categories
@@ -286,6 +294,9 @@ class RecurringSuggestionService
         return $found;
     }
 
+    /**
+     * The date one interval later.
+     */
     private function addInterval(CarbonImmutable $date, string $interval): CarbonImmutable
     {
         return match ($interval) {
@@ -303,25 +314,14 @@ class RecurringSuggestionService
      */
     private function mostUsedCategory(Collection $group, array $categoryIds): ?int
     {
-        $used = $group->pluck('category_id')->filter(fn ($id) => in_array($id, $categoryIds, true))->values();
+        $used = $group->pluck('category_id')->filter(fn ($id) => in_array($id, $categoryIds, true));
 
-        if ($used->isEmpty()) {
-            return null;
-        }
-
-        $counts = array_count_values($used->all());
-        $best = max($counts);
-
-        foreach ($used->reverse() as $id) {
-            if ($counts[$id] === $best) {
-                return $id;
-            }
-        }
-
-        return null;
+        return $used->reverse()->countBy()->sortDesc()->keys()->first();
     }
 
     /**
+     * Whether a planned payment has (almost) the same name.
+     *
      * @param  array<int, string>  $plannedKeys  normalised names of the existing planned payments
      */
     private function isPlanned(string $key, array $plannedKeys): bool
@@ -333,26 +333,5 @@ class RecurringSuggestionService
         }
 
         return false;
-    }
-
-    /**
-     * Keeps the declared shape: a collection's value type is invariant, so the narrower
-     * types PHPStan infers would not match the declared return type.
-     *
-     * @param  array<int, array{key: string, label: string, interval_type: string, interval_value: int, amount: string, previous_amount: string, currency: string, account_id: int, category_id: int|null, occurrences: int, last_date: string, next_expected: string, price_jumped: bool}>  $rows
-     * @return Collection<int, array{key: string, label: string, interval_type: string, interval_value: int, amount: string, previous_amount: string, currency: string, account_id: int, category_id: int|null, occurrences: int, last_date: string, next_expected: string, price_jumped: bool}>
-     */
-    private function suggestionRows(array $rows): Collection
-    {
-        return new Collection($rows);
-    }
-
-    /**
-     * @param  array<int, array{key: string, label: string, kind: string, snooze_until: string|null}>  $rows
-     * @return Collection<int, array{key: string, label: string, kind: string, snooze_until: string|null}>
-     */
-    private function dismissedRows(array $rows): Collection
-    {
-        return new Collection($rows);
     }
 }

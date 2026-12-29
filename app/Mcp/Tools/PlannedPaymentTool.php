@@ -19,9 +19,14 @@ use Illuminate\Support\Facades\Validator;
  */
 abstract class PlannedPaymentTool extends FlussoTool
 {
+    /**
+     * Create a new planned payment tool instance.
+     */
     public function __construct(protected RecurringPaymentService $plannedPayments) {}
 
     /**
+     * The rule as form input, for a tool that changes only part of it.
+     *
      * @return array<string, mixed>
      */
     protected function currentInput(RecurringPayment $rule): array
@@ -41,6 +46,8 @@ abstract class PlannedPaymentTool extends FlussoTool
     }
 
     /**
+     * The form input after the tool arguments are applied to it.
+     *
      * @param  array<string, mixed>  $current
      * @param  array<string, mixed>  $args
      * @return array<string, mixed>
@@ -77,23 +84,31 @@ abstract class PlannedPaymentTool extends FlussoTool
     }
 
     /**
+     * Validate the form input as the web form does; an edited rule may keep its archived category.
+     *
      * @param  array<string, mixed>  $input
      * @return array<string, mixed>
      */
-    protected function validatedInput(User $user, array $input): array
+    protected function validatedInput(User $user, array $input, ?RecurringPayment $rule = null): array
     {
-        return Validator::validate($input, RecurringPaymentRequest::rulesFor($user));
+        return Validator::make($input, RecurringPaymentRequest::rulesFor($user, $rule), (new RecurringPaymentRequest)->messages())
+            ->after(RecurringPaymentRequest::endsBefore2101(...))
+            ->validate();
     }
 
     /**
+     * The rule as the tools return it.
+     *
      * @return array<string, mixed>
      */
     protected function present(RecurringPayment $rule): array
     {
-        return $this->plannedPayment($rule->load(['account', 'category', 'payments']));
+        return $this->plannedPayment($rule->load(['account', 'category']));
     }
 
     /**
+     * The input schema shared by the create and update tools.
+     *
      * @return array<string, Type>
      */
     protected function fields(JsonSchema $schema): array
@@ -102,7 +117,7 @@ abstract class PlannedPaymentTool extends FlussoTool
             'name' => $schema->string()->description('What it is, e.g. "Rent".'),
             'account_id' => $schema->integer()->description('The account it is paid from (or received on).'),
             'category_id' => $schema->integer()->description('Its category; an income category makes it an expected income.'),
-            'amount' => $schema->number()->min(0.01)->description('Per payment, in the account\'s currency.'),
+            'amount' => $schema->number()->min(0.01)->description('Per payment, in the account\'s currency; required again when the account changes to one in another currency.'),
             'repeat' => $schema->string()->enum(['once', ...array_column(IntervalType::cases(), 'value')])->description('"once" or the unit of the repetition.'),
             'every' => $schema->integer()->min(1)->description('Repeat every N units (default 1), e.g. every 3 months.'),
             'start_date' => $schema->string()->description('YYYY-MM-DD of the first payment.'),

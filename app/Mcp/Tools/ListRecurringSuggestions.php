@@ -15,13 +15,22 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 #[IsReadOnly]
 class ListRecurringSuggestions extends FlussoTool
 {
+    /**
+     * Create a new list recurring suggestions instance.
+     */
     public function __construct(private RecurringSuggestionService $suggestions) {}
 
+    /**
+     * Handle the tool request.
+     */
     public function handle(Request $request): Response
     {
-        return $this->json($this->suggestions->suggestionsFor($this->user($request))->values()->all());
+        return Response::json($this->suggestions->suggestionsFor($this->user($request)));
     }
 
+    /**
+     * Get the tool's input schema.
+     */
     public function schema(JsonSchema $schema): array
     {
         return [];

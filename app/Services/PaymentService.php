@@ -14,9 +14,12 @@ use Illuminate\Validation\ValidationException;
 
 class PaymentService
 {
-    /** Enough to list a pending occurrence; paid ones also need their transaction. */
+    /** Enough to list a pending occurrence; paid ones also need their transaction and its account. */
     private const RELATIONS = ['account', 'category', 'recurringPayment'];
 
+    /**
+     * Create a new payment service instance.
+     */
     public function __construct(
         private CurrencyService $currencyService,
         private TransactionService $transactionService,
@@ -50,7 +53,7 @@ class PaymentService
      */
     public function getPaymentsBetween(User $user, string $from, string $to): Collection
     {
-        return $this->inDueOrder($user->payments()->visible()->dueBetween($from, $to), ['transaction']);
+        return $this->inDueOrder($user->payments()->visible()->dueBetween($from, $to), ['transaction.account']);
     }
 
     /**
@@ -80,7 +83,7 @@ class PaymentService
         $period = $user->getFinancialPeriod();
         $today = now()->toDateString();
 
-        [$overdue, $rest] = $this->inDueOrder($user->payments()->visible()->forOverview($period['start']->toDateString()), ['transaction'])
+        [$overdue, $rest] = $this->inDueOrder($user->payments()->visible()->forOverview($period['start']->toDateString()), ['transaction.account'])
             ->partition(fn (Payment $payment) => $payment->isPending() && $payment->due_date->toDateString() < $today);
 
         [$inPeriod, $later] = $rest->partition(fn (Payment $payment) => $payment->due_date->toDateString() <= $period['end']->toDateString());
@@ -107,7 +110,7 @@ class PaymentService
                 'upcoming_amount' => $this->totalDue($user, $upcoming),
                 'upcoming_count' => $upcoming->filter->isPending()->count(),
                 'period_amount' => $periodAmount,
-                'balance_after_planned' => $availableBalance - $overdueAmount - $periodAmount,
+                'balance_after_planned' => round($availableBalance - $overdueAmount - $periodAmount, 2),
                 'primary_currency' => $this->currencyService->getPrimaryCurrency($user),
             ],
         ];
@@ -122,6 +125,11 @@ class PaymentService
     public function markAsPaid(Payment $payment, array $data = []): Transaction
     {
         $this->ensurePending($payment);
+
+        throw_if(
+            ! isset($data['account_id']) && $payment->account->trashed(),
+            ValidationException::withMessages(['account_id' => 'Choose an account: the planned one is archived.']),
+        );
 
         return DB::transaction(function () use ($payment, $data) {
             $transaction = $this->transactionService->createTransaction($payment->user, [
@@ -171,11 +179,17 @@ class PaymentService
         });
     }
 
+    /**
+     * Mark one occurrence as not due; the schedule does not generate it again.
+     */
     public function skip(Payment $payment): void
     {
         DB::transaction(fn () => $this->claim($payment, ['skipped_at' => now()]));
     }
 
+    /**
+     * Make a skipped occurrence due again, unless the schedule would remove it at once.
+     */
     public function unskip(Payment $payment): void
     {
         DB::transaction(function () use ($payment) {
@@ -183,26 +197,33 @@ class PaymentService
             throw_if($unskipped === 0, ValidationException::withMessages(['payment' => 'This payment is not skipped.']));
 
             $this->recurringPaymentService->sync($payment->recurringPayment);
+
+            throw_unless(
+                Payment::whereKey($payment->id)->exists(),
+                ValidationException::withMessages(['payment' => 'The planned payment is paused or no longer has this date. Resume or change it first.']),
+            );
         });
     }
 
     /**
-     * Only a payment that runs once can be deleted (its rule goes with it); a
-     * repeating one would simply be generated again, so it has to be skipped.
+     * Only the single payment of a rule that runs once can be deleted (its rule goes with it);
+     * a repeating one would simply be generated again, so it has to be skipped.
      */
     public function deletePayment(Payment $payment): void
     {
         $this->ensurePending($payment);
 
         throw_unless(
-            $payment->recurringPayment->installments === 1,
+            $payment->recurringPayment->installments === 1 && $payment->recurringPayment->payments()->count() === 1,
             ValidationException::withMessages(['payment' => 'A repeating payment cannot be deleted. Skip it instead.']),
         );
 
-        $payment->recurringPayment->delete();
+        $this->recurringPaymentService->deleteRecurringPayment($payment->recurringPayment);
     }
 
     /**
+     * The payments of a query with what the lists show, the soonest due first.
+     *
      * @param  HasMany<Payment, User>  $query
      * @param  array<int, string>  $with  relations on top of RELATIONS
      * @return Collection<int, Payment>
@@ -227,6 +248,9 @@ class PaymentService
         $payment->refresh();
     }
 
+    /**
+     * Refuse a payment that is already paid or skipped.
+     */
     private function ensurePending(Payment $payment): void
     {
         throw_unless($payment->isPending(), ValidationException::withMessages(['payment' => 'This payment is already paid or skipped.']));

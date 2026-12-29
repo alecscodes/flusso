@@ -17,8 +17,14 @@ use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 #[IsIdempotent]
 class UnskipPayment extends FlussoTool
 {
+    /**
+     * Create a new unskip payment instance.
+     */
     public function __construct(private PaymentService $payments) {}
 
+    /**
+     * Handle the tool request.
+     */
     public function handle(Request $request): Response
     {
         $payment = $this->owned($request, $this->user($request)->payments(), 'Payment');
@@ -29,9 +35,12 @@ class UnskipPayment extends FlussoTool
 
         $this->payments->unskip($payment);
 
-        return $this->json($this->payment($payment->fresh(['account', 'category'])));
+        return Response::json($this->payment($payment->fresh(['account', 'category'])));
     }
 
+    /**
+     * Get the tool's input schema.
+     */
     public function schema(JsonSchema $schema): array
     {
         return [

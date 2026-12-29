@@ -11,6 +11,8 @@ use Illuminate\Notifications\Notification;
 class LiquidityAlert extends Notification
 {
     /**
+     * Create a new notification instance.
+     *
      * @param  array<string, mixed>  $forecast  One account's row from LiquidityService::forecast().
      */
     public function __construct(
@@ -20,6 +22,8 @@ class LiquidityAlert extends Notification
     ) {}
 
     /**
+     * Get the notification's delivery channels.
+     *
      * @return list<string>
      */
     public function via(object $notifiable): array
@@ -28,6 +32,8 @@ class LiquidityAlert extends Notification
     }
 
     /**
+     * Get the array representation of the notification.
+     *
      * @return array<string, mixed>
      */
     public function toArray(object $notifiable): array

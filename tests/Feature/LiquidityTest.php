@@ -3,6 +3,7 @@
 use App\Enums\PaymentType;
 use App\Models\Account;
 use App\Models\Category;
+use App\Models\LiquidityAlertState;
 use App\Models\Payment;
 use App\Models\RecurringPayment;
 use App\Models\Transaction;
@@ -10,6 +11,7 @@ use App\Models\User;
 use App\Notifications\LiquidityAlert;
 use App\Services\CurrencyService;
 use App\Services\LiquidityService;
+use Illuminate\Support\Facades\Exceptions;
 
 use function Pest\Laravel\actingAs;
 
@@ -292,7 +294,7 @@ test('the dashboard lists unread alerts and they can be dismissed', function () 
     liquidityEnzfox($user);
     $this->artisan('liquidity:notify');
 
-    actingAs($user)->get(route('dashboard'))->assertInertia(fn ($page) => $page->has('liquidity.alerts', 1));
+    actingAs($user)->get(route('dashboard'))->assertInertia(fn ($page) => $page->has('liquidity.alerts.0', fn ($alert) => $alert->hasAll(['id', 'message'])));
 
     actingAs($user)->post(route('liquidity-alerts.read'))->assertRedirect();
 
@@ -359,4 +361,19 @@ test('an account at risk only for a missing rate is not said to be below its thr
     $row = $service->atRisk($user)->first();
 
     expect($service->describe($row))->toBe('Main: 5000 RON. 1 payment in EUR could not be converted: add a rate or check it');
+});
+
+test('a user whose alerts fail is reported and the others still get theirs', function () {
+    Exceptions::fake();
+    $broken = User::factory()->create();
+    $user = User::factory()->create();
+    liquidityEnzfox($broken);
+    liquidityEnzfox($user);
+    LiquidityAlertState::creating(fn (LiquidityAlertState $state) => throw_if(Account::find($state->account_id)->user_id === $broken->id, RuntimeException::class, 'Broken'));
+
+    $this->artisan('liquidity:notify')->expectsOutput('Sent 1 liquidity alert(s).')->assertSuccessful();
+
+    Exceptions::assertReported(RuntimeException::class);
+    expect($broken->notifications()->count())->toBe(0)
+        ->and($user->notifications()->count())->toBe(1);
 });

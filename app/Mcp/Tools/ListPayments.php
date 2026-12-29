@@ -15,8 +15,14 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 #[IsReadOnly]
 class ListPayments extends FlussoTool
 {
+    /**
+     * Create a new list payments instance.
+     */
     public function __construct(private PaymentService $payments) {}
 
+    /**
+     * Handle the tool request.
+     */
     public function handle(Request $request): Response
     {
         $user = $this->user($request);
@@ -34,14 +40,17 @@ class ListPayments extends FlussoTool
             default => $this->payments->getPaymentsBetween($user, $input['date_from'], $input['date_to']),
         };
 
-        return $this->json($payments->map(fn ($payment) => $this->payment($payment))->all());
+        return Response::json($payments->map(fn ($payment) => $this->payment($payment))->all());
     }
 
+    /**
+     * Get the tool's input schema.
+     */
     public function schema(JsonSchema $schema): array
     {
         return [
             'scope' => $schema->string()->enum(['overdue', 'upcoming', 'range'])->required(),
-            'days' => $schema->integer()->min(1)->max(730)->description('upcoming only: how far ahead, default 30.'),
+            'days' => $schema->integer()->min(1)->max(730)->description('upcoming only: how far ahead, default 30. Planned payments without an end are only scheduled 12 months ahead.'),
             'date_from' => $schema->string()->description('range only: YYYY-MM-DD.'),
             'date_to' => $schema->string()->description('range only: YYYY-MM-DD.'),
         ];

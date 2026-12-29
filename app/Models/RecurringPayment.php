@@ -15,8 +15,10 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 
 /**
  * A planned payment: a rule that stands for numbered occurrences (`payments`).
- * Occurrence n falls on `start_date + n * interval`; it ends never, on a date,
- * or after a number of installments. "Once" is a single installment.
+ * Occurrence n falls on `start_date + (n - first_occurrence) * interval`; it ends
+ * never, on a date, or after a number of installments. "Once" is a single installment.
+ * `first_occurrence` is 0 until the schedule changes: the new dates are then numbered
+ * above the payments that stay, so none of those changes its meaning.
  * Currency follows the account.
  */
 class RecurringPayment extends Model
@@ -27,6 +29,13 @@ class RecurringPayment extends Model
     /** How far ahead rules without an installment count are scheduled. */
     private const HORIZON_MONTHS = 12;
 
+    protected $attributes = [
+        'first_occurrence' => 0,
+    ];
+
+    /**
+     * Register the model's events.
+     */
     protected static function booted(): void
     {
         static::saving(function (RecurringPayment $rule) {
@@ -53,11 +62,15 @@ class RecurringPayment extends Model
         'is_active',
     ];
 
+    /**
+     * Get the attributes that should be cast.
+     */
     protected function casts(): array
     {
         return [
             'interval_type' => IntervalType::class,
             'interval_value' => 'integer',
+            'first_occurrence' => 'integer',
             'amount' => 'decimal:2',
             'start_date' => DateOnly::class,
             'end_date' => DateOnly::class,
@@ -66,25 +79,41 @@ class RecurringPayment extends Model
         ];
     }
 
-    /** @return BelongsTo<User, $this> */
+    /**
+     * The owner of the rule.
+     *
+     * @return BelongsTo<User, $this>
+     */
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
     }
 
-    /** @return BelongsTo<Account, $this> */
+    /**
+     * The account it is paid from or received on, archived or not.
+     *
+     * @return BelongsTo<Account, $this>
+     */
     public function account(): BelongsTo
     {
         return $this->belongsTo(Account::class)->withTrashed();
     }
 
-    /** @return BelongsTo<Category, $this> */
+    /**
+     * Its category, archived or not.
+     *
+     * @return BelongsTo<Category, $this>
+     */
     public function category(): BelongsTo
     {
         return $this->belongsTo(Category::class)->withTrashed();
     }
 
-    /** @return HasMany<Payment, $this> */
+    /**
+     * Its occurrences.
+     *
+     * @return HasMany<Payment, $this>
+     */
     public function payments(): HasMany
     {
         return $this->hasMany(Payment::class);
@@ -95,7 +124,7 @@ class RecurringPayment extends Model
      */
     public function dateFor(int $n): CarbonImmutable
     {
-        $steps = $n * max(1, (int) $this->interval_value);
+        $steps = ($n - $this->first_occurrence) * max(1, (int) $this->interval_value);
 
         return match ($this->interval_type) {
             IntervalType::Days => $this->start_date->addDays($steps),
@@ -116,7 +145,8 @@ class RecurringPayment extends Model
         $horizon = now()->addMonthsNoOverflow(self::HORIZON_MONTHS)->toDateString();
         $dates = [];
 
-        for ($n = 0; $this->installments === null || $n < $this->installments; $n++) {
+        // Numbers below first_occurrence belong to an earlier schedule.
+        for ($n = $this->first_occurrence; $this->installments === null || $n < $this->installments; $n++) {
             $date = $this->dateFor($n);
 
             if (($this->end_date && $date->gt($this->end_date)) || ($this->installments === null && $date->toDateString() > $horizon)) {
@@ -138,21 +168,35 @@ class RecurringPayment extends Model
     }
 
     /**
+     * The date of the earliest pending occurrence. Unless the query already did, it is loaded
+     * here together with the last occurrence number, which the status needs as well.
+     */
+    public function getNextDueDateAttribute(): ?string
+    {
+        if (! array_key_exists('next_due_date', $this->attributes)) {
+            $this->loadMin(['payments as next_due_date' => fn ($query) => $query->pending()], 'due_date')
+                ->loadMax('payments', 'occurrence');
+        }
+
+        return $this->attributes['next_due_date'];
+    }
+
+    /**
      * paused | finished (nothing left to pay and no occurrence left to schedule, ever) | active.
      */
     public function getStatusAttribute(): PlannedPaymentStatus
     {
-        $this->loadMissing(['payments', 'account']);
+        $this->loadMissing('account');
 
         if ($this->isPaused()) {
             return PlannedPaymentStatus::Paused;
         }
 
-        if ($this->payments->contains(fn (Payment $payment) => $payment->isPending())) {
+        if ($this->next_due_date !== null) {
             return PlannedPaymentStatus::Active;
         }
 
-        $next = ($this->payments->max('occurrence') ?? -1) + 1;
+        $next = ($this->attributes['payments_max_occurrence'] ?? -1) + 1;
 
         $hasMore = ($this->installments === null || $next < $this->installments)
             && ($this->end_date === null || $this->dateFor($next)->lte($this->end_date));

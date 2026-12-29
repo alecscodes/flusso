@@ -33,6 +33,9 @@ class LiquidityService
 
     public const KIND_UNCONVERTED = 'unconverted';
 
+    /**
+     * Create a new liquidity service instance.
+     */
     public function __construct(private CurrencyService $currencyService) {}
 
     /**
@@ -241,6 +244,8 @@ class LiquidityService
     }
 
     /**
+     * One account's row of the forecast.
+     *
      * @param  Collection<int, Payment>  $payments
      * @return AccountForecast
      */
@@ -347,16 +352,25 @@ class LiquidityService
         return [$converted === null ? null : $this->cents($converted), $converted !== null];
     }
 
+    /**
+     * Whole cents as an amount.
+     */
     private function money(int $cents): float
     {
         return round($cents / 100, 2);
     }
 
+    /**
+     * An amount in whole cents.
+     */
     private function cents(float|int|string $amount): int
     {
         return (int) round((float) $amount * 100);
     }
 
+    /**
+     * An amount as the sentences show it: "229" or "9.74".
+     */
     private function formatAmount(float $amount): string
     {
         $formatted = number_format($amount, 2, '.', '');

@@ -11,7 +11,6 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  */
 class LiquidityAlertState extends Model
 {
-    /** {@inheritdoc} */
     protected $fillable = [
         'account_id',
         'kind',
@@ -19,7 +18,9 @@ class LiquidityAlertState extends Model
         'notified_at',
     ];
 
-    /** {@inheritdoc} */
+    /**
+     * Get the attributes that should be cast.
+     */
     protected function casts(): array
     {
         return [
@@ -27,7 +28,11 @@ class LiquidityAlertState extends Model
         ];
     }
 
-    /** @return BelongsTo<Account, $this> */
+    /**
+     * The account the alert was about, archived or not.
+     *
+     * @return BelongsTo<Account, $this>
+     */
     public function account(): BelongsTo
     {
         return $this->belongsTo(Account::class)->withTrashed();

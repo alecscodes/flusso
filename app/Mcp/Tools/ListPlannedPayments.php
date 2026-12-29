@@ -17,17 +17,26 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 #[IsReadOnly]
 class ListPlannedPayments extends FlussoTool
 {
+    /**
+     * Create a new list planned payments instance.
+     */
     public function __construct(private RecurringPaymentService $plannedPayments) {}
 
+    /**
+     * Handle the tool request.
+     */
     public function handle(Request $request): Response
     {
         $input = $request->validate(['status' => ['nullable', Rule::enum(PlannedPaymentStatus::class)]]);
 
-        return $this->json($this->plannedPayments->getRecurringPaymentsForUser($this->user($request))
+        return Response::json($this->plannedPayments->getRecurringPaymentsForUser($this->user($request))
             ->when($input['status'] ?? null, fn ($rules, $status) => $rules->filter(fn ($rule) => $rule->status->value === $status))
             ->map(fn ($rule) => $this->plannedPayment($rule))->values()->all());
     }
 
+    /**
+     * Get the tool's input schema.
+     */
     public function schema(JsonSchema $schema): array
     {
         return [
