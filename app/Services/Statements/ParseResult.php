@@ -8,7 +8,10 @@ namespace App\Services\Statements;
 final readonly class ParseResult
 {
     /**
+     * Create a new parse result instance.
+     *
      * @param  list<ParsedLine>  $lines
+     * @param  int  $skippedRows  rows with a date or an amount that could not be read
      */
     public function __construct(
         public array $lines,
@@ -17,6 +20,7 @@ final readonly class ParseResult
         public bool $truncated = false,
         public bool $dateOrderAssumed = false,
         public bool $partial = false,
+        public int $skippedRows = 0,
     ) {}
 
     /**

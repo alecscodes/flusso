@@ -23,6 +23,7 @@ use App\Support\FlashToast;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
@@ -35,6 +36,9 @@ class StatementController extends Controller
 
     private const CANDIDATES_PER_LINE = 3;
 
+    /**
+     * Create a new statement controller instance.
+     */
     public function __construct(
         private readonly StatementService $statementService,
         private readonly StatementSearch $search,
@@ -64,7 +68,7 @@ class StatementController extends Controller
         ]);
 
         $statements = $user->statements()
-            ->select(['id', 'user_id', 'account_id', 'institution', 'account_label', 'period_start', 'period_end', 'original_filename', 'mime_type', 'size', 'parser', 'lines_truncated', 'text_truncated', 'date_order_assumed', 'parse_status', 'created_at'])
+            ->select(['id', 'user_id', 'account_id', 'institution', 'account_label', 'period_start', 'period_end', 'original_filename', 'lines_truncated', 'text_truncated', 'skipped_rows', 'parse_status'])
             ->with('account:id,name')
             ->withCount([
                 'lines',
@@ -75,7 +79,14 @@ class StatementController extends Controller
             ->orderByDesc('created_at')
             ->paginate(25)
             ->withQueryString()
-            ->through(fn (Statement $statement) => $this->summary($statement));
+            ->through(fn (Statement $statement) => [
+                ...$this->summary($statement),
+                'lines_count' => $statement->lines_count,
+                'matched_lines_count' => $statement->matched_lines_count,
+                'unmatched_lines_count' => $statement->unmatched_lines_count,
+            ]);
+
+        $this->redirectPastLastPage($statements);
 
         return Inertia::render('Statements/Index', [
             'statements' => $statements,
@@ -162,12 +173,13 @@ class StatementController extends Controller
             ->orderBy('id')
             ->paginate(self::LINES_PER_PAGE)
             ->withQueryString();
+        $this->redirectPastLastPage($lines);
 
         $pageIds = $lines->getCollection()->pluck('id')->all();
         // A statement without an account is checked against the one chosen to import into.
         $chosen = $statement->account_id === null ? (int) $request->query('import_account') : 0;
         $importAccountId = $chosen !== 0 && $request->user()->accounts()->whereKey($chosen)->exists() ? $chosen : null;
-        $candidates = $this->matcher->candidates($statement, $pageIds, $importAccountId);
+        $candidates = $this->matcher->lookUp($statement, $statement->account_id ?? $importAccountId, $pageIds)['candidates'];
         $suggestedCategories = $this->importer->suggestCategories(
             $request->user(),
             $lines->getCollection()->filter(fn (StatementLine $line) => $line->match_status === StatementLineStatus::Unmatched),
@@ -185,15 +197,14 @@ class StatementController extends Controller
         $counts = $groups->map(fn (object $group) => (int) $group->total);
         $openStatuses = [StatementLineStatus::Unmatched->value, StatementLineStatus::Matched->value];
 
-        $statement->setAttribute('lines_count', (int) $counts->sum());
-        $statement->setAttribute('matched_lines_count', $counts[StatementLineStatus::Matched->value] ?? 0);
-        $statement->setAttribute('unmatched_lines_count', $counts[StatementLineStatus::Unmatched->value] ?? 0);
-
         return Inertia::render('Statements/Show', [
             'statement' => [
                 ...$this->summary($statement),
+                'account_id' => $statement->account_id,
                 'currency' => $statement->account?->currency,
-                'parsed_at' => $statement->parsed_at?->toIso8601String(),
+                'parser' => $statement->parser,
+                'date_order_assumed' => $statement->date_order_assumed,
+                'lines_count' => (int) $counts->sum(),
                 'has_text' => filled($statement->extracted_text),
                 'counts' => collect(StatementLineStatus::cases())->mapWithKeys(fn (StatementLineStatus $case) => [$case->value => (int) ($counts[$case->value] ?? 0)])->all(),
                 'unmatched_totals' => $this->unmatchedTotals($statement),
@@ -230,13 +241,15 @@ class StatementController extends Controller
      */
     public function update(StatementUpdateRequest $request, Statement $statement): RedirectResponse
     {
-        $statement->update($request->safe()->only(['institution', 'account_label', 'account_id', 'period_start', 'period_end']));
+        DB::transaction(function () use ($request, $statement) {
+            $statement->update($request->safe()->only(['institution', 'account_label', 'account_id', 'period_start', 'period_end']));
 
-        if ($statement->wasChanged('account_id')) {
-            $this->matcher->forget($statement); // what matched was in the other account
-        }
+            if ($statement->wasChanged('account_id')) {
+                $this->matcher->forget($statement); // what matched was in the other account
+            }
 
-        $this->matcher->match($statement->refresh());
+            $this->matcher->match($statement->refresh());
+        });
 
         FlashToast::success('Statement updated.');
 
@@ -258,22 +271,29 @@ class StatementController extends Controller
                 ? 'Nothing could be read directly this time, so the lines stay as they were. The AI is trying, which can take a few minutes.'
                 : 'Nothing could be read from this file this time, so its lines stay as they were.'),
             StatementReadOutcome::Refused => FlashToast::error('Some lines were already imported, ignored or had their sign checked, so the statement is not read again.'),
+            StatementReadOutcome::Failed => FlashToast::error('This file could not be read. It is kept; you can try again.'),
         };
 
         return redirect()->back(fallback: route('statements.show', $statement));
     }
 
+    /**
+     * Delete the statement with its file, lines and search rows.
+     */
     public function destroy(Statement $statement): RedirectResponse
     {
         $this->authorize('delete', $statement);
 
-        $statement->delete();
+        DB::transaction(fn () => $statement->delete());
 
         FlashToast::success('Statement deleted.');
 
         return redirect()->route('statements.index');
     }
 
+    /**
+     * Download the original file.
+     */
     public function download(Statement $statement): BinaryFileResponse
     {
         $this->authorize('view', $statement);
@@ -289,7 +309,7 @@ class StatementController extends Controller
     /**
      * What "import all unmatched" would add, per currency, so the owner sees the size of the action.
      *
-     * @return list<array{currency: string|null, count: int, income: float, expense: float}>
+     * @return list<array{currency: string|null, count: int, income: float|int, expense: float|int}>
      */
     private function unmatchedTotals(Statement $statement): array
     {
@@ -297,7 +317,7 @@ class StatementController extends Controller
 
         $rows = $statement->lines()
             ->where('match_status', StatementLineStatus::Unmatched->value)
-            ->selectRaw('currency, count(*) as total, sum(case when amount > 0 then amount else 0 end) as income, sum(case when amount < 0 then -amount else 0 end) as expense')
+            ->selectRaw('currency, count(*) as total, sum(case when amount > 0 then cast(round(amount * 100) as integer) else 0 end) as income, sum(case when amount < 0 then cast(round(-amount * 100) as integer) else 0 end) as expense')
             ->groupBy('currency')
             ->orderBy('currency')
             ->toBase()
@@ -307,8 +327,8 @@ class StatementController extends Controller
             $totals[] = [
                 'currency' => $row->currency !== null ? (string) $row->currency : null,
                 'count' => (int) $row->total,
-                'income' => round((float) $row->income, 2),
-                'expense' => round((float) $row->expense, 2),
+                'income' => (int) $row->income / 100,
+                'expense' => (int) $row->expense / 100,
             ];
         }
 
@@ -316,6 +336,8 @@ class StatementController extends Controller
     }
 
     /**
+     * The accounts a statement can belong to or be imported into.
+     *
      * @return list<array{id: int, name: string, currency: string}>
      */
     private function accountOptions(User $user): array
@@ -330,6 +352,8 @@ class StatementController extends Controller
     }
 
     /**
+     * What both the vault and the page of a statement show of it.
+     *
      * @return array<string, mixed>
      */
     private function summary(Statement $statement): array
@@ -338,26 +362,20 @@ class StatementController extends Controller
             'id' => $statement->id,
             'original_filename' => $statement->original_filename,
             'institution' => $statement->institution,
-            'account_id' => $statement->account_id,
             'account_label' => $statement->account_label,
             'account_name' => $statement->account?->name,
             'period_start' => $statement->period_start?->toDateString(),
             'period_end' => $statement->period_end?->toDateString(),
-            'mime_type' => $statement->mime_type,
-            'size' => $statement->size,
-            'parser' => $statement->parser,
-            'lines_truncated' => (bool) $statement->lines_truncated,
-            'text_truncated' => (bool) $statement->text_truncated,
-            'date_order_assumed' => $statement->date_order_assumed,
+            'lines_truncated' => $statement->lines_truncated,
+            'text_truncated' => $statement->text_truncated,
+            'skipped_rows' => $statement->skipped_rows,
             'parse_status' => $statement->parse_status->value,
-            'lines_count' => (int) $statement->lines_count,
-            'matched_lines_count' => (int) $statement->matched_lines_count,
-            'unmatched_lines_count' => (int) $statement->unmatched_lines_count,
-            'created_at' => $statement->created_at?->toIso8601String(),
         ];
     }
 
     /**
+     * What the page of a statement shows of a transaction that matches or resembles a line.
+     *
      * @return array<string, mixed>
      */
     private function transactionSummary(Transaction $transaction): array

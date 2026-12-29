@@ -3,7 +3,6 @@
 namespace App\Services\Statements;
 
 use Illuminate\Support\Facades\Process;
-use Throwable;
 
 /**
  * Text of a PDF through poppler's `pdftotext -layout` (installed in the Docker
@@ -12,16 +11,19 @@ use Throwable;
 class PdfTextExtractor
 {
     /**
-     * Null when the tool is missing or fails; a scanned PDF simply gives no text.
+     * At most `$maxBytes` of the text of the file; a scanned PDF simply gives none. Throws when the
+     * tool is missing or fails. The text goes through a file, because a small PDF can hold gigabytes of it.
      */
-    public function extract(string $path): ?string
+    public function extract(string $path, int $maxBytes): string
     {
-        try {
-            $result = Process::timeout(60)->run(['pdftotext', '-layout', '-enc', 'UTF-8', $path, '-']);
-        } catch (Throwable) {
-            return null;
-        }
+        $output = (string) tempnam(sys_get_temp_dir(), 'statement');
 
-        return $result->successful() ? $result->output() : null;
+        try {
+            Process::timeout(60)->run(['pdftotext', '-layout', '-enc', 'UTF-8', $path, $output])->throw();
+
+            return (string) file_get_contents($output, length: $maxBytes);
+        } finally {
+            unlink($output);
+        }
     }
 }

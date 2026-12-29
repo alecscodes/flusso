@@ -26,14 +26,23 @@ class AiLineParser
     /** For all the chunks together: ends well before the job that runs this is killed (600 seconds). */
     private const TOTAL_SECONDS = 540;
 
+    /**
+     * Create a new ai line parser instance.
+     */
     public function __construct(private readonly AiManager $ai) {}
 
+    /**
+     * Whether the owner lets the AI read statements.
+     */
     public function isAvailable(): bool
     {
         return $this->ai->isEnabled(AiFeature::Statements);
     }
 
-    public function parse(string $text, int $maxChunks = self::MAX_CHUNKS): ?ParseResult
+    /**
+     * The lines the model reads from the text, or null when none is usable.
+     */
+    public function parse(string $text): ?ParseResult
     {
         if (! $this->isAvailable()) {
             return null;
@@ -41,11 +50,11 @@ class AiLineParser
 
         $lines = [];
         $chunks = $this->chunks($text);
-        $truncated = count($chunks) > $maxChunks;
+        $truncated = count($chunks) > self::MAX_CHUNKS;
         $partial = false;
         $startedAt = hrtime(true);
 
-        foreach (array_slice($chunks, 0, $maxChunks) as $chunk) {
+        foreach (array_slice($chunks, 0, self::MAX_CHUNKS) as $chunk) {
             $secondsLeft = self::TOTAL_SECONDS - (int) ((hrtime(true) - $startedAt) / 1e9);
 
             $response = $secondsLeft > 0
@@ -137,7 +146,7 @@ class AiLineParser
                 continue;
             }
 
-            $lines[] = new ParsedLine($date, mb_substr($description, 0, 500), $amount, null, $description, 'ai', $this->contradicts($amount, $signs));
+            $lines[] = new ParsedLine($date, $description, $amount, null, 'ai', $this->contradicts($amount, $signs));
         }
 
         return $lines;

@@ -1,81 +1,27 @@
 <?php
 
 use App\Models\Account;
-use App\Models\Statement;
 use App\Models\StatementLine;
 use App\Models\User;
 use App\Services\Statements\StatementSearch;
 use App\Services\Statements\StatementSearchIndex;
+use Illuminate\Support\Facades\DB;
 
 use function Pest\Laravel\actingAs;
 
-/**
- * A statement with its full text and lines, put in the search index.
- *
- * @param  list<array{0: string, 1: string, 2: float|int}>  $lines  date, description, amount
- * @param  array<string, mixed>  $attributes
- */
-function statementsArchive(User $user, string $text, array $lines = [], array $attributes = []): Statement
-{
-    $statement = Statement::factory()->create([
-        'user_id' => $user->id,
-        'extracted_text' => $text,
-        ...$attributes,
-    ]);
-
-    foreach ($lines as [$date, $description, $amount]) {
-        StatementLine::factory()->create([
-            'statement_id' => $statement->id,
-            'user_id' => $user->id,
-            'posted_on' => $date,
-            'description' => $description,
-            'amount' => $amount,
-        ]);
-    }
-
-    app(StatementSearchIndex::class)->index($statement);
-
-    return $statement;
-}
-
-/**
- * Makes the search use LIKE, as on a SQLite without FTS5.
- */
-function statementsWithoutFts(): void
-{
-    app()->instance(StatementSearchIndex::class, new class extends StatementSearchIndex
-    {
-        public function isAvailable(): bool
-        {
-            return false;
-        }
-    });
-}
-
-/**
- * @param  array<string, mixed>  $query
- * @return array<string, mixed>
- */
-function statementsSearchResults(User $user, array $query): array
-{
-    $page = actingAs($user)->get(route('statements.index', $query))->assertSuccessful()->viewData('page');
-
-    return $page['props']['search'];
-}
-
-dataset('statementsSearchBackends', ['fts' => [false], 'like' => [true]]);
+dataset('statementSearchBackends', ['fts' => [false], 'like' => [true]]);
 
 test('a search finds a word in the file text and in line descriptions, with highlights', function (bool $withoutFts) {
     if ($withoutFts) {
-        statementsWithoutFts();
+        statementWithoutFts();
     }
 
     $user = User::factory()->create();
-    $letter = statementsArchive($user, 'Comunicazione: sanzione amministrativa codice della strada verbale 12345');
-    $bank = statementsArchive($user, 'Estratto conto gennaio', [['2024-01-10', 'PAGAMENTO SANZIONE COMUNE DI ROMA', -42.00]]);
-    statementsArchive($user, 'Estratto conto febbraio', [['2024-02-10', 'Supermercato', -10.00]]);
+    $letter = statementArchive($user, 'Comunicazione: sanzione amministrativa codice della strada verbale 12345');
+    $bank = statementArchive($user, 'Estratto conto gennaio', [['2024-01-10', 'PAGAMENTO SANZIONE COMUNE DI ROMA', -42.00]]);
+    statementArchive($user, 'Estratto conto febbraio', [['2024-02-10', 'Supermercato', -10.00]]);
 
-    $search = statementsSearchResults($user, ['q' => 'sanzione']);
+    $search = statementSearchResults($user, ['q' => 'sanzione']);
 
     expect(collect($search['results'])->pluck('id')->sort()->values()->all())->toBe(collect([$letter->id, $bank->id])->sort()->values()->all());
 
@@ -88,81 +34,81 @@ test('a search finds a word in the file text and in line descriptions, with high
         ->and($fromLine['lines'][0]['posted_on'])->toBe('2024-01-10')
         ->and((float) $fromLine['lines'][0]['amount'])->toBe(-42.0)
         ->and(collect($fromLine['lines'][0]['description'])->where('hit', true)->pluck('text')->map(fn ($text) => strtolower($text))->all())->toBe(['sanzione']);
-})->with('statementsSearchBackends');
+})->with('statementSearchBackends');
 
 test('every word must match and a word start is enough', function (bool $withoutFts) {
     if ($withoutFts) {
-        statementsWithoutFts();
+        statementWithoutFts();
     }
 
     $user = User::factory()->create();
-    $match = statementsArchive($user, 'x', [['2024-01-10', 'Netflix subscription January', -12.99]]);
-    statementsArchive($user, 'x', [['2024-01-11', 'Netflix refund', 12.99]]);
+    $match = statementArchive($user, 'x', [['2024-01-10', 'Netflix subscription January', -12.99]]);
+    statementArchive($user, 'x', [['2024-01-11', 'Netflix refund', 12.99]]);
 
-    $results = statementsSearchResults($user, ['q' => 'netfl subscr'])['results'];
+    $results = statementSearchResults($user, ['q' => 'netfl subscr'])['results'];
 
     expect(collect($results)->pluck('id')->all())->toBe([$match->id]);
-})->with('statementsSearchBackends');
+})->with('statementSearchBackends');
 
 test('characters with a meaning in the search syntax cannot break a search', function (string $query, bool $withoutFts) {
     if ($withoutFts) {
-        statementsWithoutFts();
+        statementWithoutFts();
     }
 
     $user = User::factory()->create();
-    statementsArchive($user, 'Pagamento C&A "negozio" O\'Brien 50% (rata) AND OR NEAR', [['2024-01-10', 'C&A "sale" 50%', -50.00]]);
+    statementArchive($user, 'Pagamento C&A "negozio" O\'Brien 50% (rata) AND OR NEAR', [['2024-01-10', 'C&A "sale" 50%', -50.00]]);
 
     actingAs($user)->get(route('statements.index', ['q' => $query]))->assertSuccessful();
 })->with([
     '"', 'AND', 'OR NOT', '*', '(', ')', 'a"b', 'NEAR(', '---', 'col:val', '50%', "O'Brien", '\\', 'C&A', '^start', '{x}',
-])->with('statementsSearchBackends');
+])->with('statementSearchBackends');
 
 test('quotes and operators are searched as plain words', function (bool $withoutFts) {
     if ($withoutFts) {
-        statementsWithoutFts();
+        statementWithoutFts();
     }
 
     $user = User::factory()->create();
-    $match = statementsArchive($user, 'x', [['2024-01-10', 'Pizza AND beer OR wine', -20.00]]);
-    statementsArchive($user, 'x', [['2024-01-11', 'Pizza only', -20.00]]);
+    $match = statementArchive($user, 'x', [['2024-01-10', 'Pizza AND beer OR wine', -20.00]]);
+    statementArchive($user, 'x', [['2024-01-11', 'Pizza only', -20.00]]);
 
-    expect(collect(statementsSearchResults($user, ['q' => 'pizza AND beer'])['results'])->pluck('id')->all())->toBe([$match->id])
-        ->and(statementsSearchResults($user, ['q' => '"'])['results'])->toBe([])
-        ->and(statementsSearchResults($user, ['q' => '---'])['results'])->toBe([]);
-})->with('statementsSearchBackends');
+    expect(collect(statementSearchResults($user, ['q' => 'pizza AND beer'])['results'])->pluck('id')->all())->toBe([$match->id])
+        ->and(statementSearchResults($user, ['q' => '"'])['results'])->toBe([])
+        ->and(statementSearchResults($user, ['q' => '---'])['results'])->toBe([]);
+})->with('statementSearchBackends');
 
 test('a search never returns another user\'s statements', function (bool $withoutFts) {
     if ($withoutFts) {
-        statementsWithoutFts();
+        statementWithoutFts();
     }
 
     $user = User::factory()->create();
     $other = User::factory()->create();
-    statementsArchive($other, 'secret multa', [['2024-01-10', 'MULTA', -80.00]]);
-    $own = statementsArchive($user, 'multa mia');
+    statementArchive($other, 'secret multa', [['2024-01-10', 'MULTA', -80.00]]);
+    $own = statementArchive($user, 'multa mia');
 
-    $results = statementsSearchResults($user, ['q' => 'multa'])['results'];
+    $results = statementSearchResults($user, ['q' => 'multa'])['results'];
 
     expect(collect($results)->pluck('id')->all())->toBe([$own->id])
         ->and($results[0]['lines'])->toBe([]);
-})->with('statementsSearchBackends');
+})->with('statementSearchBackends');
 
 test('the filters narrow by institution, account, period and amount', function (bool $withoutFts) {
     if ($withoutFts) {
-        statementsWithoutFts();
+        statementWithoutFts();
     }
 
     $user = User::factory()->create();
     $account = Account::factory()->create(['user_id' => $user->id]);
 
-    $old = statementsArchive($user, 'x', [['2022-05-05', 'Tassa rifiuti', -300.00]], [
+    $old = statementArchive($user, 'x', [['2022-05-05', 'Tassa rifiuti', -300.00]], [
         'institution' => 'Old Bank', 'period_start' => '2022-05-01', 'period_end' => '2022-05-31',
     ]);
-    $recent = statementsArchive($user, 'x', [['2024-05-05', 'Tassa rifiuti', -30.00]], [
+    $recent = statementArchive($user, 'x', [['2024-05-05', 'Tassa rifiuti', -30.00]], [
         'institution' => 'Revolut', 'account_id' => $account->id, 'period_start' => '2024-05-01', 'period_end' => '2024-05-31',
     ]);
 
-    $ids = fn (array $query) => collect(statementsSearchResults($user, $query)['results'])->pluck('id')->sort()->values()->all();
+    $ids = fn (array $query) => collect(statementSearchResults($user, $query)['results'])->pluck('id')->sort()->values()->all();
 
     expect($ids(['q' => 'tassa']))->toBe([$old->id, $recent->id])
         ->and($ids(['q' => 'tassa', 'institution' => 'revol']))->toBe([$recent->id])
@@ -174,11 +120,11 @@ test('the filters narrow by institution, account, period and amount', function (
         ->and($ids(['amount_min' => 25, 'amount_max' => 35]))->toBe([$recent->id])
         ->and($ids(['institution' => 'bank']))->toBe([$old->id])
         ->and($ids(['date_from' => '2024-05-15']))->toBe([$recent->id]);
-})->with('statementsSearchBackends');
+})->with('statementSearchBackends');
 
 test('an empty search lists no results and a bad date range is rejected', function () {
     $user = User::factory()->create();
-    statementsArchive($user, 'anything');
+    statementArchive($user, 'anything');
 
     actingAs($user)->get(route('statements.index'))->assertInertia(fn ($page) => $page->where('search', null));
     actingAs($user)->get(route('statements.index', ['date_from' => '2024-05-01', 'date_to' => '2024-01-01']))->assertSessionHasErrors('date_to');
@@ -195,4 +141,49 @@ test('search words and highlights are built safely', function () {
 
 test('the FTS expression quotes every term', function () {
     expect(StatementSearchIndex::matchExpression(['a"b', 'AND']))->toBe('"a""b"* "AND"*');
+});
+
+test('results cut by the cap are flagged when texts and lines fill it together', function () {
+    $user = User::factory()->create();
+    $statement = statementArchive($user, 'Coffee letter');
+    statementArchive($user, 'Another coffee letter');
+    $now = now();
+
+    foreach (array_chunk(range(1, StatementSearchIndex::MAX_IDS - 1), 500) as $numbers) {
+        StatementLine::query()->insert(array_map(fn (int $number) => [
+            'statement_id' => $statement->id, 'user_id' => $user->id, 'posted_on' => '2024-04-10', 'amount' => -$number,
+            'description' => 'Coffee beans', 'parsed_by' => 'csv', 'match_status' => 'unmatched', 'created_at' => $now, 'updated_at' => $now,
+        ], $numbers));
+    }
+
+    app(StatementSearchIndex::class)->index($statement);
+
+    expect(statementSearchResults($user, ['q' => 'coffee'])['truncated'])->toBeTrue()
+        ->and(statementSearchResults($user, ['q' => 'letter'])['truncated'])->toBeFalse();
+});
+
+test('a search shows the newest six matching lines of each statement, with one more query per statement, for its excerpt', function () {
+    $user = User::factory()->create();
+    $days = array_map(fn (int $day) => ["2024-01-0{$day}", "Coffee {$day}", -$day], range(1, 8));
+    $queries = function () use ($user): int {
+        DB::enableQueryLog();
+        DB::flushQueryLog();
+        statementSearchResults($user, ['q' => 'coffee']);
+
+        return count(DB::getQueryLog());
+    };
+
+    $first = statementArchive($user, 'Coffee', $days);
+    $queries(); // The first request also looks up what later ones remember.
+    $withOne = $queries();
+
+    foreach (range(1, 4) as $copy) {
+        statementArchive($user, 'Coffee', $days);
+    }
+
+    $results = collect(statementSearchResults($user, ['q' => 'coffee'])['results'])->keyBy('id');
+
+    expect($queries())->toBe($withOne + 4)
+        ->and($results)->toHaveCount(5)
+        ->and(array_column($results[$first->id]['lines'], 'posted_on'))->toBe(['2024-01-08', '2024-01-07', '2024-01-06', '2024-01-05', '2024-01-04', '2024-01-03']);
 });

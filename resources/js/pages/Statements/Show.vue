@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Pagination } from '@/components/data-display';
 import {
     Badge,
     Button,
@@ -8,8 +9,15 @@ import {
     EmptyState,
     Input,
     Label,
+    SearchableSelect,
 } from '@/components/ui';
-import { useCurrency, useDate } from '@/composables';
+import { useDate } from '@/composables';
+import {
+    lineStatuses,
+    statementOrigin,
+    statementPeriod,
+} from '@/lib/statements';
+import { formatAmount } from '@/lib/utils';
 import {
     confirmAllSigns,
     confirmLineSign,
@@ -47,7 +55,8 @@ interface StatementDetail {
     parse_status: 'done' | 'pending_ai' | 'ai_partial' | 'ai_failed' | 'failed';
     sign_uncertain_count: number;
     lines_count: number;
-    parsed_at: string | null;
+    /** Lines with a date or an amount that could not be understood. */
+    skipped_rows: number;
     has_text: boolean;
     counts: Record<string, number>;
     can_reparse: boolean;
@@ -107,7 +116,6 @@ interface Props {
 const props = defineProps<Props>();
 
 const { formatDate } = useDate();
-const { formatCurrency } = useCurrency();
 
 const editing = ref(false);
 const savedDetails = () => ({
@@ -121,6 +129,13 @@ const savedDetails = () => ({
 });
 const form = useForm(savedDetails());
 
+// Opening and cancelling both start from what is saved.
+const toggleEditing = (): void => {
+    Object.assign(form, savedDetails());
+    form.clearErrors();
+    editing.value = !editing.value;
+};
+
 // The AI may fill in the bank and period while the page is open: take them over, except in fields being edited.
 watch(savedDetails, (next, previous) => {
     for (const key of Object.keys(next) as (keyof typeof next)[]) {
@@ -130,23 +145,20 @@ watch(savedDetails, (next, previous) => {
     }
 });
 
+const accountOptions = computed(() =>
+    props.accounts.map((account) => ({
+        value: String(account.id),
+        label: `${account.name} (${account.currency})`,
+    })),
+);
+
 const tabs = [
     { value: null, label: 'All' },
-    { value: 'unmatched', label: 'Not in Flusso' },
-    { value: 'matched', label: 'Matched' },
-    { value: 'imported', label: 'Imported' },
-    { value: 'ignored', label: 'Ignored' },
+    ...Object.entries(lineStatuses).map(([value, { label }]) => ({
+        value,
+        label,
+    })),
 ];
-
-const statusVariant: Record<
-    string,
-    'success' | 'warning' | 'secondary' | 'outline'
-> = {
-    matched: 'success',
-    unmatched: 'warning',
-    imported: 'secondary',
-    ignored: 'outline',
-};
 
 const parserLabels: Record<string, string> = {
     revolut: 'Revolut CSV',
@@ -156,16 +168,16 @@ const parserLabels: Record<string, string> = {
     none: 'No lines found',
 };
 
-function saveDetails(): void {
+const saveDetails = (): void => {
     form.patch(update.url(props.statement.id), {
         preserveScroll: true,
         onSuccess: () => {
             editing.value = false;
         },
     });
-}
+};
 
-function filterBy(value: string | null): void {
+const filterBy = (value: string | null): void => {
     router.get(
         show.url(props.statement.id),
         {
@@ -174,15 +186,27 @@ function filterBy(value: string | null): void {
                 ? { import_account: props.importAccountId }
                 : {}),
         },
-        { preserveScroll: true },
+        { preserveScroll: true, preserveState: true },
     );
-}
+};
 
-function readAgain(): void {
-    router.post(reparse.url(props.statement.id), {}, { preserveScroll: true });
-}
+// One change at a time: a second click on "Flip sign" would flip it back, and a new visit cancels the running one.
+const working = ref(false);
+const writeOptions = {
+    preserveScroll: true,
+    onStart: () => {
+        working.value = true;
+    },
+    onFinish: () => {
+        working.value = false;
+    },
+};
 
-function remove(): void {
+const readAgain = (): void => {
+    router.post(reparse.url(props.statement.id), {}, writeOptions);
+};
+
+const remove = (): void => {
     if (
         window.confirm(
             'Delete this statement and its file for good? This cannot be undone.',
@@ -190,28 +214,29 @@ function remove(): void {
     ) {
         router.delete(destroy.url(props.statement.id));
     }
-}
+};
 
-function money(amount: string, currency: string | null): string {
-    return formatCurrency(
-        Number(amount),
-        currency ?? props.statement.currency ?? 'EUR',
-    );
-}
-
-function count(status: string): number {
+const count = (status: string): number => {
     return props.statement.counts[status] ?? 0;
-}
+};
 
 const drafts = reactive<Record<number, ImportDraft>>({});
 const importAccountId = ref(
     String(props.statement.account_id ?? props.importAccountId ?? ''),
 );
 const importErrors = ref<Record<string, string>>({});
-const importing = ref(false);
+
+// Lines without a currency are booked in the one of the account they are imported into.
+const accountCurrency = computed(
+    () =>
+        props.statement.currency ??
+        props.accounts.find(
+            (account) => String(account.id) === importAccountId.value,
+        )?.currency,
+);
 
 // The look-alikes of an unlinked statement depend on the account it is imported into.
-function checkAgainstAccount(): void {
+const checkAgainstAccount = (): void => {
     router.get(
         show.url(props.statement.id),
         {
@@ -230,7 +255,11 @@ function checkAgainstAccount(): void {
             replace: true,
         },
     );
-}
+};
+
+const lineType = (line: Line): 'expense' | 'income' => {
+    return Number(line.amount) < 0 ? 'expense' : 'income';
+};
 
 watch(
     () => props.lines.data,
@@ -275,27 +304,29 @@ const allSelected = computed(
         selectedLines.value.length === unmatchedLines.value.length,
 );
 
-function toggleAll(value: boolean): void {
+const toggleAll = (value: boolean): void => {
     for (const line of unmatchedLines.value) {
         drafts[line.id].selected = value;
     }
-}
+};
 
-function lineType(line: Line): 'expense' | 'income' {
-    return Number(line.amount) < 0 ? 'expense' : 'income';
-}
+const categoryOptionsFor = (line: Line) => {
+    return [
+        { value: '', label: 'No category' },
+        ...props.categories
+            .filter((category) => category.type === lineType(line))
+            .map((category) => ({
+                value: String(category.id),
+                label: category.name,
+            })),
+    ];
+};
 
-function categoriesFor(line: Line): CategoryOption[] {
-    return props.categories.filter(
-        (category) => category.type === lineType(line),
-    );
-}
-
-function importAllSummary(): string {
+const importAllSummary = (): string => {
     const perCurrency = props.statement.unmatched_totals.map((total) => {
-        const currency = total.currency ?? props.statement.currency ?? 'EUR';
+        const currency = total.currency ?? accountCurrency.value;
 
-        return `${currency}: ${total.count} lines, income ${formatCurrency(total.income, currency)}, expenses ${formatCurrency(total.expense, currency)}`;
+        return `${currency ?? 'Unknown currency'}: ${total.count} lines, income ${formatAmount(total.income, currency)}, expenses ${formatAmount(total.expense, currency)}`;
     });
 
     return [
@@ -303,9 +334,9 @@ function importAllSummary(): string {
         ...perCurrency,
         'Lines already in Flusso are skipped, and a line in another currency than the account is refused.',
     ].join('\n');
-}
+};
 
-function submitImport(everyUnmatched: boolean): void {
+const submitImport = (everyUnmatched: boolean): void => {
     if (everyUnmatched && !window.confirm(importAllSummary())) {
         return;
     }
@@ -330,6 +361,7 @@ function submitImport(everyUnmatched: boolean): void {
         lookAlikes.forEach((line) => force.add(line.id));
     }
 
+    importErrors.value = {};
     router.post(
         importLines.url(props.statement.id),
         {
@@ -343,31 +375,24 @@ function submitImport(everyUnmatched: boolean): void {
             })),
         },
         {
-            preserveScroll: true,
-            onStart: () => {
-                importing.value = true;
-                importErrors.value = {};
-            },
+            ...writeOptions,
             onError: (errors) => {
                 importErrors.value = errors;
             },
             onSuccess: () => toggleAll(false),
-            onFinish: () => {
-                importing.value = false;
-            },
         },
     );
-}
+};
 
-function confirmSign(line: Line): void {
+const confirmSign = (line: Line): void => {
     router.post(
         confirmLineSign.url({ statement: props.statement.id, line: line.id }),
         {},
-        { preserveScroll: true },
+        writeOptions,
     );
-}
+};
 
-function changeAllSigns(flip: boolean): void {
+const changeAllSigns = (flip: boolean): void => {
     const action = flip ? flipAllSigns : confirmAllSigns;
     const count = props.statement.sign_uncertain_count;
     const question = flip
@@ -375,21 +400,17 @@ function changeAllSigns(flip: boolean): void {
         : `Confirm all ${count} uncertain lines as money IN (income)?`;
 
     if (window.confirm(question)) {
-        router.post(
-            action.url(props.statement.id),
-            {},
-            { preserveScroll: true },
-        );
+        router.post(action.url(props.statement.id), {}, writeOptions);
     }
-}
+};
 
-function flipSign(line: Line): void {
+const flipSign = (line: Line): void => {
     router.post(
         flipLineSign.url({ statement: props.statement.id, line: line.id }),
         {},
-        { preserveScroll: true },
+        writeOptions,
     );
-}
+};
 
 // While the AI reads the file in the background, look for the result every few seconds.
 const poll = usePoll(
@@ -404,15 +425,15 @@ watch(
     { immediate: true },
 );
 
-function setAside(line: Line, restore: boolean): void {
+const setAside = (line: Line, restore: boolean): void => {
     const route = restore ? restoreLine : ignoreLine;
 
     router.post(
         route.url({ statement: props.statement.id, line: line.id }),
         {},
-        { preserveScroll: true },
+        writeOptions,
     );
-}
+};
 </script>
 
 <template>
@@ -432,25 +453,13 @@ function setAside(line: Line, restore: boolean): void {
         >
             <div class="min-w-0">
                 <h1
-                    class="text-2xl font-bold tracking-tight break-all text-foreground"
+                    class="text-3xl font-semibold tracking-tight break-all text-foreground"
                 >
                     {{ statement.original_filename }}
                 </h1>
                 <p class="mt-1 text-muted-foreground">
-                    {{
-                        [
-                            statement.institution,
-                            statement.account_name ?? statement.account_label,
-                        ]
-                            .filter(Boolean)
-                            .join(' · ') || 'Unlabeled account'
-                    }}
-                    ·
-                    {{
-                        statement.period_start && statement.period_end
-                            ? `${formatDate(statement.period_start)} to ${formatDate(statement.period_end)}`
-                            : 'Period unknown'
-                    }}
+                    {{ statementOrigin(statement) }} ·
+                    {{ statementPeriod(statement) }}
                 </p>
                 <p class="mt-1 text-sm text-muted-foreground">
                     Read as
@@ -466,14 +475,18 @@ function setAside(line: Line, restore: boolean): void {
             </div>
             <div class="flex flex-wrap gap-2">
                 <Button
-                    :as="'a'"
+                    as="a"
                     :href="download.url(statement.id)"
                     variant="outline"
                 >
                     <Download class="h-4 w-4" />
                     Download
                 </Button>
-                <Button variant="outline" @click="editing = !editing">
+                <Button
+                    variant="outline"
+                    :aria-expanded="editing"
+                    @click="toggleEditing"
+                >
                     Edit details
                 </Button>
                 <p
@@ -486,6 +499,7 @@ function setAside(line: Line, restore: boolean): void {
                 <Button
                     v-if="statement.can_reparse"
                     variant="outline"
+                    :disabled="working"
                     @click="readAgain"
                 >
                     <RefreshCw class="h-4 w-4" />
@@ -520,31 +534,22 @@ function setAside(line: Line, restore: boolean): void {
                         </div>
                         <div class="space-y-2">
                             <Label for="account_id">Flusso account</Label>
-                            <select
+                            <SearchableSelect
                                 id="account_id"
                                 v-model="form.account_id"
-                                class="flex h-11 w-full rounded-xl border border-input bg-background px-4 py-2 text-base focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none md:text-sm"
-                            >
-                                <option value="">
-                                    None (account not in Flusso)
-                                </option>
-                                <option
-                                    v-for="account in accounts"
-                                    :key="account.id"
-                                    :value="String(account.id)"
-                                >
-                                    {{ account.name }}
-                                </option>
-                            </select>
+                                search-placeholder="Search account..."
+                                :options="[
+                                    {
+                                        value: '',
+                                        label: 'None (account not in Flusso)',
+                                    },
+                                    ...accountOptions,
+                                ]"
+                                :error="form.errors.account_id"
+                            />
                             <p class="text-xs text-muted-foreground">
                                 With an account, lines are checked against its
                                 transactions.
-                            </p>
-                            <p
-                                v-if="form.errors.account_id"
-                                class="text-sm text-destructive"
-                            >
-                                {{ form.errors.account_id }}
                             </p>
                         </div>
                         <div class="grid grid-cols-2 gap-4">
@@ -570,12 +575,12 @@ function setAside(line: Line, restore: boolean): void {
                     </div>
                     <div class="flex gap-2">
                         <Button type="submit" :loading="form.processing">
-                            Save
+                            Save changes
                         </Button>
                         <Button
                             type="button"
                             variant="outline"
-                            @click="editing = false"
+                            @click="toggleEditing"
                         >
                             Cancel
                         </Button>
@@ -645,6 +650,7 @@ function setAside(line: Line, restore: boolean): void {
                 <Button
                     size="sm"
                     variant="outline"
+                    :disabled="working"
                     @click="changeAllSigns(false)"
                 >
                     Confirm all signs
@@ -652,6 +658,7 @@ function setAside(line: Line, restore: boolean): void {
                 <Button
                     size="sm"
                     variant="outline"
+                    :disabled="working"
                     @click="changeAllSigns(true)"
                 >
                     Flip all uncertain signs
@@ -673,6 +680,16 @@ function setAside(line: Line, restore: boolean): void {
         >
             This file is so large that only its first part is searchable. The
             original file is kept in full and can be downloaded.
+        </p>
+
+        <p
+            v-if="statement.skipped_rows > 0"
+            class="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-700 dark:text-amber-300"
+            role="status"
+        >
+            {{ statement.skipped_rows }}
+            {{ statement.skipped_rows === 1 ? 'row' : 'rows' }} could not be
+            read. Compare the lines with the original file.
         </p>
 
         <div class="flex flex-wrap gap-2">
@@ -703,6 +720,7 @@ function setAside(line: Line, restore: boolean): void {
                 :key="tab.label"
                 size="sm"
                 :variant="status === tab.value ? 'default' : 'outline'"
+                :aria-pressed="status === tab.value"
                 @click="filterBy(tab.value)"
             >
                 {{ tab.label }}
@@ -714,42 +732,37 @@ function setAside(line: Line, restore: boolean): void {
                 <div class="flex flex-wrap items-end gap-3">
                     <div v-if="!statement.account_id" class="space-y-2">
                         <Label for="import_account_id">Import into</Label>
-                        <select
+                        <SearchableSelect
                             id="import_account_id"
                             v-model="importAccountId"
-                            @change="checkAgainstAccount"
-                            class="flex h-11 w-full rounded-xl border border-input bg-background px-4 py-2 text-base focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none md:text-sm"
-                        >
-                            <option value="">Choose an account</option>
-                            <option
-                                v-for="account in accounts"
-                                :key="account.id"
-                                :value="String(account.id)"
-                            >
-                                {{ account.name }} ({{ account.currency }})
-                            </option>
-                        </select>
+                            placeholder="Choose an account"
+                            search-placeholder="Search account..."
+                            class="sm:w-64"
+                            :options="accountOptions"
+                            @update:model-value="checkAgainstAccount"
+                        />
                     </div>
                     <p v-else class="text-sm text-muted-foreground">
                         Importing into {{ statement.account_name }}
                     </p>
                     <Button
-                        :disabled="selectedLines.length === 0 || importing"
+                        :disabled="selectedLines.length === 0 || working"
                         @click="submitImport(false)"
                     >
                         Import selected ({{ selectedLines.length }})
                     </Button>
                     <Button
                         variant="outline"
-                        :disabled="importing"
+                        :disabled="working"
                         @click="submitImport(true)"
                     >
                         Import all unmatched ({{ count('unmatched') }})
                     </Button>
                 </div>
                 <p class="text-xs text-muted-foreground">
-                    Tick the lines to add as transactions. Amounts are copied
-                    exactly; lines already in Flusso are detected and skipped.
+                    Tick the lines on this page to add as transactions. Amounts
+                    are copied exactly; lines already in Flusso are detected and
+                    skipped.
                 </p>
                 <p
                     v-for="(message, key) in importErrors"
@@ -766,11 +779,7 @@ function setAside(line: Line, restore: boolean): void {
             v-if="lines.data.length === 0"
             title="No lines to show"
             :description="
-                statement.counts.unmatched +
-                    statement.counts.matched +
-                    statement.counts.imported +
-                    statement.counts.ignored ===
-                0
+                statement.lines_count === 0
                     ? 'No transactions could be read from this file. It is still kept and its text is searchable.'
                     : 'No line has this status.'
             "
@@ -831,14 +840,23 @@ function setAside(line: Line, restore: boolean): void {
                                 :class="[
                                     'font-medium tabular-nums',
                                     Number(line.amount) < 0
-                                        ? 'text-rose-600 dark:text-rose-400'
-                                        : 'text-emerald-600 dark:text-emerald-400',
+                                        ? 'text-rose-700 dark:text-rose-400'
+                                        : 'text-emerald-700 dark:text-emerald-400',
                                 ]"
                             >
-                                {{ money(line.amount, line.currency) }}
+                                {{
+                                    formatAmount(
+                                        line.amount,
+                                        line.currency ?? accountCurrency,
+                                    )
+                                }}
                             </span>
-                            <Badge :variant="statusVariant[line.match_status]">
-                                {{ line.match_status }}
+                            <Badge
+                                :variant="
+                                    lineStatuses[line.match_status].variant
+                                "
+                            >
+                                {{ lineStatuses[line.match_status].label }}
                             </Badge>
                             <Button
                                 v-if="
@@ -849,6 +867,7 @@ function setAside(line: Line, restore: boolean): void {
                                 "
                                 size="sm"
                                 variant="ghost"
+                                :disabled="working"
                                 @click="confirmSign(line)"
                             >
                                 Sign is right
@@ -861,6 +880,7 @@ function setAside(line: Line, restore: boolean): void {
                                 "
                                 size="sm"
                                 variant="ghost"
+                                :disabled="working"
                                 @click="flipSign(line)"
                             >
                                 Flip sign
@@ -869,6 +889,7 @@ function setAside(line: Line, restore: boolean): void {
                                 v-if="line.match_status === 'unmatched'"
                                 size="sm"
                                 variant="ghost"
+                                :disabled="working"
                                 @click="setAside(line, false)"
                             >
                                 Ignore
@@ -877,6 +898,7 @@ function setAside(line: Line, restore: boolean): void {
                                 v-else-if="line.match_status === 'ignored'"
                                 size="sm"
                                 variant="ghost"
+                                :disabled="working"
                                 @click="setAside(line, true)"
                             >
                                 Restore
@@ -895,20 +917,12 @@ function setAside(line: Line, restore: boolean): void {
                                 :aria-label="`Description for ${line.description}`"
                                 placeholder="Description"
                             />
-                            <select
+                            <SearchableSelect
                                 v-model="drafts[line.id].category_id"
                                 :aria-label="`Category for ${line.description}`"
-                                class="flex h-11 w-full rounded-xl border border-input bg-background px-4 py-2 text-base focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none md:text-sm"
-                            >
-                                <option value="">No category</option>
-                                <option
-                                    v-for="category in categoriesFor(line)"
-                                    :key="category.id"
-                                    :value="String(category.id)"
-                                >
-                                    {{ category.name }}
-                                </option>
-                            </select>
+                                search-placeholder="Search category..."
+                                :options="categoryOptionsFor(line)"
+                            />
                         </div>
 
                         <p
@@ -935,41 +949,18 @@ function setAside(line: Line, restore: boolean): void {
                             >
                                 {{ formatDate(candidate.date) }}
                                 {{ candidate.description || candidate.type }}
+                                {{
+                                    formatAmount(
+                                        candidate.amount,
+                                        accountCurrency,
+                                    )
+                                }}
                             </span>
                         </div>
                     </li>
                 </ul>
 
-                <div
-                    v-if="lines.last_page > 1"
-                    class="mt-4 flex items-center justify-between border-t border-border pt-4"
-                >
-                    <p class="text-sm text-muted-foreground">
-                        {{ lines.from }} to {{ lines.to }} of {{ lines.total }}
-                    </p>
-                    <div class="flex gap-2">
-                        <Button
-                            v-if="lines.prev_page_url"
-                            :as="Link"
-                            :href="lines.prev_page_url"
-                            preserve-scroll
-                            variant="outline"
-                            size="sm"
-                        >
-                            Previous
-                        </Button>
-                        <Button
-                            v-if="lines.next_page_url"
-                            :as="Link"
-                            :href="lines.next_page_url"
-                            preserve-scroll
-                            variant="outline"
-                            size="sm"
-                        >
-                            Next
-                        </Button>
-                    </div>
-                </div>
+                <Pagination :paginator="lines" label="lines" class="mt-4" />
             </CardContent>
         </Card>
     </div>

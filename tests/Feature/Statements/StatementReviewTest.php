@@ -22,8 +22,8 @@ use function Pest\Laravel\actingAs;
 beforeEach(fn () => Storage::fake('local'));
 
 test('a line decided while the AI reads ends the waiting instead of leaving it on forever', function () {
-    [, $statement] = statementsFinishPendingStatement();
-    $line = statementsFinishLine($statement, -5, ['match_status' => StatementLineStatus::Ignored]);
+    [, $statement] = statementWaitingForAi();
+    $line = statementLine($statement, -5, ['match_status' => StatementLineStatus::Ignored]);
     StatementLinesAgent::fake([['lines' => [['date' => '2024-03-05', 'description' => 'Bakery', 'amount' => '-4.50']]]]);
     $statement->forceFill(['extracted_text' => '5 March 2024 Bakery 4.50'])->save();
 
@@ -34,11 +34,11 @@ test('a line decided while the AI reads ends the waiting instead of leaving it o
 });
 
 test('deleting a transaction opens its imported or matched line again at once', function (bool $force) {
-    [$user, $account, $statement] = statementImportSetup();
-    $imported = statementImportLine($statement, -6.00);
+    [$user, $account, $statement] = statementSetup();
+    $imported = statementLine($statement, -6.00);
     actingAs($user)->post(route('statements.import-lines', $statement), statementImportPayload([$imported]));
-    $matched = statementImportLine($statement, -8.00);
-    $expense = statementImportTransaction($account, '2024-03-10', 8.00);
+    $matched = statementLine($statement, -8.00);
+    $expense = statementTransaction($account, '2024-03-10', 8.00);
     app(StatementMatcher::class)->match($statement);
 
     expect($matched->refresh()->match_status)->toBe(StatementLineStatus::Matched);
@@ -71,9 +71,9 @@ test('a PDF amount keeps the currency printed with it', function (string $amount
 ]);
 
 test('a line in another currency does not match a transaction of the same number', function () {
-    [, $account, $statement] = statementImportSetup();
-    $line = statementImportLine($statement, -100, ['currency' => 'RON']);
-    statementImportTransaction($account, '2024-03-10', 100);
+    [, $account, $statement] = statementSetup();
+    $line = statementLine($statement, -100, ['currency' => 'RON']);
+    statementTransaction($account, '2024-03-10', 100);
 
     app(StatementMatcher::class)->match($statement);
 
@@ -83,13 +83,13 @@ test('a line in another currency does not match a transaction of the same number
 /**
  * @return list<array{string, bool}> amount and whether the sign is uncertain
  */
-function statementsReviewCsv(string $csv): array
+function statementSignsInCsv(string $csv): array
 {
     return array_map(fn (ParsedLine $line) => [$line->amount, $line->signUncertain], app(GenericCsvParser::class)->parse($csv)->lines);
 }
 
 test('unsigned CSV amounts take their sign from the direction column', function (string $header, string $out, string $in) {
-    expect(statementsReviewCsv("Date;Description;Amount;{$header}\n21/02/2026;Rent;500,00;{$out}\n22/02/2026;Salary;900,00;{$in}\n23/02/2026;Odd;1,00;?"))
+    expect(statementSignsInCsv("Date;Description;Amount;{$header}\n21/02/2026;Rent;500,00;{$out}\n22/02/2026;Salary;900,00;{$in}\n23/02/2026;Odd;1,00;?"))
         ->toBe([['-500.00', false], ['900.00', false], ['1.00', true]]);
 })->with([
     ['Debit/Credit', 'Debit', 'Credit'],
@@ -99,8 +99,8 @@ test('unsigned CSV amounts take their sign from the direction column', function 
 ]);
 
 test('CSV amounts without any sign or direction are flagged, signed files are taken as printed', function () {
-    expect(statementsReviewCsv("Date;Description;Amount\n21/02/2026;Rent;500,00"))->toBe([['500.00', true]])
-        ->and(statementsReviewCsv("Date;Description;Amount;Type\n21/02/2026;Rent;-500,00;Debit\n22/02/2026;Refund;5,00;Card refund"))
+    expect(statementSignsInCsv("Date;Description;Amount\n21/02/2026;Rent;500,00"))->toBe([['500.00', true]])
+        ->and(statementSignsInCsv("Date;Description;Amount;Type\n21/02/2026;Rent;-500,00;Debit\n22/02/2026;Refund;5,00;Card refund"))
         ->toBe([['-500.00', false], ['5.00', false]]);
 });
 
@@ -121,9 +121,9 @@ test('every Romanian month is read', function () {
 });
 
 test('an unlinked statement shows the look-alikes of the chosen account and imports them only when forced', function () {
-    [$user, $account, $statement] = statementImportSetup(linked: false);
-    $line = statementImportLine($statement, -2.50, ['description' => 'Coffee']);
-    $existing = statementImportTransaction($account, '2024-03-10', 2.50);
+    [$user, $account, $statement] = statementSetup(linked: false);
+    $line = statementLine($statement, -2.50, ['description' => 'Coffee']);
+    $existing = statementTransaction($account, '2024-03-10', 2.50);
 
     actingAs($user)->get(route('statements.show', $statement))
         ->assertInertia(fn (Assert $page) => $page->where('importAccountId', null)->missing("candidates.{$line->id}"));
@@ -139,8 +139,8 @@ test('an unlinked statement shows the look-alikes of the chosen account and impo
 });
 
 test('another users account is not used to look for look-alikes', function () {
-    [$user, , $statement] = statementImportSetup(linked: false);
-    [, $foreign] = statementImportSetup();
+    [$user, , $statement] = statementSetup(linked: false);
+    [, $foreign] = statementSetup();
 
     actingAs($user)->get(route('statements.show', ['statement' => $statement, 'import_account' => $foreign->id]))
         ->assertInertia(fn (Assert $page) => $page->where('importAccountId', null));
@@ -160,10 +160,10 @@ test('a shop whose name starts like a total is a payment, real totals are not', 
 ]);
 
 test('lines recognised in an unlinked statement stay recognised until the account changes', function () {
-    [$user, $account, $statement] = statementImportSetup(linked: false);
-    $known = statementImportLine($statement, -8);
-    $ignored = statementImportLine($statement, -9, ['match_status' => StatementLineStatus::Ignored]);
-    statementImportTransaction($account, '2024-03-10', 8);
+    [$user, $account, $statement] = statementSetup(linked: false);
+    $known = statementLine($statement, -8);
+    $ignored = statementLine($statement, -9, ['match_status' => StatementLineStatus::Ignored]);
+    statementTransaction($account, '2024-03-10', 8);
     actingAs($user)->post(route('statements.import-lines', $statement), ['account_id' => $account->id, 'import_all' => true, 'lines' => []]);
 
     expect($known->refresh()->match_status)->toBe(StatementLineStatus::Matched);
@@ -182,8 +182,8 @@ test('lines recognised in an unlinked statement stay recognised until the accoun
 });
 
 test('search shows a line without a printed currency in the currency of its account', function () {
-    [$user, , $statement] = statementImportSetup('RON');
-    statementImportLine($statement, -45, ['currency' => null, 'description' => 'Kaufland']);
+    [$user, , $statement] = statementSetup('RON');
+    statementLine($statement, -45, ['currency' => null, 'description' => 'Kaufland']);
     app(StatementSearchIndex::class)->index($statement);
 
     $results = app(StatementSearch::class)->search($user, ['q' => 'Kaufland'])['results'];
@@ -216,9 +216,9 @@ test('a CSV that prints the currency as lei is in RON', function () {
 });
 
 test('flipping the sign of a recognised line in an unlinked statement opens it again', function () {
-    [$user, $account, $statement] = statementImportSetup(linked: false);
-    $line = statementImportLine($statement, 50);
-    $income = statementImportTransaction($account, '2024-03-10', 50, ['type' => TransactionType::Income]);
+    [$user, $account, $statement] = statementSetup(linked: false);
+    $line = statementLine($statement, 50);
+    $income = statementTransaction($account, '2024-03-10', 50, ['type' => TransactionType::Income]);
     $line->update(['match_status' => StatementLineStatus::Matched, 'matched_transaction_id' => $income->id]);
 
     actingAs($user)->post(route('statements.flip-line-sign', [$statement, $line]))->assertRedirect();

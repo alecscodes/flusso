@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import HighlightedText, {
-    type TextSegment,
-} from '@/components/data-display/HighlightedText.vue';
+import { HighlightedText, Pagination } from '@/components/data-display';
+import type { TextSegment } from '@/components/data-display/HighlightedText.vue';
 import {
     Badge,
     Button,
@@ -10,11 +9,18 @@ import {
     EmptyState,
     Input,
     Label,
+    SearchableSelect,
 } from '@/components/ui';
-import { useCurrency, useDate } from '@/composables';
+import { useDate } from '@/composables';
+import {
+    lineStatuses,
+    statementOrigin,
+    statementPeriod,
+} from '@/lib/statements';
+import { formatAmount } from '@/lib/utils';
 import { download, index, show, store } from '@/routes/statements';
 import type { PaginatedData } from '@/types';
-import { Head, Link, router, useForm, usePoll } from '@inertiajs/vue3';
+import { Head, Link, router, useForm, usePage, usePoll } from '@inertiajs/vue3';
 import { Archive, Download, Search, Upload, X } from '@lucide/vue';
 import { computed, ref, watch } from 'vue';
 
@@ -26,10 +32,9 @@ interface StatementSummary {
     account_name: string | null;
     period_start: string | null;
     period_end: string | null;
-    size: number;
-    parser: string | null;
     lines_truncated: boolean;
     text_truncated: boolean;
+    skipped_rows: number;
     parse_status: 'done' | 'pending_ai' | 'ai_partial' | 'ai_failed' | 'failed';
     lines_count: number;
     matched_lines_count: number;
@@ -81,7 +86,7 @@ interface Props {
 const props = defineProps<Props>();
 
 const { formatDate } = useDate();
-const { formatCurrency } = useCurrency();
+const page = usePage();
 
 // While the AI reads a file in the background, look for the result every few seconds.
 const poll = usePoll(5000, { only: ['statements'] }, { autoStart: false });
@@ -104,6 +109,13 @@ const showMoreFilters = ref(
     ),
 );
 
+const accountOptions = computed(() =>
+    props.accounts.map((account) => ({
+        value: String(account.id),
+        label: `${account.name} (${account.currency})`,
+    })),
+);
+
 const fileInput = ref<HTMLInputElement | null>(null);
 const uploadForm = useForm({
     files: [] as File[],
@@ -120,12 +132,12 @@ const fileErrors = computed(() =>
         .map(([, message]) => message),
 );
 
-function onFilesChosen(event: Event): void {
+const onFilesChosen = (event: Event): void => {
     const target = event.target as HTMLInputElement;
     uploadForm.files = target.files ? Array.from(target.files) : [];
-}
+};
 
-function submitUpload(): void {
+const submitUpload = (): void => {
     uploadForm.post(store.url(), {
         forceFormData: true,
         preserveScroll: true,
@@ -136,9 +148,9 @@ function submitUpload(): void {
             }
         },
     });
-}
+};
 
-function runSearch(): void {
+const runSearch = (): void => {
     const query = Object.fromEntries(
         Object.entries(filters.value).filter(([, value]) => value !== ''),
     );
@@ -147,9 +159,9 @@ function runSearch(): void {
         preserveState: true,
         preserveScroll: true,
     });
-}
+};
 
-function clearSearch(): void {
+const clearSearch = (): void => {
     filters.value = {
         q: '',
         date_from: '',
@@ -160,43 +172,6 @@ function clearSearch(): void {
         amount_max: '',
     };
     runSearch();
-}
-
-function period(item: {
-    period_start: string | null;
-    period_end: string | null;
-}): string {
-    if (item.period_start && item.period_end) {
-        return `${formatDate(item.period_start)} to ${formatDate(item.period_end)}`;
-    }
-
-    return 'Period unknown';
-}
-
-function origin(item: {
-    institution: string | null;
-    account_name: string | null;
-    account_label: string | null;
-}): string {
-    return (
-        [item.institution, item.account_name ?? item.account_label]
-            .filter(Boolean)
-            .join(' · ') || 'Unlabeled account'
-    );
-}
-
-function money(amount: string, currency: string | null): string {
-    return formatCurrency(Number(amount), currency ?? 'EUR');
-}
-
-const statusVariant: Record<
-    string,
-    'success' | 'warning' | 'secondary' | 'outline'
-> = {
-    matched: 'success',
-    unmatched: 'warning',
-    imported: 'secondary',
-    ignored: 'outline',
 };
 </script>
 
@@ -205,7 +180,7 @@ const statusVariant: Record<
 
     <div class="space-y-6">
         <div>
-            <h1 class="text-3xl font-bold tracking-tight text-foreground">
+            <h1 class="text-3xl font-semibold tracking-tight text-foreground">
                 Statements
             </h1>
             <p class="mt-1 text-muted-foreground">
@@ -246,6 +221,7 @@ const statusVariant: Record<
                     <button
                         type="button"
                         class="text-sm text-primary hover:underline"
+                        :aria-expanded="showMoreFilters"
                         @click="showMoreFilters = !showMoreFilters"
                     >
                         {{ showMoreFilters ? 'Hide filters' : 'More filters' }}
@@ -261,6 +237,7 @@ const statusVariant: Record<
                                 id="date_from"
                                 v-model="filters.date_from"
                                 type="date"
+                                :error="page.props.errors.date_from"
                             />
                         </div>
                         <div class="space-y-2">
@@ -269,6 +246,7 @@ const statusVariant: Record<
                                 id="date_to"
                                 v-model="filters.date_to"
                                 type="date"
+                                :error="page.props.errors.date_to"
                             />
                         </div>
                         <div class="space-y-2">
@@ -289,20 +267,15 @@ const statusVariant: Record<
                         </div>
                         <div class="space-y-2">
                             <Label for="filter_account">Account</Label>
-                            <select
+                            <SearchableSelect
                                 id="filter_account"
                                 v-model="filters.account_id"
-                                class="flex h-11 w-full rounded-xl border border-input bg-background px-4 py-2 text-base focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none md:text-sm"
-                            >
-                                <option value="">All accounts</option>
-                                <option
-                                    v-for="account in accounts"
-                                    :key="account.id"
-                                    :value="String(account.id)"
-                                >
-                                    {{ account.name }}
-                                </option>
-                            </select>
+                                search-placeholder="Search account..."
+                                :options="[
+                                    { value: '', label: 'All accounts' },
+                                    ...accountOptions,
+                                ]"
+                            />
                         </div>
                         <div class="space-y-2">
                             <Label for="amount_min">Amount from</Label>
@@ -312,6 +285,7 @@ const statusVariant: Record<
                                 type="number"
                                 step="0.01"
                                 min="0"
+                                :error="page.props.errors.amount_min"
                             />
                         </div>
                         <div class="space-y-2">
@@ -322,6 +296,7 @@ const statusVariant: Record<
                                 type="number"
                                 step="0.01"
                                 min="0"
+                                :error="page.props.errors.amount_max"
                             />
                         </div>
                     </div>
@@ -356,11 +331,12 @@ const statusVariant: Record<
                                 {{ result.original_filename }}
                             </Link>
                             <p class="text-sm text-muted-foreground">
-                                {{ origin(result) }} · {{ period(result) }}
+                                {{ statementOrigin(result) }} ·
+                                {{ statementPeriod(result) }}
                             </p>
                         </div>
                         <Button
-                            :as="'a'"
+                            as="a"
                             :href="download.url(result.id)"
                             variant="outline"
                             size="sm"
@@ -396,14 +372,18 @@ const statusVariant: Record<
                                 :class="[
                                     'font-medium tabular-nums',
                                     Number(line.amount) < 0
-                                        ? 'text-rose-600 dark:text-rose-400'
-                                        : 'text-emerald-600 dark:text-emerald-400',
+                                        ? 'text-rose-700 dark:text-rose-400'
+                                        : 'text-emerald-700 dark:text-emerald-400',
                                 ]"
                             >
-                                {{ money(line.amount, line.currency) }}
+                                {{ formatAmount(line.amount, line.currency) }}
                             </span>
-                            <Badge :variant="statusVariant[line.match_status]">
-                                {{ line.match_status }}
+                            <Badge
+                                :variant="
+                                    lineStatuses[line.match_status].variant
+                                "
+                            >
+                                {{ lineStatuses[line.match_status].label }}
                             </Badge>
                         </li>
                     </ul>
@@ -486,26 +466,16 @@ const statusVariant: Record<
                             <Label for="account_id">
                                 Flusso account (optional)
                             </Label>
-                            <select
+                            <SearchableSelect
                                 id="account_id"
                                 v-model="uploadForm.account_id"
-                                class="flex h-11 w-full rounded-xl border border-input bg-background px-4 py-2 text-base focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none md:text-sm"
-                            >
-                                <option value="">None</option>
-                                <option
-                                    v-for="account in accounts"
-                                    :key="account.id"
-                                    :value="String(account.id)"
-                                >
-                                    {{ account.name }}
-                                </option>
-                            </select>
-                            <p
-                                v-if="uploadForm.errors.account_id"
-                                class="text-sm text-destructive"
-                            >
-                                {{ uploadForm.errors.account_id }}
-                            </p>
+                                search-placeholder="Search account..."
+                                :options="[
+                                    { value: '', label: 'None' },
+                                    ...accountOptions,
+                                ]"
+                                :error="uploadForm.errors.account_id"
+                            />
                         </div>
                         <div class="space-y-2">
                             <Label for="period_start">Period start</Label>
@@ -565,7 +535,8 @@ const statusVariant: Record<
                             {{ statement.original_filename }}
                         </Link>
                         <p class="text-sm text-muted-foreground">
-                            {{ origin(statement) }} · {{ period(statement) }}
+                            {{ statementOrigin(statement) }} ·
+                            {{ statementPeriod(statement) }}
                         </p>
                     </div>
                     <div class="flex flex-wrap items-center gap-2">
@@ -596,7 +567,8 @@ const statusVariant: Record<
                         <Badge
                             v-if="
                                 statement.lines_truncated ||
-                                statement.text_truncated
+                                statement.text_truncated ||
+                                statement.skipped_rows > 0
                             "
                             variant="warning"
                             title="Not everything was read; the file itself is kept in full."
@@ -628,7 +600,7 @@ const statusVariant: Record<
                             </Badge>
                         </template>
                         <Button
-                            :as="'a'"
+                            as="a"
                             :href="download.url(statement.id)"
                             variant="outline"
                             size="sm"
@@ -640,37 +612,7 @@ const statusVariant: Record<
                 </CardContent>
             </Card>
 
-            <div
-                v-if="statements.last_page > 1"
-                class="flex items-center justify-between pt-2"
-            >
-                <p class="text-sm text-muted-foreground">
-                    {{ statements.from }} to {{ statements.to }} of
-                    {{ statements.total }}
-                </p>
-                <div class="flex gap-2">
-                    <Button
-                        v-if="statements.prev_page_url"
-                        :as="Link"
-                        :href="statements.prev_page_url"
-                        preserve-scroll
-                        variant="outline"
-                        size="sm"
-                    >
-                        Previous
-                    </Button>
-                    <Button
-                        v-if="statements.next_page_url"
-                        :as="Link"
-                        :href="statements.next_page_url"
-                        preserve-scroll
-                        variant="outline"
-                        size="sm"
-                    >
-                        Next
-                    </Button>
-                </div>
-            </div>
+            <Pagination :paginator="statements" label="statements" />
         </div>
     </div>
 </template>

@@ -8,6 +8,8 @@ namespace App\Services\Statements;
 final readonly class ParsedLine
 {
     /**
+     * Create a new parsed line instance.
+     *
      * @param  string  $date  Y-m-d
      * @param  string  $amount  signed, two decimals (negative is money out)
      * @param  string  $parsedBy  revolut, csv, pdf or ai
@@ -18,7 +20,6 @@ final readonly class ParsedLine
         public string $description,
         public string $amount,
         public ?string $currency,
-        public string $raw,
         public string $parsedBy,
         public bool $signUncertain = false,
     ) {}

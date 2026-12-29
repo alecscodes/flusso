@@ -30,13 +30,22 @@ class ParseStatementWithAi implements ShouldBeUnique, ShouldQueue
     /** Longer than the timeout, so the lock outlives a job that is still running. */
     public int $uniqueFor = 700;
 
+    /**
+     * Create a new parse statement with ai instance.
+     */
     public function __construct(public readonly int $statementId) {}
 
+    /**
+     * One job per statement at a time.
+     */
     public function uniqueId(): string
     {
         return (string) $this->statementId;
     }
 
+    /**
+     * Execute the job.
+     */
     public function handle(StatementService $statements): void
     {
         $statement = Statement::query()->find($this->statementId);
@@ -56,6 +65,9 @@ class ParseStatementWithAi implements ShouldBeUnique, ShouldQueue
         }
     }
 
+    /**
+     * Show on the statement that the AI could not read it.
+     */
     public function failed(?Throwable $exception): void
     {
         app(StatementService::class)->markAiFailed($this->statementId);

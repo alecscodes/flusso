@@ -1,13 +1,20 @@
 <?php
 
+use App\Models\Statement;
+use App\Models\StatementLine;
+use App\Models\User;
 use App\Services\Statements\CsvReader;
 use App\Services\Statements\GenericCsvParser;
 use App\Services\Statements\Normalizer;
 use App\Services\Statements\PdfLineParser;
 use App\Services\Statements\RevolutCsvParser;
 use App\Services\Statements\StatementParser;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
 
-function statementsRevolutCsv(): string
+use function Pest\Laravel\actingAs;
+
+function statementRevolutCsv(): string
 {
     return implode("\n", [
         'Type,Product,Started Date,Completed Date,Description,Amount,Fee,Currency,State,Balance',
@@ -18,7 +25,7 @@ function statementsRevolutCsv(): string
     ]);
 }
 
-function statementsItalianCsv(): string
+function statementItalianCsv(): string
 {
     return implode("\r\n", [
         'Conto Corrente;IT00X0000000000000000000000',
@@ -30,7 +37,7 @@ function statementsItalianCsv(): string
     ]);
 }
 
-function statementsPdfText(): string
+function statementPdfText(): string
 {
     return implode("\n", [
         'BANCA ESEMPIO S.P.A.            Estratto conto n. 3/2024',
@@ -79,7 +86,7 @@ test('dates are read in the formats banks print', function (string $input, bool 
 ]);
 
 test('the Revolut parser reads completed rows and turns a fee into its own line', function () {
-    $result = app(RevolutCsvParser::class)->parse(statementsRevolutCsv());
+    $result = app(RevolutCsvParser::class)->parse(statementRevolutCsv());
 
     expect($result->parser)->toBe('revolut')
         ->and($result->institution)->toBe('Revolut')
@@ -98,7 +105,7 @@ test('the Revolut parser leaves other files alone', function () {
 });
 
 test('the generic parser reads a semicolon CSV with debit and credit columns after a preamble', function () {
-    $result = app(GenericCsvParser::class)->parse(statementsItalianCsv());
+    $result = app(GenericCsvParser::class)->parse(statementItalianCsv());
 
     expect($result->parser)->toBe('csv')
         ->and(array_map(fn ($line) => [$line->date, $line->description, $line->amount, $line->currency], $result->lines))->toBe([
@@ -129,7 +136,7 @@ test('the generic parser gives up on a file without a recognisable header', func
 });
 
 test('the PDF parser reads dated lines with Italian and English dates and ignores balances', function () {
-    $result = app(PdfLineParser::class)->parse(statementsPdfText());
+    $result = app(PdfLineParser::class)->parse(statementPdfText());
 
     expect($result->parser)->toBe('pdf')
         ->and(array_map(fn ($line) => [$line->date, $line->description, $line->amount], $result->lines))->toBe([
@@ -146,9 +153,9 @@ test('the PDF parser finds nothing in prose', function () {
 test('the statement parser tries the deterministic parsers and reports none when nothing reads', function () {
     $parser = app(StatementParser::class);
 
-    expect($parser->parse(statementsRevolutCsv(), true)->parser)->toBe('revolut')
-        ->and($parser->parse(statementsItalianCsv(), true)->parser)->toBe('csv')
-        ->and($parser->parse(statementsPdfText(), false)->parser)->toBe('pdf')
+    expect($parser->parse(statementRevolutCsv(), true)->parser)->toBe('revolut')
+        ->and($parser->parse(statementItalianCsv(), true)->parser)->toBe('csv')
+        ->and($parser->parse(statementPdfText(), false)->parser)->toBe('pdf')
         ->and($parser->parse('nothing to see here', false)->parser)->toBe('none')
         ->and($parser->parse('nothing to see here', false)->lines)->toBe([]);
 });
@@ -156,12 +163,173 @@ test('the statement parser tries the deterministic parsers and reports none when
 test('a huge CSV is read only up to the row cap', function () {
     $csv = "Date,Description,Amount\n".str_repeat("2024-01-01,X,1.00\n", CsvReader::MAX_ROWS + 50);
 
-    $rows = CsvReader::rows($csv, null, CsvReader::MAX_ROWS, $truncated);
+    $rows = CsvReader::rows($csv, $truncated);
 
     expect($rows)->toHaveCount(CsvReader::MAX_ROWS)
         ->and($truncated)->toBeTrue();
 
-    CsvReader::rows("a,b\n1,2\n", null, CsvReader::MAX_ROWS, $small);
+    CsvReader::rows("a,b\n1,2\n", $small);
 
     expect($small)->toBeFalse();
+});
+
+/**
+ * The statement a new user gets by uploading the text as a CSV, or as a PDF that holds it.
+ */
+function statementRead(string $text, bool $isPdf = false): Statement
+{
+    Storage::fake('local');
+    $user = User::factory()->create();
+
+    if ($isPdf) {
+        statementUploadPdf($user, $text);
+    } else {
+        actingAs($user)->post(route('statements.store'), [
+            'files' => [UploadedFile::fake()->createWithContent('statement.csv', $text)],
+        ])->assertSessionHasNoErrors();
+    }
+
+    return $user->statements()->firstOrFail();
+}
+
+/**
+ * @return list<array{string, string, string, bool}> date, description, amount and whether the sign is uncertain
+ */
+function statementStoredLines(Statement $statement): array
+{
+    return $statement->lines()->orderBy('id')->get()
+        ->map(fn (StatementLine $line) => [$line->posted_on->toDateString(), $line->description, $line->amount, $line->sign_uncertain])
+        ->all();
+}
+
+test('a summary line with debit and credit words is not taken for the column header', function () {
+    $statement = statementRead(implode("\n", [
+        'Totale entrate 2.500,00   Totale uscite 645,30',
+        'Data       Descrizione               Importo',
+        '05/03/2024 STIPENDIO ACME           1.850,00',
+        '16/03/2024 PRELIEVO                  -100,00',
+    ]), true);
+
+    expect(statementStoredLines($statement))->toBe([
+        ['2024-03-05', 'STIPENDIO ACME', '1850.00', true],
+        ['2024-03-16', 'PRELIEVO', '-100.00', false],
+    ]);
+});
+
+test('a PDF amount with spaces between the thousands is read whole', function (string $line, string $description, string $amount) {
+    $statement = statementRead("15/03/2024 {$line}", true);
+
+    expect(statementStoredLines($statement))->toBe([['2024-03-15', $description, $amount, ! str_starts_with($amount, '-')]]);
+})->with([
+    'space' => ['RENT   1 234,56 RON', 'RENT', '1234.56'],
+    'space with a sign and a balance' => ['RENT  -1 234,56 RON   5 000,00 RON', 'RENT', '-1234.56'],
+    'space after a currency symbol' => ['RENT   € 1 234,56', 'RENT', '1234.56'],
+    'no-break space' => ["RENT -1\u{00A0}234\u{00A0}567,89", 'RENT', '-1234567.89'],
+    'narrow no-break space' => ["RENT -1\u{202F}234,56", 'RENT', '-1234.56'],
+    'a number at the end of the description' => ['COOP 12 345,00', 'COOP 12', '345.00'],
+]);
+
+test('a zero printed in the empty debit or credit column is not the amount', function (string $header, string $line, array $expected) {
+    $statement = statementRead("{$header}\n15/03/2024 {$line}", true);
+
+    expect(statementStoredLines($statement))->toBe([['2024-03-15', ...$expected]]);
+})->with([
+    'debit, zero, balance' => ['', 'COOP    45,30    0,00    954,70', ['COOP', '45.30', true]],
+    'zero, credit, balance' => ['', 'STIPENDIO    0,00    1.850,00    2.804,70', ['STIPENDIO', '1850.00', true]],
+    'under their columns' => [
+        'Data       Descrizione      Dare       Avere       Saldo',
+        'STIPENDIO        0,00    1.850,00    2.804,70', ['STIPENDIO', '1850.00', false],
+    ],
+    'no balance column' => [
+        'Data       Descrizione      Dare       Avere',
+        'STIPENDIO        0,00    1.850,00', ['STIPENDIO', '1850.00', false],
+    ],
+    'a movement of zero and the balance' => ['', 'CANONE MENSILE    0,00    954,70', ['CANONE MENSILE', '0.00', false]],
+    'an amount in the description' => ['', 'CAMBIO 1 USD 0,92    -45,30    954,70', ['CAMBIO 1 USD 0,92', '-45.30', false]],
+]);
+
+test('one signed amount does not switch the debit and credit indicator off for the other rows', function () {
+    $statement = statementRead("Date,Description,Amount,Type\n2024-03-01,A,5.00,Debit\n2024-03-02,B reversal,-7.00,Debit\n2024-03-03,C,9.00,Credit\n2024-03-04,D,1.00,Other\n");
+
+    expect(statementStoredLines($statement))->toBe([
+        ['2024-03-01', 'A', '-5.00', false],
+        ['2024-03-02', 'B reversal', '-7.00', false],
+        ['2024-03-03', 'C', '9.00', false],
+        ['2024-03-04', 'D', '1.00', false],
+    ]);
+});
+
+test('a reversal in the credit column stays negative, a debit is money out whatever its sign', function () {
+    $statement = statementRead("Date,Description,Debit,Credit\n2024-03-01,Reversal,,-3.00\n2024-03-02,Coffee,2.10,\n2024-03-03,Tea,-1.20,\n2024-03-04,Net,0.10,0.30\n");
+
+    expect(array_column(statementStoredLines($statement), 2))->toBe(['-3.00', '-2.10', '-1.20', '0.20']);
+});
+
+test('a Revolut export saved again with other dates keeps every row and the right days', function () {
+    $header = 'Type,Product,Started Date,Completed Date,Description,Amount,Fee,Currency,State,Balance';
+    $american = statementRead("{$header}\nCARD,Current,3/4/2024 8:15,3/5/2024 8:15,Coffee,-3.50,0,EUR,COMPLETED,1\nCARD,Current,3/14/2024 8:15,3/15/2024 8:15,Tea,-2.50,0,EUR,COMPLETED,1\n");
+    $unclear = statementRead("{$header}\nCARD,Current,3/4/2024 8:15,3/5/2024 8:15,Coffee,-3.50,0,EUR,COMPLETED,1\n");
+
+    expect(array_column(statementStoredLines($american), 0))->toBe(['2024-03-05', '2024-03-15'])
+        ->and($american->date_order_assumed)->toBeFalse()
+        ->and($american->skipped_rows)->toBe(0)
+        ->and($unclear->date_order_assumed)->toBeTrue();
+});
+
+test('Revolut amounts always have a decimal dot, and a long description is cut', function () {
+    $statement = statementRead(implode("\n", [
+        'Type,Product,Started Date,Completed Date,Description,Amount,Fee,Currency,State,Balance',
+        'EXCHANGE,Current,2024-03-05 12:00:00,2024-03-05 12:00:01,Exchange,-1.234,0.125,EUR,COMPLETED,1',
+        'TOPUP,Current,2024-03-06 12:00:00,2024-03-06 12:00:01,'.str_repeat('x', 5000).',"1,234.56",0.00,EUR,COMPLETED,1',
+    ]));
+
+    expect(array_column(statementStoredLines($statement), 2))->toBe(['-1.23', '-0.13', '1234.56'])
+        ->and($statement->lines()->orderByDesc('id')->firstOrFail()->description)->toBe(str_repeat('x', 500));
+});
+
+test('a Revolut export with only pending rows has no lines', function () {
+    $statement = statementRead("Type,Product,Started Date,Completed Date,Description,Amount,Fee,Currency,State,Balance\nCARD,Current,2024-03-04 12:00:00,,Pending,-9.99,0.00,EUR,PENDING,\n");
+
+    expect($statement->parser)->toBe('none')
+        ->and($statement->lines()->count())->toBe(0)
+        ->and($statement->skipped_rows)->toBe(0);
+});
+
+test('rows with a date or an amount that cannot be read are counted and shown', function (string $text, bool $isPdf, int $lines, int $skipped) {
+    $statement = statementRead($text, $isPdf);
+
+    expect($statement->lines()->count())->toBe($lines)
+        ->and($statement->skipped_rows)->toBe($skipped);
+
+    $this->get(route('statements.show', $statement))->assertInertia(fn ($page) => $page->where('statement.skipped_rows', $skipped));
+    $this->get(route('statements.index'))->assertInertia(fn ($page) => $page->where('statements.data.0.skipped_rows', $skipped));
+})->with([
+    'CSV mixing date orders' => ["Date,Description,Amount\n12/31/2024,A,-1.00\n13/01/2024,B,-2.00\n", false, 1, 1],
+    'CSV without a readable amount' => ["Date,Description,Amount\n2024-03-01,A,-1.00\n2024-03-02,B,n/a\n", false, 1, 1],
+    'CSV with nothing readable' => ["Date,Description,Amount\n31/02/2024,A,-1.00\n", false, 0, 1],
+    'CSV with an amount too big for a transaction' => ["Date,Description,Amount\n2024-03-01,A,9999999999.99\n2024-03-02,B,999999999999.99\n", false, 1, 1],
+    'CSV with a note at the end' => ["Date,Description,Amount\n2024-03-01,A,-1.00\nEnd of file,,\n", false, 1, 0],
+    'CSV with a quote that is never closed' => ["Date,Description,Amount\n2024-03-01,\"A,-1.00\n2024-03-02,B,-2.00\n2024-03-03,C,-3.00\n", false, 2, 1],
+    'Revolut' => ["Type,Started Date,Completed Date,Description,Amount,State\nCARD,2024-03-01,soon,A,-1.00,COMPLETED\nCARD,2024-03-01,2024-03-02,B,-1.00,COMPLETED\n", false, 1, 1],
+    'PDF' => ["31/02/2024 COOP    -1,00\n15/03/2024 COOP    -2,00", true, 1, 1],
+]);
+
+test('a CSV row of millions of cells does not fill the memory, and the rest is read', function (string $cell) {
+    $csv = "Date,Description,Amount\n2024-03-01,Coffee,-1.00\n".str_repeat($cell, 1_500_000)."\n2024-03-02,Tea,-2.00\n";
+    memory_reset_peak_usage();
+    $before = memory_get_usage();
+
+    $statement = statementRead($csv);
+
+    expect(memory_get_peak_usage() - $before)->toBeLessThan(64 * 1024 * 1024)
+        ->and(array_column(statementStoredLines($statement), 1))->toBe(['Coffee', 'Tea']);
+})->with(['empty cells' => [','], 'cells with text' => ['xy,']]);
+
+test('a PDF line of megabytes is skipped at once, and the rest is read', function () {
+    $startedAt = hrtime(true);
+
+    $statement = statementRead(str_repeat('debit credit ', 40_000)."\n15/03/2024 COOP    -2,00", true);
+
+    expect((hrtime(true) - $startedAt) / 1e9)->toBeLessThan(5)
+        ->and(array_column(statementStoredLines($statement), 1))->toBe(['COOP']);
 });

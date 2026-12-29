@@ -27,8 +27,13 @@ class StatementService
     public const MAX_SIZE_KB = 20480;
 
     /** Longest text kept (and indexed) per statement; a normal statement is under 1 MB. */
-    public const MAX_TEXT_CHARACTERS = 5_000_000;
+    public const MAX_TEXT_BYTES = 5_000_000;
 
+    private const MAX_DESCRIPTION_CHARACTERS = 500;
+
+    /**
+     * Create a new statement service instance.
+     */
     public function __construct(
         private readonly PdfTextExtractor $pdfText,
         private readonly StatementParser $parser,
@@ -71,6 +76,8 @@ class StatementService
                 'size' => (int) $file->getSize(),
                 'sha256' => $hash,
                 'path' => $path,
+                // Until it is read: an upload cut off half-way must not look like a statement without lines.
+                'parse_status' => StatementParseStatus::Failed,
             ]);
         } catch (UniqueConstraintViolationException) {
             // Two uploads of the same file raced: keep the first.
@@ -83,35 +90,44 @@ class StatementService
             throw $exception;
         }
 
-        try {
-            $this->process($statement);
-        } catch (Throwable $exception) {
-            // The file is kept; the statement shows that it could not be read and can be read again.
-            report($exception);
-
-            $statement->forceFill(['parse_status' => StatementParseStatus::Failed])->save();
-        }
+        $this->process($statement);
 
         return ['statement' => $statement->refresh(), 'created' => true];
     }
 
     /**
-     * Read the file again: text, lines (replacing the open ones), search index and matching.
+     * Read the file. When that breaks off, what the statement already had stays: it shows
+     * that the file could not be read, and can be read again.
+     */
+    public function process(Statement $statement): StatementReadOutcome
+    {
+        try {
+            return $this->read($statement);
+        } catch (Throwable $exception) {
+            report($exception);
+
+            Statement::query()->whereKey($statement->id)->update(['parse_status' => StatementParseStatus::Failed->value]);
+
+            return StatementReadOutcome::Failed;
+        }
+    }
+
+    /**
+     * Read the text, lines (replacing the open ones), search index and matches of the file.
      * The deterministic parsers answer here; when they find nothing and the model may be
      * asked, the statement waits for the queued ParseStatementWithAi job. Lines it already has
      * are only replaced once new ones exist.
      */
-    public function process(Statement $statement): StatementReadOutcome
+    private function read(Statement $statement): StatementReadOutcome
     {
         $disk = Storage::disk('local');
 
         $text = $statement->isPdf()
-            ? ($this->pdfText->extract($disk->path($statement->path)) ?? '')
-            : CsvReader::decode((string) $disk->get($statement->path));
+            ? $this->pdfText->extract($disk->path($statement->path), self::MAX_TEXT_BYTES + 1)
+            : CsvReader::decode($disk->get($statement->path) ?? throw new RuntimeException('The statement file is missing.'));
 
-        $text = (string) mb_convert_encoding(str_replace("\0", '', $text), 'UTF-8', 'UTF-8');
-        $textTruncated = mb_strlen($text) > self::MAX_TEXT_CHARACTERS;
-        $text = $textTruncated ? mb_substr($text, 0, self::MAX_TEXT_CHARACTERS) : $text;
+        $textTruncated = strlen($text) > self::MAX_TEXT_BYTES;
+        $text = mb_strcut((string) mb_convert_encoding(str_replace("\0", '', $text), 'UTF-8', 'UTF-8'), 0, self::MAX_TEXT_BYTES);
         $result = $this->parser->parse($text, ! $statement->isPdf());
         $needsAi = $result->lines === [] && $text !== '' && $this->parser->canUseAi();
 
@@ -196,28 +212,35 @@ class StatementService
     }
 
     /**
-     * Swap the statement's lines for the parse result, then update its search index and matches.
-     * The check for decided lines, the delete and the insert are one transaction on the locked
-     * statement row, so a concurrent import cannot be lost. A result without lines never deletes
-     * the lines the statement already has (Kept); a decided line stops everything (Refused).
+     * Swap the statement's lines for the parse result and update its search index and matches,
+     * in one transaction on the statement as it is now, so a concurrent import cannot be lost.
+     * A result without lines never deletes the lines the statement already has (Kept). A decided
+     * line stops everything (Refused), and so does a file read again while the model was reading it.
      *
      * @param  array<string, mixed>  $attributes  what else to save on the statement
      */
     private function replaceLines(Statement $statement, ParseResult $result, array $attributes): StatementReadOutcome
     {
-        $outcome = DB::transaction(function () use ($statement, $result, $attributes) {
+        return DB::transaction(function () use ($statement, $result, $attributes) {
             Statement::query()->whereKey($statement->id)->lockForUpdate()->value('id');
+            $statement->refresh();
 
-            if ($this->hasDecidedLines($statement)) {
+            if ($this->hasDecidedLines($statement) || ($result->parser === 'ai' && $statement->parse_status !== StatementParseStatus::PendingAi)) {
                 return StatementReadOutcome::Refused;
             }
 
             if ($result->lines === [] && $statement->lines()->exists()) {
                 // Nothing new to put in their place: keep the old lines (and the old text if none was read).
                 $statement->forceFill(array_filter($attributes, fn (mixed $value, string $key) => $key !== 'extracted_text' || $value !== null, ARRAY_FILTER_USE_BOTH))->save();
+                $this->indexAndMatch($statement);
 
                 return StatementReadOutcome::Kept;
             }
+
+            // A period read from the old lines follows the new ones; one the owner typed stays.
+            $period = $statement->lines()->toBase()->selectRaw('min(posted_on) as first_day, max(posted_on) as last_day')->first();
+            $startIsRead = in_array($statement->period_start?->toDateString(), [null, $period?->first_day], true);
+            $endIsRead = in_array($statement->period_end?->toDateString(), [null, $period?->last_day], true);
 
             // The index rows of the old lines are found through the lines, so forget first.
             $this->index->forget($statement);
@@ -232,8 +255,7 @@ class StatementService
                     'posted_on' => $line->date,
                     'amount' => $line->amount,
                     'currency' => $line->currency,
-                    'description' => $line->description,
-                    'raw_line' => mb_substr($line->raw, 0, 1000),
+                    'description' => mb_substr($line->description, 0, self::MAX_DESCRIPTION_CHARACTERS),
                     'parsed_by' => $line->parsedBy,
                     'sign_uncertain' => $line->signUncertain,
                     'match_status' => StatementLineStatus::Unmatched->value,
@@ -246,26 +268,26 @@ class StatementService
                 ...$attributes,
                 'parser' => $result->parser,
                 'lines_truncated' => $result->truncated,
+                'skipped_rows' => $result->skippedRows,
                 'date_order_assumed' => $result->dateOrderAssumed,
                 'parsed_at' => $now,
                 'institution' => $statement->institution ?? $result->institution,
-                'period_start' => $statement->period_start ?? $result->periodStart(),
-                'period_end' => $statement->period_end ?? $result->periodEnd(),
+                'period_start' => $startIsRead ? $result->periodStart() : $statement->period_start,
+                'period_end' => $endIsRead ? $result->periodEnd() : $statement->period_end,
             ])->save();
+            $this->indexAndMatch($statement);
 
             return StatementReadOutcome::Replaced;
         });
+    }
 
-        if ($outcome === StatementReadOutcome::Refused) {
-            return $outcome;
-        }
-
-        $statement->refresh();
-
+    /**
+     * Bring the search index and the matches in step with the text and lines just saved.
+     */
+    private function indexAndMatch(Statement $statement): void
+    {
         $this->index->index($statement);
         $this->matcher->match($statement);
-
-        return $outcome;
     }
 
     /**
@@ -282,11 +304,17 @@ class StatementService
         }
     }
 
+    /**
+     * The trimmed text, or null when nothing was typed.
+     */
     private function blankToNull(mixed $value): ?string
     {
         return is_string($value) && trim($value) !== '' ? trim($value) : null;
     }
 
+    /**
+     * The name of the uploaded file without its path and control characters.
+     */
     private function safeFilename(string $name): string
     {
         $name = basename(str_replace('\\', '/', $name));

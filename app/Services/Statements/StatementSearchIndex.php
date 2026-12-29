@@ -20,9 +20,15 @@ class StatementSearchIndex
     /** Most rows one search reads back; when a search reaches it, its results are flagged as truncated. */
     public const MAX_IDS = 5000;
 
+    /** Looked up once: a search asks for every result it shows. */
+    private ?bool $available = null;
+
+    /**
+     * Whether the FTS5 index exists in this database.
+     */
     public function isAvailable(): bool
     {
-        return DB::connection()->getDriverName() === 'sqlite' && Schema::hasTable(self::TABLE);
+        return $this->available ??= DB::connection()->getDriverName() === 'sqlite' && Schema::hasTable(self::TABLE);
     }
 
     /**
@@ -132,6 +138,9 @@ class StatementSearchIndex
         return implode(' ', array_map(fn (string $term) => '"'.str_replace('"', '""', $term).'"*', $terms));
     }
 
+    /**
+     * Add one row to the index.
+     */
     private function insert(int $rowId, string $text, int $statementId, int $lineId, int $userId): void
     {
         DB::insert(

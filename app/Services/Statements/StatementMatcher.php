@@ -18,12 +18,13 @@ use Illuminate\Support\Str;
  * transaction with the same absolute amount, to the cent, within three days.
  * When several fit, the sign, a similar description and the exact date break the
  * tie; if that still leaves more than one the line stays unmatched and the owner
- * sees the candidates. A transaction matches at most one line.
+ * sees the candidates. A transaction of the amount rounded up to a whole unit is a
+ * candidate too, never a match. A transaction matches at most one line.
  *
  * A transfer is one row that touches both of its accounts: it counts as money out
  * of its source and as `to_amount` into its destination.
  *
- * @phpstan-type Entry array{transaction: Transaction, signed: float, days: int, score: int}
+ * @phpstan-type Entry array{transaction: Transaction, days: int, score: int}
  */
 class StatementMatcher
 {
@@ -33,42 +34,25 @@ class StatementMatcher
      * Match the statement's open lines (unmatched or matched; imported and
      * ignored ones are left alone) and store the result. Without an account there is nothing to
      * compare with: lines recognised while importing into a chosen account stay as they are.
-     *
-     * @return array{matched: int, unmatched: int}
      */
-    public function match(Statement $statement): array
+    public function match(Statement $statement): void
     {
-        $this->releaseImportsWithoutTransaction($statement);
-
         if ($statement->account_id === null) {
-            return [
-                'matched' => $statement->lines()->where('match_status', StatementLineStatus::Matched->value)->count(),
-                'unmatched' => $statement->lines()->where('match_status', StatementLineStatus::Unmatched->value)->count(),
-            ];
+            return;
         }
 
-        $analysis = $this->analyze($statement);
-        $matched = 0;
-        $unmatched = 0;
+        DB::transaction(function () use ($statement) {
+            $analysis = $this->analyze($statement, $statement->account_id);
 
-        DB::transaction(function () use ($analysis, &$matched, &$unmatched) {
             foreach ($analysis['lines'] as $line) {
                 $transactionId = $analysis['matches'][$line->id] ?? null;
-                $status = $transactionId !== null ? StatementLineStatus::Matched : StatementLineStatus::Unmatched;
 
-                if ($transactionId !== null) {
-                    $matched++;
-                } else {
-                    $unmatched++;
-                }
-
-                if ($line->match_status !== $status || $line->matched_transaction_id !== $transactionId) {
-                    $this->store($line, $status, $transactionId);
-                }
+                $line->update([
+                    'match_status' => $transactionId !== null ? StatementLineStatus::Matched : StatementLineStatus::Unmatched,
+                    'matched_transaction_id' => $transactionId,
+                ]);
             }
         });
-
-        return ['matched' => $matched, 'unmatched' => $unmatched];
     }
 
     /**
@@ -82,40 +66,14 @@ class StatementMatcher
     }
 
     /**
-     * Write a result only if the line is still as it was loaded (a conditional update): a line
-     * that was imported, ignored or matched meanwhile is skipped, never overwritten.
-     */
-    private function store(StatementLine $line, StatementLineStatus $status, ?int $transactionId): void
-    {
-        StatementLine::query()
-            ->whereKey($line->id)
-            ->where('match_status', $line->match_status->value)
-            ->where(fn ($query) => $line->matched_transaction_id === null
-                ? $query->whereNull('matched_transaction_id')
-                : $query->where('matched_transaction_id', $line->matched_transaction_id))
-            ->update(['match_status' => $status->value, 'matched_transaction_id' => $transactionId, 'updated_at' => now()]);
-    }
-
-    /**
-     * The transaction each open line of the statement matches right now, checked against
-     * `$accountId` (the statement's own account, or the one chosen to import into). Nothing is written.
-     *
-     * @return array<int, int> transaction id keyed by statement line id
-     */
-    public function matchesFor(Statement $statement, int $accountId): array
-    {
-        return $this->analyze($statement, $accountId)['matches'];
-    }
-
-    /**
-     * For each unmatched line that has look-alikes, the transactions that nearly fit
-     * (and are not already matched by another line of the same statement).
+     * What the open lines have in the account right now (the statement's own, or the one chosen to
+     * import into): the transaction each line matches, and for each unmatched line its look-alikes,
+     * the transactions that nearly fit and are not matched by another line of the statement. Nothing is written.
      *
      * @param  list<int>|null  $lineIds  only these lines (the page being shown), or all of them
-     * @param  int|null  $accountId  the account to look in (the statement's own by default)
-     * @return array<int, list<Transaction>> keyed by statement line id
+     * @return array{matches: array<int, int>, candidates: array<int, list<Transaction>>} keyed by statement line id
      */
-    public function candidates(Statement $statement, ?array $lineIds = null, ?int $accountId = null): array
+    public function lookUp(Statement $statement, ?int $accountId, ?array $lineIds = null): array
     {
         $analysis = $this->analyze($statement, $accountId, $lineIds);
 
@@ -142,14 +100,16 @@ class StatementMatcher
             }
         }
 
-        return $candidates;
+        return ['matches' => $analysis['matches'], 'candidates' => $candidates];
     }
 
     /**
+     * Compare the statement's open lines with the transactions of the account.
+     *
      * @param  list<int>|null  $onlyLineIds  analyse only these open lines
      * @return array{lines: Collection<int, StatementLine>, matches: array<int, int>, options: array<int, list<Entry>>}
      */
-    private function analyze(Statement $statement, ?int $forAccountId = null, ?array $onlyLineIds = null): array
+    private function analyze(Statement $statement, ?int $accountId, ?array $onlyLineIds = null): array
     {
         $open = [StatementLineStatus::Unmatched->value, StatementLineStatus::Matched->value];
 
@@ -160,13 +120,10 @@ class StatementMatcher
             ->orderBy('id')
             ->get();
 
-        $accountId = $forAccountId ?? $statement->account_id;
-
         if ($accountId === null || $lines->isEmpty()) {
             return ['lines' => $lines, 'matches' => [], 'options' => []];
         }
 
-        $accountId = (int) $accountId;
         $dayNumbers = $lines->map(fn (StatementLine $line) => $this->dayNumber($line->posted_on->toDateString()));
         $from = gmdate('Y-m-d', (int) (($dayNumbers->min() - self::DAY_WINDOW) * 86400));
         $to = gmdate('Y-m-d', (int) (($dayNumbers->max() + self::DAY_WINDOW) * 86400));
@@ -176,7 +133,7 @@ class StatementMatcher
         // own imported lines are taken.
         $taken = $statement->lines()
             ->whereNotNull('matched_transaction_id')
-            ->whereNotIn('id', $statement->lines()->whereIn('match_status', $open)->select('id'))
+            ->whereNotIn('match_status', $open)
             ->pluck('matched_transaction_id')
             ->flip()
             ->all();
@@ -194,8 +151,7 @@ class StatementMatcher
                 continue;
             }
 
-            $signed = $this->signedAmount($transaction, $accountId);
-            $pool[$this->cents($signed)][] = ['transaction' => $transaction, 'signed' => $signed];
+            $pool[$this->signedCents($transaction, $accountId)][] = $transaction;
         }
 
         $currency = Account::withTrashed()->whereKey($accountId)->value('currency');
@@ -208,26 +164,13 @@ class StatementMatcher
                 continue;
             }
 
-            $lineDay = $this->dayNumber($line->posted_on->toDateString());
-            $entries = [];
+            // Money out only matches money out (an expense, the source of a transfer), money in only money in.
+            $cents = Normalizer::cents($line->amount);
+            $roundedUp = intdiv($cents + ($cents < 0 ? -99 : 99), 100) * 100;
+            $entries = $this->entries($line, $pool[$cents] ?? []);
 
-            foreach ($pool[$this->cents((float) $line->amount)] ?? [] as $candidate) {
-                $days = abs($this->dayNumber($candidate['transaction']->date->toDateString()) - $lineDay);
-
-                // Money out only matches money out (an expense, the source of a transfer), money in only money in.
-                if ($days > self::DAY_WINDOW || ($candidate['signed'] > 0) !== ((float) $line->amount > 0)) {
-                    continue;
-                }
-
-                $entries[] = [
-                    'transaction' => $candidate['transaction'],
-                    'signed' => $candidate['signed'],
-                    'days' => $days,
-                    'score' => $this->similarity($line->description, $candidate['transaction']->description),
-                ];
-            }
-
-            $options[$line->id] = $entries;
+            // The owner may have typed 14 for 13.70: worth showing, never a match by itself.
+            $options[$line->id] = $roundedUp === $cents ? $entries : [...$entries, ...$this->entries($line, $pool[$roundedUp] ?? [])];
             $chosen = $this->choose($entries);
 
             if ($chosen !== null) {
@@ -247,18 +190,25 @@ class StatementMatcher
     }
 
     /**
-     * An imported line whose transaction is gone (deleted, or removed for good) is open again:
-     * the next analysis decides whether it is unmatched or now matches something else.
+     * Those of the transactions that are close enough in time to the line, with how close and how similar.
+     *
+     * @param  list<Transaction>  $transactions
+     * @return list<Entry>
      */
-    private function releaseImportsWithoutTransaction(Statement $statement): void
+    private function entries(StatementLine $line, array $transactions): array
     {
-        $statement->lines()
-            ->where('match_status', StatementLineStatus::Imported->value)
-            ->where(fn ($query) => $query
-                ->whereNull('matched_transaction_id')
-                ->orWhereIn('matched_transaction_id', Transaction::onlyTrashed()->select('id'))
-                ->orWhereNotIn('matched_transaction_id', Transaction::withTrashed()->select('id')))
-            ->update(['match_status' => StatementLineStatus::Unmatched->value, 'matched_transaction_id' => null]);
+        $lineDay = $this->dayNumber($line->posted_on->toDateString());
+        $entries = [];
+
+        foreach ($transactions as $transaction) {
+            $days = abs($this->dayNumber($transaction->date->toDateString()) - $lineDay);
+
+            if ($days <= self::DAY_WINDOW) {
+                $entries[] = ['transaction' => $transaction, 'days' => $days, 'score' => $this->similarity($line->description, $transaction->description)];
+            }
+        }
+
+        return $entries;
     }
 
     /**
@@ -297,22 +247,22 @@ class StatementMatcher
     }
 
     /**
-     * The effect of a transaction on the account: negative out, positive in.
+     * The effect of a transaction on the account in cents: negative out, positive in.
      */
-    private function signedAmount(Transaction $transaction, int $accountId): float
+    private function signedCents(Transaction $transaction, int $accountId): int
     {
-        if ($transaction->type === TransactionType::Transfer && (int) $transaction->to_account_id === $accountId && (int) $transaction->account_id !== $accountId) {
-            return (float) ($transaction->to_amount ?? $transaction->amount);
+        if ($transaction->type === TransactionType::Transfer && $transaction->to_account_id === $accountId && $transaction->account_id !== $accountId) {
+            return Normalizer::cents((string) $transaction->to_amount);
         }
 
-        return $transaction->type === TransactionType::Income ? (float) $transaction->amount : -(float) $transaction->amount;
+        $cents = Normalizer::cents($transaction->amount);
+
+        return $transaction->type === TransactionType::Income ? $cents : -$cents;
     }
 
-    private function cents(float $amount): int
-    {
-        return (int) round(abs($amount) * 100);
-    }
-
+    /**
+     * The days from 1970 to a 'Y-m-d' date.
+     */
     private function dayNumber(string $date): int
     {
         return intdiv((int) strtotime($date.' 00:00:00 UTC'), 86400);
@@ -330,6 +280,8 @@ class StatementMatcher
     }
 
     /**
+     * The different words of a description, lowercase ASCII and at least three letters long.
+     *
      * @return list<string>
      */
     private function words(?string $text): array

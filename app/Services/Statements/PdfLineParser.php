@@ -5,7 +5,8 @@ namespace App\Services\Statements;
 /**
  * Reads the text of a PDF statement (as `pdftotext -layout` prints it) line by
  * line: a date, an optional second date, a description and one or two amounts
- * (the transaction, then the running balance).
+ * (the transaction, then the running balance), or three when the bank prints 0,00
+ * in the empty one of its debit and credit columns.
  *
  * Two things are decided from the whole statement, not line by line: whether the
  * all-numeric dates are day-first or month-first (like the CSV parser does), and,
@@ -14,7 +15,7 @@ namespace App\Services\Statements;
  * stays positive and the line is flagged so the owner can fix its sign.
  *
  * @phpstan-type Marker array{kind: string, start: int, end: int}
- * @phpstan-type Row array{dates: list<string>, description: string, token: string, currency: string|null, start: int, end: int, line: string, markers: list<Marker>|null}
+ * @phpstan-type Row array{dates: list<string>, description: string, token: string, value: string|null, currency: string|null, start: int, end: int, markers: list<Marker>|null}
  */
 class PdfLineParser
 {
@@ -42,11 +43,17 @@ class PdfLineParser
     /** How much closer the best column must be than the next one for the choice to be certain. */
     private const MIN_COLUMN_MARGIN = 3;
 
+    /** No line of a real statement is longer; the patterns would take minutes on one of megabytes. */
+    private const MAX_LINE_BYTES = 2000;
+
+    /**
+     * The movements in the text, or null when no line looks like one.
+     */
     public function parse(string $text): ?ParseResult
     {
         $rows = [];
         $markers = null;
-        $rawLines = preg_split('/\R/u', $text) ?: [];
+        $rawLines = array_filter(preg_split('/\R/u', $text) ?: [], fn (string $line) => strlen($line) <= self::MAX_LINE_BYTES);
         $booked = $this->bookedCurrency($rawLines);
 
         foreach ($rawLines as $rawLine) {
@@ -60,32 +67,34 @@ class PdfLineParser
 
         $order = Normalizer::dateOrder(array_merge(...array_column($rows, 'dates')));
         $lines = [];
+        $skipped = 0;
 
         foreach ($rows as $row) {
             $posted = Normalizer::date($row['dates'][0], $order['dayFirst']);
             [$value, $uncertain] = $this->signedAmount($row);
 
             if ($posted === null || $value === null) {
+                $skipped++;
+
                 continue;
             }
 
-            $lines[] = new ParsedLine($posted, mb_substr($row['description'], 0, 500), $value, $row['currency'], $row['line'], 'pdf', $uncertain);
+            $lines[] = new ParsedLine($posted, $row['description'], $value, $row['currency'], 'pdf', $uncertain);
         }
 
-        return $lines === [] ? null : new ParseResult($lines, 'pdf', dateOrderAssumed: $order['assumed']);
+        return $rows === [] ? null : new ParseResult($lines, 'pdf', dateOrderAssumed: $order['assumed'], skippedRows: $skipped);
     }
 
     /**
      * The debit, credit and balance column headers of a header line, or null when the
-     * line is not a header with both a debit and a credit column.
+     * line is not a header with both a debit and a credit column. A header has no numbers:
+     * "Totale entrate 2.500,00  Totale uscite 645,30" is a summary.
      *
      * @return list<Marker>|null
      */
     private function headerMarkers(string $line): ?array
     {
-        $date = Normalizer::DATE_PATTERN;
-
-        if (preg_match("/^\\s*(?:{$date})/iu", $line) === 1) {
+        if (preg_match('/\d/', $line) === 1) {
             return null;
         }
 
@@ -125,8 +134,15 @@ class PdfLineParser
         $restOffset = $matches[3][1];
         $amounts = [];
 
-        while (count($amounts) < 2 && preg_match("/^(.*?)\\s+({$amount})(?:\\s?(EUR|RON|LEI|USD|GBP|CHF|€|\\$|£))?\$/iu", $rest, $found, PREG_OFFSET_CAPTURE) === 1) {
-            array_unshift($amounts, ['token' => $found[2][0], 'offset' => $restOffset + $found[2][1], 'currency' => $this->currencyOf($found[2][0], $found[3][0] ?? '')]);
+        while (count($amounts) < 3 && preg_match("/^(.*?)\\s+({$amount})(?:\\s?(EUR|RON|LEI|USD|GBP|CHF|€|\\$|£))?\$/iu", $rest, $found, PREG_OFFSET_CAPTURE) === 1) {
+            $value = Normalizer::amount($found[2][0]);
+
+            // A third amount only counts next to a 0,00: otherwise it is part of the description.
+            if (count($amounts) === 2 && $value !== '0.00' && $amounts[0]['value'] !== '0.00') {
+                break;
+            }
+
+            array_unshift($amounts, ['token' => $found[2][0], 'value' => $value, 'offset' => $restOffset + $found[2][1], 'currency' => $this->currencyOf($found[2][0], $found[3][0] ?? '')]);
             $rest = $found[1][0];
         }
 
@@ -142,16 +158,22 @@ class PdfLineParser
             $amounts = [$amounts[0]['currency'] === $booked ? $amounts[0] : $amounts[1]];
         }
 
-        $start = mb_strlen(substr($line, 0, $amounts[0]['offset']));
+        // The last of several amounts is the balance, unless the header has no column for it. Of the
+        // others the first that is not 0,00 counts: some banks print that in the empty column.
+        $hasBalance = count($amounts) === 3 || $markers === null || in_array('balance', array_column($markers, 'kind'), true);
+        $movements = count($amounts) > 1 && $hasBalance ? array_slice($amounts, 0, -1) : $amounts;
+        $movement = array_find($movements, fn (array $printed) => $printed['value'] !== '0.00') ?? $movements[0];
+
+        $start = mb_strlen(substr($line, 0, $movement['offset']));
 
         return [
             'dates' => array_filter([$matches[1][0], $matches[2][0]], fn (string $value) => $value !== ''),
             'description' => $description,
-            'token' => $amounts[0]['token'],
-            'currency' => $amounts[0]['currency'],
+            'token' => $movement['token'],
+            'value' => $movement['value'],
+            'currency' => $movement['currency'],
             'start' => $start,
-            'end' => $start + mb_strlen($amounts[0]['token']),
-            'line' => trim((string) preg_replace('/\s+/u', ' ', $line)),
+            'end' => $start + mb_strlen($movement['token']),
             'markers' => $markers,
         ];
     }
@@ -222,9 +244,9 @@ class PdfLineParser
      */
     private function signedAmount(array $row): array
     {
-        $value = Normalizer::amount($row['token']);
+        $value = $row['value'];
 
-        if ($value === null || (float) $value === 0.0 || $this->hasOwnSign(Normalizer::unifyMinus($row['token']))) {
+        if ($value === null || $value === '0.00' || $this->hasOwnSign(Normalizer::unifyMinus($row['token']))) {
             return [$value, false];
         }
 

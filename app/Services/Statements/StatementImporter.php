@@ -34,6 +34,9 @@ class StatementImporter
     /** The most lines one request turns into transactions or links, so a big statement cannot time out and roll everything back. */
     public const MAX_LINES_PER_IMPORT = 500;
 
+    /**
+     * Create a new statement importer instance.
+     */
     public function __construct(
         private readonly StatementMatcher $matcher,
         private readonly TransactionService $transactionService,
@@ -41,6 +44,8 @@ class StatementImporter
     ) {}
 
     /**
+     * Import the chosen lines into the account, up to the cap per request.
+     *
      * @param  array<int, array{description?: string|null, category_id?: int|null, force?: bool}>  $choices  per line id: the description and category the owner chose, and `force` to import a line that may already be in the app
      * @param  bool  $allUnmatched  also import the unmatched lines of the statement that have no choice (the category then comes from the owner's history), up to the cap per request
      * @return ImportResult
@@ -61,8 +66,7 @@ class StatementImporter
                 ->lockForUpdate()
                 ->get();
 
-            $matches = $this->matcher->matchesFor($statement, $account->id);
-            $lookAlikes = $this->matcher->candidates($statement, $allUnmatched ? null : $lines->pluck('id')->map(fn ($id) => (int) $id)->values()->all(), $account->id);
+            ['matches' => $matches, 'candidates' => $lookAlikes] = $this->matcher->lookUp($statement, $account->id);
 
             $categoryTypes = $user->categories()->get(['id', 'type'])
                 ->mapWithKeys(fn (Category $category) => [$category->id => $category->type->value])
@@ -88,6 +92,13 @@ class StatementImporter
                     continue;
                 }
 
+                // Before looking for it in the app: with the wrong sign it would be linked to the wrong transaction.
+                if ($line->sign_uncertain) {
+                    $result['refused'][] = ['line_id' => $line->id, 'reason' => 'The sign of this line is uncertain (money in or out): flip it, or confirm it is right, before importing.'];
+
+                    continue;
+                }
+
                 if (isset($matches[$line->id]) && ! ($choices[$line->id]['force'] ?? false)) {
                     if ($this->claim($line, StatementLineStatus::Matched, $matches[$line->id])) {
                         $result['already_in_app']++;
@@ -101,7 +112,7 @@ class StatementImporter
                 $type = $this->typeFor($line);
                 $choice = $choices[$line->id] ?? [];
 
-                // Several transactions of the app fit this line: creating another could duplicate one of them.
+                // Transactions of the app fit this line or nearly do: creating another could duplicate one of them.
                 $lookAlike = count($lookAlikes[$line->id] ?? []);
 
                 if ($lookAlike > 0 && ! ($choice['force'] ?? false)) {
@@ -178,6 +189,8 @@ class StatementImporter
     }
 
     /**
+     * A lookup of the category the owner's history points to for a line, which remembers its answers.
+     *
      * @return Closure(StatementLine): (int|null)
      */
     private function categorySuggester(User $user): Closure
@@ -222,10 +235,6 @@ class StatementImporter
      */
     private function refusal(StatementLine $line, Account $account, TransactionType $type, ?int $categoryId, array $categoryTypes): ?string
     {
-        if ($line->sign_uncertain) {
-            return 'The sign of this line is uncertain (money in or out): flip it, or confirm it is right, before importing.';
-        }
-
         if ($line->currency !== null && strtoupper($line->currency) !== strtoupper($account->currency)) {
             return "The line is in {$line->currency} but the account is in {$account->currency}; nothing is converted.";
         }
@@ -246,12 +255,10 @@ class StatementImporter
      */
     private function typeFor(StatementLine $line): ?TransactionType
     {
-        $amount = (string) $line->amount;
-
-        if ((float) $amount === 0.0) {
-            return null;
-        }
-
-        return str_starts_with($amount, '-') ? TransactionType::Expense : TransactionType::Income;
+        return match (Normalizer::cents($line->amount) <=> 0) {
+            -1 => TransactionType::Expense,
+            1 => TransactionType::Income,
+            default => null,
+        };
     }
 }

@@ -6,6 +6,7 @@ use App\Models\Statement;
 use App\Models\StatementLine;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Facades\DB;
 use Throwable;
 
@@ -30,6 +31,9 @@ class StatementSearch
 
     private const SNIPPET_LENGTH = 240;
 
+    /**
+     * Create a new statement search instance.
+     */
     public function __construct(private readonly StatementSearchIndex $index) {}
 
     /**
@@ -49,15 +53,13 @@ class StatementSearch
     }
 
     /**
+     * The statements matching the filters, newest first, each with an excerpt and its first matching lines.
+     *
      * @param  Filters  $filters
      * @return array{results: list<array<string, mixed>>, truncated: bool}
      */
     public function search(User $user, array $filters): array
     {
-        if (! $this->hasCriteria($filters)) {
-            return ['results' => [], 'truncated' => false];
-        }
-
         $terms = self::terms((string) ($filters['q'] ?? ''));
         $hasAmount = is_numeric($filters['amount_min'] ?? null) || is_numeric($filters['amount_max'] ?? null);
 
@@ -74,7 +76,7 @@ class StatementSearch
             $matches = $this->matchingIds($user, $terms);
             $textIds = $matches['statements'];
             $lineIds = $matches['lines'];
-            $capped = count($textIds) >= StatementSearchIndex::MAX_IDS || count($lineIds) >= StatementSearchIndex::MAX_IDS;
+            $capped = count($textIds) + count($lineIds) >= StatementSearchIndex::MAX_IDS;
         }
 
         $counts = ($terms !== [] || $hasAmount) ? $this->lineCounts($user, $filters, $lineIds) : [];
@@ -94,6 +96,11 @@ class StatementSearch
 
         $statements = $query
             ->with('account:id,name,currency')
+            ->when($counts !== [], fn (Builder $query) => $query->with(['lines' => fn (HasMany $lines) => $this
+                ->filterLines($lines, $filters, $lineIds)
+                ->orderByDesc('posted_on')
+                ->orderBy('id')
+                ->limit(self::MAX_LINES_PER_STATEMENT)]))
             ->orderByDesc('period_end')
             ->orderByDesc('id')
             ->limit(self::MAX_STATEMENTS + 1)
@@ -104,8 +111,6 @@ class StatementSearch
         $results = [];
 
         foreach ($statements->take(self::MAX_STATEMENTS) as $statement) {
-            $lines = isset($counts[$statement->id]) ? $this->topLines($user, $filters, $lineIds, $statement->id) : [];
-
             $results[] = [
                 'id' => $statement->id,
                 'original_filename' => $statement->original_filename,
@@ -116,14 +121,14 @@ class StatementSearch
                 'period_end' => $statement->period_end?->toDateString(),
                 'snippet' => isset($textMatched[$statement->id]) ? $this->snippetFor($statement, $terms) : null,
                 'lines_total' => $counts[$statement->id] ?? 0,
-                'lines' => array_map(fn (StatementLine $line) => [
+                'lines' => $counts === [] ? [] : $statement->lines->map(fn (StatementLine $line) => [
                     'id' => $line->id,
                     'posted_on' => $line->posted_on->toDateString(),
                     'amount' => $line->amount,
                     'currency' => $line->currency ?? $statement->account?->currency,
                     'description' => self::highlight($line->description, $terms),
                     'match_status' => $line->match_status->value,
-                ], $lines),
+                ])->all(),
             ];
         }
 
@@ -170,33 +175,8 @@ class StatementSearch
     }
 
     /**
-     * A short highlighted excerpt of the text around the first matching term.
+     * The user's statements narrowed by account, institution and period.
      *
-     * @param  list<string>  $terms
-     * @return list<Segment>
-     */
-    public static function snippet(string $text, array $terms, int $radius = 70): array
-    {
-        $text = trim((string) preg_replace('/\s+/u', ' ', $text));
-        $position = null;
-        $length = 0;
-
-        foreach ($terms as $term) {
-            $found = mb_stripos($text, $term);
-
-            if ($found !== false && ($position === null || $found < $position)) {
-                $position = $found;
-                $length = mb_strlen($term);
-            }
-        }
-
-        $start = max(0, ($position ?? 0) - $radius);
-        $excerpt = mb_substr($text, $start, $radius * 2 + $length);
-
-        return self::highlight(($start > 0 ? '…' : '').$excerpt.($start + mb_strlen($excerpt) < mb_strlen($text) ? '…' : ''), $terms);
-    }
-
-    /**
      * @param  Filters  $filters
      * @return Builder<Statement>
      */
@@ -205,10 +185,7 @@ class StatementSearch
         $institution = $filters['institution'] ?? null;
 
         return Statement::query()
-            ->select([
-                'id', 'user_id', 'account_id', 'institution', 'account_label', 'period_start', 'period_end',
-                'original_filename', 'mime_type', 'size', 'parser', 'parsed_at', 'created_at', 'updated_at',
-            ])
+            ->select(['id', 'account_id', 'institution', 'account_label', 'period_start', 'period_end', 'original_filename'])
             ->where('user_id', $user->id)
             ->when(filled($filters['account_id'] ?? null), fn (Builder $query) => $query->where('account_id', (int) $filters['account_id']))
             ->when(is_string($institution) && $institution !== '', fn (Builder $query) => $query->whereRaw("institution like ? escape '\\'", ['%'.self::escapeLike((string) $institution).'%']))
@@ -231,7 +208,9 @@ class StatementSearch
 
         $counts = [];
 
-        $rows = $this->lineQuery($user, $filters, $lineIds)
+        $lines = StatementLine::query()->whereIn('statement_id', $this->statementQuery($user, $filters)->select('id'));
+
+        $rows = $this->filterLines($lines, $filters, $lineIds)
             ->selectRaw('statement_id, count(*) as total')
             ->groupBy('statement_id')
             ->toBase()
@@ -245,36 +224,18 @@ class StatementSearch
     }
 
     /**
-     * The newest few matching lines of one statement.
+     * Only the lines matching the search words (when given), the amount and the date range.
      *
+     * @template TQuery of Builder<StatementLine>|HasMany<StatementLine, Statement>
+     *
+     * @param  TQuery  $lines
      * @param  Filters  $filters
      * @param  list<int>|null  $lineIds
-     * @return list<StatementLine>
+     * @return TQuery
      */
-    private function topLines(User $user, array $filters, ?array $lineIds, int $statementId): array
+    private function filterLines(Builder|HasMany $lines, array $filters, ?array $lineIds): Builder|HasMany
     {
-        return $this->lineQuery($user, $filters, $lineIds)
-            ->where('statement_id', $statementId)
-            ->orderByDesc('posted_on')
-            ->orderBy('id')
-            ->limit(self::MAX_LINES_PER_STATEMENT)
-            ->get()
-            ->values()
-            ->all();
-    }
-
-    /**
-     * The lines matching the search words (when given), the amount and the date range.
-     *
-     * @param  Filters  $filters
-     * @param  list<int>|null  $lineIds
-     * @return Builder<StatementLine>
-     */
-    private function lineQuery(User $user, array $filters, ?array $lineIds): Builder
-    {
-        return StatementLine::query()
-            ->where('user_id', $user->id)
-            ->whereIn('statement_id', $this->statementQuery($user, $filters)->select('id'))
+        return $lines
             ->when($lineIds !== null, fn (Builder $query) => $query->whereIn('id', $lineIds ?? []))
             ->when(is_numeric($filters['amount_min'] ?? null), fn (Builder $query) => $query->whereRaw('abs(amount) >= cast(? as real)', [(float) $filters['amount_min']]))
             ->when(is_numeric($filters['amount_max'] ?? null), fn (Builder $query) => $query->whereRaw('abs(amount) <= cast(? as real)', [(float) $filters['amount_max']]))
@@ -315,6 +276,8 @@ class StatementSearch
     }
 
     /**
+     * The excerpt of the statement's text around the first hit, from FTS5 when it can.
+     *
      * @param  list<string>  $terms
      * @return list<Segment>
      */
@@ -371,6 +334,9 @@ class StatementSearch
         return self::highlight(($start > 1 ? '…' : '').$excerpt.(mb_strlen($excerpt) >= self::SNIPPET_LENGTH - 10 ? '…' : ''), $terms);
     }
 
+    /**
+     * The text with the LIKE wildcards in it taken literally.
+     */
     private static function escapeLike(string $value): string
     {
         return str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $value);

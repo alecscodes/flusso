@@ -8,7 +8,6 @@ use Laravel\Ai\Contracts\Agent;
 use Laravel\Ai\Contracts\HasProviderOptions;
 use Laravel\Ai\Contracts\HasStructuredOutput;
 use Laravel\Ai\Promptable;
-use Stringable;
 
 /**
  * Reads the transactions out of a piece of bank statement text. Only a fallback
@@ -22,7 +21,7 @@ class StatementLinesAgent implements Agent, HasProviderOptions, HasStructuredOut
     /**
      * Get the instructions that the agent should follow.
      */
-    public function instructions(): Stringable|string
+    public function instructions(): string
     {
         return 'You read bank statement text and list the transactions in it. '
             .'Return one entry per transaction row: the booking date as YYYY-MM-DD, the description exactly as printed, '

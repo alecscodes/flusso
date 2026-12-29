@@ -11,6 +11,9 @@ class StatementParser
 {
     public const MAX_LINES = 20000;
 
+    /**
+     * Create a new statement parser instance.
+     */
     public function __construct(
         private readonly RevolutCsvParser $revolut,
         private readonly GenericCsvParser $genericCsv,
@@ -23,21 +26,18 @@ class StatementParser
      */
     public function parse(string $text, bool $isCsv): ParseResult
     {
-        $attempts = $isCsv
-            ? [fn () => $this->revolut->parse($text), fn () => $this->genericCsv->parse($text)]
-            : [fn () => $this->pdf->parse($text)];
+        $result = $isCsv
+            ? $this->revolut->parse($text) ?? $this->genericCsv->parse($text)
+            : $this->pdf->parse($text);
 
-        foreach ($attempts as $attempt) {
-            $result = $attempt();
-
-            if ($result !== null && $result->lines !== []) {
-                return $this->capped($result);
-            }
-        }
-
-        return new ParseResult([], 'none');
+        return $result === null || $result->lines === []
+            ? new ParseResult([], 'none', skippedRows: $result->skippedRows ?? 0)
+            : $this->capped($result);
     }
 
+    /**
+     * Whether the model may be asked to read what the deterministic parsers cannot.
+     */
     public function canUseAi(): bool
     {
         return $this->ai->isAvailable();
@@ -53,12 +53,15 @@ class StatementParser
         return $result !== null ? $this->capped($result) : null;
     }
 
+    /**
+     * The result with at most the lines a statement may have, flagged when some were cut.
+     */
     private function capped(ParseResult $result): ParseResult
     {
         if (count($result->lines) <= self::MAX_LINES) {
             return $result;
         }
 
-        return new ParseResult(array_slice($result->lines, 0, self::MAX_LINES), $result->parser, $result->institution, true, $result->dateOrderAssumed, $result->partial);
+        return new ParseResult(array_slice($result->lines, 0, self::MAX_LINES), $result->parser, $result->institution, true, $result->dateOrderAssumed, $result->partial, $result->skippedRows);
     }
 }

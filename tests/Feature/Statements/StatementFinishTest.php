@@ -23,23 +23,13 @@ use App\Services\Statements\StatementService;
 use Illuminate\Bus\UniqueLock;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Mockery\MockInterface;
 
 use function Pest\Laravel\actingAs;
 
-function statementsFinishPdfUpload(User $user, ?string $text, string $name = 'finish.pdf'): void
-{
-    statementsFakePdfText($text);
-
-    actingAs($user)->post(route('statements.store'), [
-        'files' => [UploadedFile::fake()->createWithContent($name, '%PDF-1.4 '.$name.uniqid())],
-    ])->assertSessionHasNoErrors();
-}
-
-function statementsFinishUsText(): string
+function statementUsText(): string
 {
     return implode("\n", [
         'Date        Description                              Amount       Balance',
@@ -48,7 +38,7 @@ function statementsFinishUsText(): string
     ]);
 }
 
-function statementsFinishItalianText(): string
+function statementItalianText(): string
 {
     return implode("\n", [
         'Data       Valuta     Descrizione                           Importo      Saldo',
@@ -57,7 +47,7 @@ function statementsFinishItalianText(): string
     ]);
 }
 
-function statementsFinishAmbiguousText(): string
+function statementAmbiguousText(): string
 {
     return implode("\n", [
         '03/04/2024 03/04/2024 PAGAMENTO POS FARMACIA                -23,40',
@@ -65,7 +55,7 @@ function statementsFinishAmbiguousText(): string
     ]);
 }
 
-function statementsFinishColumnsText(): string
+function statementColumnsText(): string
 {
     return implode("\n", [
         'Data       Valuta     Descrizione                           Dare         Avere        Saldo',
@@ -76,7 +66,7 @@ function statementsFinishColumnsText(): string
     ]);
 }
 
-function statementsFinishAmountColumnText(): string
+function statementAmountColumnText(): string
 {
     return implode("\n", [
         'Data       Descrizione                      Importo',
@@ -90,59 +80,29 @@ function statementsFinishAmountColumnText(): string
 /**
  * @return array{0: User, 1: Account, 2: Statement}
  */
-function statementsFinishUnsignedStatement(): array
+function statementUnsignedStatement(): array
 {
     $user = User::factory()->create();
     $account = Account::factory()->create(['user_id' => $user->id, 'currency' => 'EUR', 'balance' => 1000]);
 
-    statementsFinishPdfUpload($user, statementsFinishAmountColumnText());
+    statementUploadPdf($user, statementAmountColumnText());
 
     return [$user, $account, $user->statements()->firstOrFail()];
-}
-
-/**
- * @return array{0: User, 1: Statement}
- */
-function statementsFinishPendingStatement(): array
-{
-    Queue::fake();
-    statementsEnableAi();
-
-    $user = User::factory()->create();
-    statementsFinishPdfUpload($user, statementsProseText());
-
-    return [$user, $user->statements()->firstOrFail()];
-}
-
-/**
- * @param  array<string, mixed>  $attributes
- */
-function statementsFinishLine(Statement $statement, float $amount, array $attributes = []): StatementLine
-{
-    return StatementLine::factory()->create([
-        'statement_id' => $statement->id,
-        'user_id' => $statement->user_id,
-        'posted_on' => '2024-03-10',
-        'amount' => $amount,
-        'currency' => 'EUR',
-        'description' => 'Coffee beans',
-        ...$attributes,
-    ]);
 }
 
 beforeEach(fn () => Storage::fake('local'));
 
 test('the text kept per statement is capped and flagged', function () {
     $user = User::factory()->create();
-    $text = str_repeat('ab ', intdiv(StatementService::MAX_TEXT_CHARACTERS, 3) + 1);
+    $text = str_repeat('ab ', intdiv(StatementService::MAX_TEXT_BYTES, 3) + 1);
 
-    expect(strlen($text))->toBeGreaterThan(StatementService::MAX_TEXT_CHARACTERS);
+    expect(strlen($text))->toBeGreaterThan(StatementService::MAX_TEXT_BYTES);
 
-    statementsFinishPdfUpload($user, $text);
+    statementUploadPdf($user, $text);
 
     $statement = $user->statements()->firstOrFail();
 
-    expect(strlen((string) $statement->extracted_text))->toBe(StatementService::MAX_TEXT_CHARACTERS)
+    expect(strlen((string) $statement->extracted_text))->toBe(StatementService::MAX_TEXT_BYTES)
         ->and($statement->text_truncated)->toBeTrue();
 
     actingAs($user)->get(route('statements.show', $statement))
@@ -152,7 +112,7 @@ test('the text kept per statement is capped and flagged', function () {
 test('a text within the cap is stored whole', function () {
     $user = User::factory()->create();
 
-    statementsFinishPdfUpload($user, str_repeat('ab ', 100));
+    statementUploadPdf($user, str_repeat('ab ', 100));
 
     $statement = $user->statements()->firstOrFail();
 
@@ -161,8 +121,8 @@ test('a text within the cap is stored whole', function () {
 });
 
 test('US dates are read month-first and Italian dates day-first, from the whole statement', function () {
-    $us = app(PdfLineParser::class)->parse(statementsFinishUsText());
-    $italian = app(PdfLineParser::class)->parse(statementsFinishItalianText());
+    $us = app(PdfLineParser::class)->parse(statementUsText());
+    $italian = app(PdfLineParser::class)->parse(statementItalianText());
 
     expect($us->dateOrderAssumed)->toBeFalse()
         ->and(array_map(fn ($line) => [$line->date, $line->amount], $us->lines))->toBe([
@@ -179,7 +139,7 @@ test('US dates are read month-first and Italian dates day-first, from the whole 
 test('dates that cannot tell their order default to day-first and are flagged on the statement', function () {
     $user = User::factory()->create();
 
-    statementsFinishPdfUpload($user, statementsFinishAmbiguousText());
+    statementUploadPdf($user, statementAmbiguousText());
 
     $statement = $user->statements()->firstOrFail();
 
@@ -193,13 +153,13 @@ test('dates that cannot tell their order default to day-first and are flagged on
 test('a statement whose dates prove their order is not flagged', function () {
     $user = User::factory()->create();
 
-    statementsFinishPdfUpload($user, statementsFinishUsText());
+    statementUploadPdf($user, statementUsText());
 
     expect($user->statements()->firstOrFail()->date_order_assumed)->toBeFalse();
 });
 
 test('an unsigned amount takes its sign from the debit or credit column it sits in', function () {
-    $lines = app(PdfLineParser::class)->parse(statementsFinishColumnsText())->lines;
+    $lines = app(PdfLineParser::class)->parse(statementColumnsText())->lines;
 
     expect(array_map(fn ($line) => [$line->description, $line->amount, $line->signUncertain], $lines))->toBe([
         ['PAGAMENTO POS SUPERMERCATO ROSSI', '-45.30', false],
@@ -226,7 +186,7 @@ test('debit and credit columns are found in English and Romanian headers, aligne
 });
 
 test('without debit and credit columns an amount with no sign of its own is flagged, one with a sign is not', function () {
-    $lines = app(PdfLineParser::class)->parse(statementsFinishAmountColumnText())->lines;
+    $lines = app(PdfLineParser::class)->parse(statementAmountColumnText())->lines;
 
     expect(array_map(fn ($line) => [$line->amount, $line->signUncertain], $lines))->toBe([
         ['45.30', true],
@@ -239,7 +199,7 @@ test('without debit and credit columns an amount with no sign of its own is flag
 test('the show page lists the lines whose sign is uncertain', function () {
     $user = User::factory()->create();
 
-    statementsFinishPdfUpload($user, statementsFinishColumnsText());
+    statementUploadPdf($user, statementColumnsText());
 
     $statement = $user->statements()->firstOrFail();
 
@@ -253,7 +213,7 @@ test('the show page lists the lines whose sign is uncertain', function () {
 
 test('the owner can flip the sign of a line, which clears the doubt and keeps the search index in step', function () {
     $user = User::factory()->create();
-    $statement = statementsArchive($user, 'Coffee beans invoice', [['2024-03-10', 'Coffee beans', 9.99]]);
+    $statement = statementArchive($user, 'Coffee beans invoice', [['2024-03-10', 'Coffee beans', 9.99]]);
     $line = $statement->lines()->firstOrFail();
     $line->update(['sign_uncertain' => true]);
 
@@ -275,7 +235,7 @@ test('the owner can flip the sign of a line, which clears the doubt and keeps th
 test('only lines that are not imported or ignored, and not zero, can change sign', function (StatementLineStatus $status, float $amount, bool $flips) {
     $user = User::factory()->create();
     $statement = Statement::factory()->create(['user_id' => $user->id]);
-    $line = statementsFinishLine($statement, $amount, ['match_status' => $status]);
+    $line = statementLine($statement, $amount, ['match_status' => $status]);
 
     actingAs($user)->post(route('statements.flip-line-sign', [$statement, $line]))->assertRedirect();
 
@@ -292,7 +252,7 @@ test('another user cannot flip a line, and a line of another statement is not fo
     $user = User::factory()->create();
     $statement = Statement::factory()->create(['user_id' => $user->id]);
     $other = Statement::factory()->create(['user_id' => $user->id]);
-    $line = statementsFinishLine($statement, 5);
+    $line = statementLine($statement, 5);
 
     actingAs(User::factory()->create())->post(route('statements.flip-line-sign', [$statement, $line]))->assertForbidden();
     actingAs($user)->post(route('statements.flip-line-sign', [$other, $line]))->assertNotFound();
@@ -302,7 +262,7 @@ test('another user cannot flip a line, and a line of another statement is not fo
 
 test('guests cannot flip a line', function () {
     $statement = Statement::factory()->create();
-    $line = statementsFinishLine($statement, 5);
+    $line = statementLine($statement, 5);
 
     $this->post(route('statements.flip-line-sign', [$statement, $line]))->assertRedirect(route('login'));
 });
@@ -311,7 +271,7 @@ test('flipping a matched line works its match out again', function () {
     $user = User::factory()->create();
     $account = Account::factory()->create(['user_id' => $user->id, 'currency' => 'EUR', 'balance' => 1000]);
     $statement = Statement::factory()->create(['user_id' => $user->id, 'account_id' => $account->id]);
-    $line = statementsFinishLine($statement, 20, ['match_status' => StatementLineStatus::Matched]);
+    $line = statementLine($statement, 20, ['match_status' => StatementLineStatus::Matched]);
 
     actingAs($user)->post(route('statements.flip-line-sign', [$statement, $line]))->assertRedirect();
 
@@ -320,7 +280,7 @@ test('flipping a matched line works its match out again', function () {
 });
 
 test('when the parsers find nothing and AI is on, the statement is kept and the AI read is queued', function () {
-    [$user, $statement] = statementsFinishPendingStatement();
+    [$user, $statement] = statementWaitingForAi();
 
     expect($statement->parse_status)->toBe(StatementParseStatus::PendingAi)
         ->and($statement->parser)->toBe('none')
@@ -342,12 +302,12 @@ test('nothing is queued when AI is off or the deterministic parsers read the lin
     Queue::fake();
 
     if ($aiOn) {
-        statementsEnableAi();
+        statementEnableAi();
     }
 
     $user = User::factory()->create();
 
-    statementsFinishPdfUpload($user, $text === 'prose' ? statementsProseText() : statementsFinishUsText());
+    statementUploadPdf($user, $text === 'prose' ? statementProseText() : statementUsText());
 
     Queue::assertNothingPushed();
 
@@ -359,7 +319,7 @@ test('nothing is queued when AI is off or the deterministic parsers read the lin
 ]);
 
 test('the queued job reads the text with the model and replaces the lines', function () {
-    [, $statement] = statementsFinishPendingStatement();
+    [, $statement] = statementWaitingForAi();
 
     StatementLinesAgent::fake([[
         'lines' => [
@@ -381,7 +341,7 @@ test('the queued job reads the text with the model and replaces the lines', func
 });
 
 test('a model that reads nothing leaves the statement marked as not read by the AI', function () {
-    [, $statement] = statementsFinishPendingStatement();
+    [, $statement] = statementWaitingForAi();
 
     StatementLinesAgent::fake([['lines' => []]]);
 
@@ -393,7 +353,7 @@ test('a model that reads nothing leaves the statement marked as not read by the 
 });
 
 test('a failed job shows as failed, but never overwrites a statement that was read', function () {
-    [, $pending] = statementsFinishPendingStatement();
+    [, $pending] = statementWaitingForAi();
     $done = Statement::factory()->create(['parse_status' => StatementParseStatus::Done]);
 
     (new ParseStatementWithAi($pending->id))->failed(new RuntimeException('boom'));
@@ -423,7 +383,7 @@ test('the job is one try, ten minutes, and unique per statement', function () {
 });
 
 test('a statement waiting for the AI can be read again without a second job, and its lines imported', function () {
-    [$user, $statement] = statementsFinishPendingStatement();
+    [$user, $statement] = statementWaitingForAi();
 
     actingAs($user)->post(route('statements.reparse', $statement))->assertSessionHasNoErrors();
 
@@ -433,7 +393,7 @@ test('a statement waiting for the AI can be read again without a second job, and
     expect($statement->refresh()->parse_status)->toBe(StatementParseStatus::PendingAi);
 
     $account = Account::factory()->create(['user_id' => $user->id, 'currency' => 'EUR', 'balance' => 1000]);
-    $line = statementsFinishLine($statement, -9.5);
+    $line = statementLine($statement, -9.5);
 
     actingAs($user)->post(route('statements.import-lines', $statement), [
         'account_id' => $account->id,
@@ -444,7 +404,7 @@ test('a statement waiting for the AI can be read again without a second job, and
 });
 
 test('reading again after a failed AI read tries the model once more', function () {
-    [$user, $statement] = statementsFinishPendingStatement();
+    [$user, $statement] = statementWaitingForAi();
     $statement->update(['parse_status' => StatementParseStatus::AiFailed]);
 
     // A failed job releases its unique lock; the fake queue never ran it, so release it here
@@ -459,7 +419,7 @@ test('reading again after a failed AI read tries the model once more', function 
 });
 
 test('unsigned lines are not imported until the signs are confirmed, then they are income', function () {
-    [$user, $account, $statement] = statementsFinishUnsignedStatement();
+    [$user, $account, $statement] = statementUnsignedStatement();
 
     expect($statement->lines()->where('sign_uncertain', true)->count())->toBe(2);
 
@@ -481,7 +441,7 @@ test('unsigned lines are not imported until the signs are confirmed, then they a
 });
 
 test('flipping all uncertain signs makes them expenses and leaves the signed lines alone', function () {
-    [$user, $account, $statement] = statementsFinishUnsignedStatement();
+    [$user, $account, $statement] = statementUnsignedStatement();
 
     actingAs($user)->post(route('statements.flip-all-signs', $statement))->assertRedirect();
 
@@ -494,7 +454,7 @@ test('flipping all uncertain signs makes them expenses and leaves the signed lin
 });
 
 test('the sign actions of a whole statement belong to its owner and skip decided lines', function () {
-    [$user, , $statement] = statementsFinishUnsignedStatement();
+    [$user, , $statement] = statementUnsignedStatement();
 
     actingAs(User::factory()->create())->post(route('statements.confirm-all-signs', $statement))->assertForbidden();
     actingAs(User::factory()->create())->post(route('statements.flip-all-signs', $statement))->assertForbidden();
@@ -509,7 +469,7 @@ test('the sign actions of a whole statement belong to its owner and skip decided
 });
 
 test('reading again is refused once a sign was checked, and nothing is lost', function () {
-    [$user, , $statement] = statementsFinishUnsignedStatement();
+    [$user, , $statement] = statementUnsignedStatement();
 
     actingAs($user)->post(route('statements.flip-all-signs', $statement));
     actingAs($user)->get(route('statements.show', $statement))->assertInertia(fn ($page) => $page->where('statement.can_reparse', false));
@@ -520,7 +480,7 @@ test('reading again is refused once a sign was checked, and nothing is lost', fu
 });
 
 test('a decided line that appears while the file is read again stops the replacement', function () {
-    [, , $statement] = statementsFinishUnsignedStatement();
+    [, , $statement] = statementUnsignedStatement();
     $statement->lines()->firstOrFail()->update(['match_status' => StatementLineStatus::Imported]);
 
     expect(app(StatementService::class)->process($statement))->toBe(StatementReadOutcome::Refused)
@@ -529,18 +489,18 @@ test('a decided line that appears while the file is read again stops the replace
 });
 
 test('money in does not match an expense of the same size, nor money out an income', function () {
-    [, $account, $statement] = statementsMatchSetup();
-    $refund = statementsLine($statement, '2024-03-10', 10.00, 'Refund');
-    statementsTransaction($account, '2024-03-10', 10.00);
+    [, $account, $statement] = statementSetup();
+    $refund = statementLine($statement, 10.00, ['posted_on' => '2024-03-10', 'description' => 'Refund']);
+    statementTransaction($account, '2024-03-10', 10.00);
 
-    expect(app(StatementMatcher::class)->match($statement))->toBe(['matched' => 0, 'unmatched' => 1])
+    expect(statementMatch($statement))->toBe(['matched' => 0, 'unmatched' => 1])
         ->and($refund->fresh()->match_status)->toBe(StatementLineStatus::Unmatched)
-        ->and(app(StatementMatcher::class)->candidates($statement))->toBe([]);
+        ->and(app(StatementMatcher::class)->lookUp($statement, $statement->account_id)['candidates'])->toBe([]);
 
-    $payment = statementsLine($statement, '2024-03-20', -25.00);
-    statementsTransaction($account, '2024-03-20', 25.00, ['type' => 'income']);
+    $payment = statementLine($statement, -25.00, ['posted_on' => '2024-03-20']);
+    statementTransaction($account, '2024-03-20', 25.00, ['type' => 'income']);
 
-    expect(app(StatementMatcher::class)->match($statement))->toBe(['matched' => 0, 'unmatched' => 2])
+    expect(statementMatch($statement))->toBe(['matched' => 0, 'unmatched' => 2])
         ->and($payment->fresh()->matched_transaction_id)->toBeNull();
 });
 
@@ -554,45 +514,44 @@ test('a transfer matches money out on its source and money in on its destination
 
     $wrongOut = Statement::factory()->create(['user_id' => $user->id, 'account_id' => $from->id]);
     $wrongIn = Statement::factory()->create(['user_id' => $user->id, 'account_id' => $to->id]);
-    statementsLine($wrongOut, '2024-03-10', 100.00);
-    statementsLine($wrongIn, '2024-03-10', -100.00);
+    statementLine($wrongOut, 100.00, ['posted_on' => '2024-03-10']);
+    statementLine($wrongIn, -100.00, ['posted_on' => '2024-03-10']);
 
     $matcher = app(StatementMatcher::class);
 
-    expect($matcher->match($wrongOut))->toBe(['matched' => 0, 'unmatched' => 1])
-        ->and($matcher->match($wrongIn))->toBe(['matched' => 0, 'unmatched' => 1]);
+    expect(statementMatch($wrongOut))->toBe(['matched' => 0, 'unmatched' => 1])
+        ->and(statementMatch($wrongIn))->toBe(['matched' => 0, 'unmatched' => 1]);
 });
 
-test('matching skips a line that was imported or ignored since it was loaded', function () {
-    [, $account, $statement] = statementsMatchSetup();
-    $line = statementsLine($statement, '2024-03-10', -12.50);
-    statementsTransaction($account, '2024-03-10', 12.50);
+test('matching never touches a line that was imported or ignored', function (StatementLineStatus $status) {
+    [$user, $account, $statement] = statementSetup();
+    $line = statementLine($statement, -12.50, ['match_status' => $status]);
+    $transaction = statementTransaction($account, '2024-03-10', 12.50);
 
-    $listener = 'eloquent.retrieved: '.Transaction::class;
-    Event::listen($listener, fn () => StatementLine::query()->whereKey($line->id)->update(['match_status' => StatementLineStatus::Ignored->value]));
+    actingAs($user)->patch(route('statements.update', $statement), ['account_id' => $account->id, 'institution' => 'ING'])->assertSessionHasNoErrors();
 
-    try {
-        app(StatementMatcher::class)->match($statement);
-    } finally {
-        Event::forget($listener);
-    }
+    expect($line->refresh()->match_status)->toBe($status)
+        ->and($line->matched_transaction_id)->toBeNull();
 
-    expect($line->fresh()->match_status)->toBe(StatementLineStatus::Ignored)
-        ->and($line->fresh()->matched_transaction_id)->toBeNull();
-});
+    // The same line, still open, does match.
+    $line->update(['match_status' => StatementLineStatus::Unmatched]);
+    actingAs($user)->patch(route('statements.update', $statement), ['account_id' => $account->id]);
+
+    expect($line->refresh()->matched_transaction_id)->toBe($transaction->id);
+})->with([[StatementLineStatus::Imported], [StatementLineStatus::Ignored]]);
 
 test('candidates for the lines of a page are the same as for the whole statement', function () {
-    [, $account, $statement] = statementsMatchSetup();
-    $first = statementsLine($statement, '2024-03-10', -9.99, 'A');
-    $second = statementsLine($statement, '2024-03-12', -4.00, 'B');
-    statementsTransaction($account, '2024-03-10', 9.99);
-    statementsTransaction($account, '2024-03-10', 9.99);
-    statementsTransaction($account, '2024-03-12', 4.00);
-    statementsTransaction($account, '2024-03-12', 4.00);
+    [, $account, $statement] = statementSetup();
+    $first = statementLine($statement, -9.99, ['posted_on' => '2024-03-10', 'description' => 'A']);
+    $second = statementLine($statement, -4.00, ['posted_on' => '2024-03-12', 'description' => 'B']);
+    statementTransaction($account, '2024-03-10', 9.99);
+    statementTransaction($account, '2024-03-10', 9.99);
+    statementTransaction($account, '2024-03-12', 4.00);
+    statementTransaction($account, '2024-03-12', 4.00);
 
     $matcher = app(StatementMatcher::class);
-    $all = $matcher->candidates($statement);
-    $page = $matcher->candidates($statement, [$second->id]);
+    $all = $matcher->lookUp($statement, $statement->account_id)['candidates'];
+    $page = $matcher->lookUp($statement, $statement->account_id, [$second->id])['candidates'];
 
     $ids = fn (array $candidates) => array_map(fn (array $transactions) => collect($transactions)->pluck('id')->sort()->values()->all(), $candidates);
 
@@ -601,13 +560,13 @@ test('candidates for the lines of a page are the same as for the whole statement
 });
 
 test('when the model fails on a later chunk, the lines read so far are kept but marked as partial', function () {
-    statementsEnableAi();
+    statementEnableAi();
     Queue::fake();
 
     $user = User::factory()->create();
     $filler = implode("\n", array_map(fn (int $i) => "Nota informativa numero {$i} senza alcun importo da riportare qui", range(1, 200)));
 
-    statementsFinishPdfUpload($user, statementsProseText()."\n".$filler);
+    statementUploadPdf($user, statementProseText()."\n".$filler);
 
     $statement = $user->statements()->firstOrFail();
     $calls = 0;
@@ -630,12 +589,12 @@ test('when the model fails on a later chunk, the lines read so far are kept but 
 });
 
 test('an AI amount whose sign contradicts the text is flagged as uncertain', function () {
-    statementsEnableAi();
+    statementEnableAi();
     Queue::fake();
 
     $user = User::factory()->create();
 
-    statementsFinishPdfUpload($user, "Estratto conto\nPagamento carta presso FARMACIA CENTRALE del 4 marzo 2024 importo -23,40 euro\nAccredito del 9 marzo 2024 di 150,00 euro");
+    statementUploadPdf($user, "Estratto conto\nPagamento carta presso FARMACIA CENTRALE del 4 marzo 2024 importo -23,40 euro\nAccredito del 9 marzo 2024 di 150,00 euro");
 
     $statement = $user->statements()->firstOrFail();
 
@@ -651,7 +610,7 @@ test('an AI amount whose sign contradicts the text is flagged as uncertain', fun
     expect($statement->lines()->orderBy('posted_on')->get()->map(fn (StatementLine $line) => $line->sign_uncertain)->all())->toBe([true, false]);
 });
 
-dataset('statementsFinishMinuses', [
+dataset('statementMinuses', [
     'minus sign' => "\u{2212}",
     'en dash' => "\u{2013}",
     'em dash' => "\u{2014}",
@@ -667,15 +626,15 @@ test('every kind of minus sign makes an amount negative, in numbers, CSV and PDF
         ->and($csv->lines[0]->amount)->toBe('-3.50')
         ->and($pdf->lines[0]->amount)->toBe('-45.30')
         ->and($pdf->lines[0]->signUncertain)->toBeFalse();
-})->with('statementsFinishMinuses');
+})->with('statementMinuses');
 
 test('an AI amount is checked against a minus sign of any kind in the text', function (string $minus) {
-    statementsEnableAi();
+    statementEnableAi();
     Queue::fake();
 
     $user = User::factory()->create();
 
-    statementsFinishPdfUpload($user, "Estratto conto\nPagamento carta presso FARMACIA CENTRALE del 4 marzo 2024 importo {$minus}23,40 euro");
+    statementUploadPdf($user, "Estratto conto\nPagamento carta presso FARMACIA CENTRALE del 4 marzo 2024 importo {$minus}23,40 euro");
 
     $statement = $user->statements()->firstOrFail();
 
@@ -684,7 +643,7 @@ test('an AI amount is checked against a minus sign of any kind in the text', fun
     (new ParseStatementWithAi($statement->id))->handle(app(StatementService::class));
 
     expect($statement->lines()->firstOrFail()->sign_uncertain)->toBeTrue();
-})->with('statementsFinishMinuses');
+})->with('statementMinuses');
 
 test('a CSV whose dates cannot tell their order is flagged like a PDF', function () {
     $user = User::factory()->create();
@@ -702,14 +661,14 @@ test('a CSV whose dates cannot tell their order is flagged like a PDF', function
 });
 
 test('a statement overlapping an imported one matches the same transactions and duplicates nothing', function () {
-    [$user, $account, $january] = statementImportSetup();
-    $line = statementImportLine($january, -20.00, ['posted_on' => '2024-01-10']);
+    [$user, $account, $january] = statementSetup();
+    $line = statementLine($january, -20.00, ['posted_on' => '2024-01-10']);
 
     actingAs($user)->post(route('statements.import-lines', $january), statementImportPayload([$line], ['account_id' => $account->id]));
 
     $quarter = Statement::factory()->create(['user_id' => $user->id, 'account_id' => $account->id]);
-    $again = statementImportLine($quarter, -20.00, ['posted_on' => '2024-01-10']);
-    statementImportLine($quarter, -30.00, ['posted_on' => '2024-02-05']);
+    $again = statementLine($quarter, -20.00, ['posted_on' => '2024-01-10']);
+    statementLine($quarter, -30.00, ['posted_on' => '2024-02-05']);
 
     app(StatementMatcher::class)->match($quarter);
 
@@ -721,25 +680,25 @@ test('a statement overlapping an imported one matches the same transactions and 
     expect(Transaction::query()->count())->toBe(2);
 });
 
-dataset('statementsFinishBackends', ['fts' => [false], 'like' => [true]]);
+dataset('statementSearchBackends', ['fts' => [false], 'like' => [true]]);
 
 test('two identical lines against two identical transactions stay ambiguous and are never linked to one transaction', function () {
-    [, $account, $statement] = statementsMatchSetup();
-    $first = statementsLine($statement, '2024-03-10', -5.00);
-    $second = statementsLine($statement, '2024-03-10', -5.00);
-    statementsTransaction($account, '2024-03-10', 5.00);
-    statementsTransaction($account, '2024-03-10', 5.00);
+    [, $account, $statement] = statementSetup();
+    $first = statementLine($statement, -5.00, ['posted_on' => '2024-03-10']);
+    $second = statementLine($statement, -5.00, ['posted_on' => '2024-03-10']);
+    statementTransaction($account, '2024-03-10', 5.00);
+    statementTransaction($account, '2024-03-10', 5.00);
 
-    expect(app(StatementMatcher::class)->match($statement))->toBe(['matched' => 0, 'unmatched' => 2])
+    expect(statementMatch($statement))->toBe(['matched' => 0, 'unmatched' => 2])
         ->and($first->fresh()->matched_transaction_id)->toBeNull()
         ->and($second->fresh()->matched_transaction_id)->toBeNull();
 });
 
 test('a line that several transactions fit is refused unless it is imported on its own with an explicit force', function () {
-    [$user, $account, $statement] = statementImportSetup();
-    statementImportTransaction($account, '2024-03-10', 9.99, ['description' => 'Lunch']);
-    statementImportTransaction($account, '2024-03-10', 9.99, ['description' => 'Book']);
-    $line = statementImportLine($statement, -9.99, ['posted_on' => '2024-03-10', 'description' => 'CARD']);
+    [$user, $account, $statement] = statementSetup();
+    statementTransaction($account, '2024-03-10', 9.99, ['description' => 'Lunch']);
+    statementTransaction($account, '2024-03-10', 9.99, ['description' => 'Book']);
+    $line = statementLine($statement, -9.99, ['posted_on' => '2024-03-10', 'description' => 'CARD']);
 
     actingAs($user)->post(route('statements.import-lines', $statement), ['account_id' => $account->id, 'import_all' => true, 'lines' => []]);
     actingAs($user)->post(route('statements.import-lines', $statement), statementImportPayload([$line]));
@@ -754,7 +713,7 @@ test('a line that several transactions fit is refused unless it is imported on i
 });
 
 test('refused lines never fill the cap of one import, so the rest is always reached', function () {
-    [$user, $account, $statement] = statementImportSetup();
+    [$user, $account, $statement] = statementSetup();
     $now = now();
 
     StatementLine::query()->insert(array_map(fn (int $i) => [
@@ -771,7 +730,7 @@ test('refused lines never fill the cap of one import, so the rest is always reac
 });
 
 test('one import takes at most the cap and the next one goes on from there', function () {
-    [$user, $account, $statement] = statementImportSetup();
+    [$user, $account, $statement] = statementSetup();
     $now = now();
     $cap = StatementImporter::MAX_LINES_PER_IMPORT;
 
@@ -788,25 +747,25 @@ test('one import takes at most the cap and the next one goes on from there', fun
 });
 
 test('a category is looked up once per description in one request', function () {
-    [$user, , $statement] = statementImportSetup();
+    [$user, , $statement] = statementSetup();
 
     $this->partialMock(CategorySuggestionService::class, fn (MockInterface $mock) => $mock->shouldReceive('fromHistory')->once()->andReturn(null));
 
     $lines = [
-        statementImportLine($statement, -1.00, ['description' => 'Lidl  Market']),
-        statementImportLine($statement, -2.00, ['description' => 'lidl market']),
-        statementImportLine($statement, -3.00, ['description' => 'LIDL MARKET ']),
+        statementLine($statement, -1.00, ['description' => 'Lidl  Market']),
+        statementLine($statement, -2.00, ['description' => 'lidl market']),
+        statementLine($statement, -3.00, ['description' => 'LIDL MARKET ']),
     ];
 
     expect(app(StatementImporter::class)->suggestCategories($user, $lines))->toBe([]);
 });
 
 test('lines are kept when a re-read finds nothing, and when the AI fails, but replaced when it reads more', function () {
-    statementsEnableAi();
+    statementEnableAi();
     Queue::fake();
 
     $user = User::factory()->create();
-    $statement = statementsStoredFor($user);
+    $statement = statementStoredFor($user);
     $service = app(StatementService::class);
 
     expect($service->process($statement))->toBe(StatementReadOutcome::Replaced)
@@ -835,7 +794,7 @@ test('lines are kept when a re-read finds nothing, and when the AI fails, but re
 
 test('lines are kept when AI is off and the re-read finds nothing', function () {
     $user = User::factory()->create();
-    $statement = statementsStoredFor($user);
+    $statement = statementStoredFor($user);
     $service = app(StatementService::class);
 
     $service->process($statement);
@@ -850,7 +809,7 @@ test('lines are kept when AI is off and the re-read finds nothing', function () 
 test('a file that fails while being read is still kept, marked as unreadable and can be read again', function () {
     app()->instance(PdfTextExtractor::class, new class extends PdfTextExtractor
     {
-        public function extract(string $path): ?string
+        public function extract(string $path, int $maxBytes): string
         {
             throw new RuntimeException('pdftotext crashed');
         }
@@ -869,7 +828,7 @@ test('a file that fails while being read is still kept, marked as unreadable and
     actingAs($user)->get(route('statements.show', $statement))
         ->assertInertia(fn ($page) => $page->where('statement.parse_status', 'failed'));
 
-    statementsFakePdfText(statementsFinishItalianText());
+    statementFakePdfText(statementItalianText());
     actingAs($user)->post(route('statements.reparse', $statement));
 
     expect($statement->refresh()->parse_status)->toBe(StatementParseStatus::Done)
@@ -887,29 +846,29 @@ test('at most five files are read in one upload', function () {
 
 test('a search excerpt is cut in the database around the first hit, with or without FTS5', function (bool $withoutFts) {
     if ($withoutFts) {
-        statementsWithoutFts();
+        statementWithoutFts();
     }
 
     $user = User::factory()->create();
     $text = str_repeat('lorem ipsum dolor ', 2000).' sanzione amministrativa '.str_repeat('amet consectetur ', 2000);
-    $statement = statementsArchive($user, $text);
+    $statement = statementArchive($user, $text);
 
-    $result = statementsSearchResults($user, ['q' => 'sanzione'])['results'][0];
+    $result = statementSearchResults($user, ['q' => 'sanzione'])['results'][0];
     $length = array_sum(array_map(fn (array $segment) => mb_strlen($segment['text']), $result['snippet']));
 
     expect($result['id'])->toBe($statement->id)
         ->and($length)->toBeLessThan(400)
         ->and(collect($result['snippet'])->contains(fn (array $segment) => $segment['hit'] && strtolower($segment['text']) === 'sanzione'))->toBeTrue();
-})->with('statementsFinishBackends');
+})->with('statementSearchBackends');
 
 test('line totals are counted in SQL, so no cap hides matches', function (bool $withoutFts) {
     if ($withoutFts) {
-        statementsWithoutFts();
+        statementWithoutFts();
     }
 
     $user = User::factory()->create();
-    $big = statementsArchive($user, 'Big file');
-    $small = statementsArchive($user, 'Small file', [['2024-03-01', 'Coffee bar', 3]]);
+    $big = statementArchive($user, 'Big file');
+    $small = statementArchive($user, 'Small file', [['2024-03-01', 'Coffee bar', 3]]);
     $now = now();
 
     StatementLine::query()->insert(array_map(fn (int $i) => [
@@ -918,9 +877,9 @@ test('line totals are counted in SQL, so no cap hides matches', function (bool $
     ], range(1, 1100)));
     app(StatementSearchIndex::class)->index($big);
 
-    $results = collect(statementsSearchResults($user, ['q' => 'coffee'])['results'])->keyBy('id');
+    $results = collect(statementSearchResults($user, ['q' => 'coffee'])['results'])->keyBy('id');
 
     expect($results[$big->id]['lines_total'])->toBe(1100)
         ->and($results[$big->id]['lines'])->toHaveCount(StatementSearch::MAX_LINES_PER_STATEMENT)
         ->and($results[$small->id]['lines_total'])->toBe(1);
-})->with('statementsFinishBackends');
+})->with('statementSearchBackends');
