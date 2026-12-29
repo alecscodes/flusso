@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Models\Account;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\DB;
 
 class VerifyBalances extends Command
 {
@@ -11,15 +12,19 @@ class VerifyBalances extends Command
 
     protected $description = 'Compare every account balance with the ledger (read-only); exits 1 on any mismatch';
 
+    /**
+     * Execute the console command.
+     */
     public function handle(): int
     {
-        $mismatches = Account::withTrashed()->get()
+        // In one transaction: a write between reading a balance and its ledger would look like a mismatch.
+        $mismatches = DB::transaction(fn () => Account::withTrashed()->get()
             ->map(fn (Account $account) => [
                 'id' => $account->id,
                 'name' => $account->name,
-                'stored' => number_format((float) $account->balance, 2, '.', ''),
+                'stored' => $account->balance,
                 'ledger' => $account->ledgerBalance(),
-            ])
+            ]))
             ->filter(fn (array $row) => $row['stored'] !== $row['ledger'])
             ->values();
 

@@ -17,18 +17,30 @@ use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 #[IsDestructive(false)]
 class CreateAccount extends FlussoTool
 {
+    /**
+     * Create a new create account instance.
+     */
     public function __construct(private AccountService $accounts) {}
 
+    /**
+     * Handle the tool request.
+     */
     public function handle(Request $request): Response
     {
         $input = $request->all();
-        $input['currency'] = strtoupper((string) ($input['currency'] ?? ''));
+
+        if (is_string($input['currency'] ?? null)) {
+            $input['currency'] = strtoupper($input['currency']);
+        }
 
         $data = Validator::validate($input, (new AccountStoreRequest)->rules());
 
-        return $this->json($this->account($this->accounts->createAccount($this->user($request), $data)));
+        return Response::json($this->account($this->accounts->createAccount($this->user($request), $data)));
     }
 
+    /**
+     * Get the tool's input schema.
+     */
     public function schema(JsonSchema $schema): array
     {
         return [

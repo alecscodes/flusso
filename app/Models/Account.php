@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\SettlementService;
 use Database\Factories\AccountFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -14,7 +15,6 @@ class Account extends Model
     /** @use HasFactory<AccountFactory> */
     use HasFactory, SoftDeletes;
 
-    /** {@inheritdoc} */
     protected $fillable = [
         'user_id',
         'name',
@@ -24,7 +24,9 @@ class Account extends Model
         'alert_threshold',
     ];
 
-    /** {@inheritdoc} */
+    /**
+     * Get the attributes that should be cast.
+     */
     protected function casts(): array
     {
         return [
@@ -37,8 +39,9 @@ class Account extends Model
 
     /**
      * Get the user that owns the account.
+     *
+     * @return BelongsTo<User, $this>
      */
-    /** @return BelongsTo<User, $this> */
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
@@ -46,8 +49,9 @@ class Account extends Model
 
     /**
      * Get the recurring payments for the account.
+     *
+     * @return HasMany<RecurringPayment, $this>
      */
-    /** @return HasMany<RecurringPayment, $this> */
     public function recurringPayments(): HasMany
     {
         return $this->hasMany(RecurringPayment::class);
@@ -55,8 +59,9 @@ class Account extends Model
 
     /**
      * Get the payments for the account.
+     *
+     * @return HasMany<Payment, $this>
      */
-    /** @return HasMany<Payment, $this> */
     public function payments(): HasMany
     {
         return $this->hasMany(Payment::class);
@@ -64,23 +69,23 @@ class Account extends Model
 
     /**
      * The balance the ledger dictates: initial balance + income - expenses
-     * - transfers out + amounts received by transfers in (soft-deleted rows excluded).
+     * - transfers out + amounts received by transfers in (soft-deleted rows excluded), summed in whole cents.
      */
     public function ledgerBalance(): string
     {
-        $total = Transaction::query()
+        $cents = Transaction::query()
             ->forAccount($this->id)
             ->selectRaw(
-                "coalesce(sum(case when to_account_id = ? then to_amount when type = 'income' then amount else -amount end), 0) as total",
+                "coalesce(sum(round(100 * case when to_account_id = ? then to_amount when type = 'income' then amount else -amount end)), 0) as cents",
                 [$this->id],
             )
-            ->value('total');
+            ->value('cents');
 
-        return number_format(round((float) $this->initial_balance + (float) $total, 2), 2, '.', '');
+        return SettlementService::decimal(SettlementService::cents($this->initial_balance) + (int) $cents);
     }
 
     /**
-     * The only writer of `accounts.balance`.
+     * Store the ledger's balance; the only writer of `accounts.balance`.
      */
     public function recalculateBalance(): void
     {

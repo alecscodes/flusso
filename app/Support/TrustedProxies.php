@@ -30,6 +30,8 @@ class TrustedProxies
     ];
 
     /**
+     * List every trusted range, with the ones of the deployment added.
+     *
      * @param  string|null  $extra  comma-separated IPs or CIDR ranges
      * @return list<string>
      */
@@ -40,6 +42,9 @@ class TrustedProxies
         return [...IpUtils::PRIVATE_SUBNETS, ...self::CLOUDFLARE, ...array_values(array_filter($extra))];
     }
 
+    /**
+     * Determine if the headers of this peer are believed.
+     */
     public static function contains(?string $ip): bool
     {
         return $ip !== null && $ip !== '' && IpUtils::checkIp($ip, (array) config('trustedproxy.proxies'));
@@ -58,6 +63,9 @@ class TrustedProxies
         }
     }
 
+    /**
+     * Remember whether Cloudflare is in front of this site.
+     */
     public static function setBehindCloudflare(bool $enabled): void
     {
         Setting::set(self::CLOUDFLARE_KEY, $enabled ? '1' : '0');

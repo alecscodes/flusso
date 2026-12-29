@@ -17,17 +17,26 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 #[IsReadOnly]
 class ListCategories extends FlussoTool
 {
+    /**
+     * Create a new list categories instance.
+     */
     public function __construct(private CategoryService $categories) {}
 
+    /**
+     * Handle the tool request.
+     */
     public function handle(Request $request): Response
     {
         $input = $request->validate(['type' => ['nullable', Rule::enum(CategoryType::class)]]);
 
-        return $this->json($this->categories->getCategoriesForUser($this->user($request))
+        return Response::json($this->categories->getCategoriesForUser($this->user($request))
             ->when($input['type'] ?? null, fn ($categories, $type) => $categories->filter(fn ($category) => $category->type->value === $type))
             ->map(fn ($category) => $this->category($category))->values()->all());
     }
 
+    /**
+     * Get the tool's input schema.
+     */
     public function schema(JsonSchema $schema): array
     {
         return [

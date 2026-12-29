@@ -18,12 +18,12 @@ Route::middleware('auth')->group(function () {
 
     Route::get('settings/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::patch('settings/profile', [ProfileController::class, 'update'])->name('profile.update');
-    Route::delete('settings/profile', [ProfileController::class, 'destroy'])->name('profile.destroy');
+    Route::delete('settings/profile', [ProfileController::class, 'destroy'])->middleware('throttle:6,1,profile-delete')->name('profile.destroy');
 
     Route::get('settings/password', [PasswordController::class, 'edit'])->name('user-password.edit');
 
     Route::put('settings/password', [PasswordController::class, 'update'])
-        ->middleware('throttle:6,1')
+        ->middleware('throttle:6,1,password')
         ->name('user-password.update');
 
     Route::get('settings/appearance', function () {
@@ -40,9 +40,9 @@ Route::middleware('auth')->group(function () {
 
         Route::get('settings/ai', [AiController::class, 'edit'])->name('settings.ai.edit');
         Route::patch('settings/ai', [AiController::class, 'update'])->name('settings.ai.update');
-        Route::post('settings/ai/test', [AiController::class, 'test'])->middleware('throttle:6,1')->name('settings.ai.test');
-        Route::post('settings/ai/chatgpt', [ChatGptController::class, 'store'])->middleware('throttle:10,1')->name('settings.ai.chatgpt.store');
-        Route::patch('settings/ai/chatgpt', [ChatGptController::class, 'update'])->middleware('throttle:10,1')->name('settings.ai.chatgpt.update');
+        Route::post('settings/ai/test', [AiController::class, 'test'])->middleware('throttle:6,1,ai-test')->name('settings.ai.test');
+        Route::post('settings/ai/chatgpt', [ChatGptController::class, 'store'])->middleware('throttle:10,1,chatgpt')->name('settings.ai.chatgpt.store');
+        Route::patch('settings/ai/chatgpt', [ChatGptController::class, 'update'])->middleware('throttle:10,1,chatgpt')->name('settings.ai.chatgpt.update');
         Route::delete('settings/ai/chatgpt', [ChatGptController::class, 'destroy'])->name('settings.ai.chatgpt.destroy');
 
         Route::get('settings/banned-ips', [BannedIpsController::class, 'index'])->name('settings.banned-ips.index');

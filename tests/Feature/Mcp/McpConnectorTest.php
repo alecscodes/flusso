@@ -49,6 +49,7 @@ function consentProps(string $url): array
     $props = [];
 
     test()->get($url, ['User-Agent' => 'Mozilla/5.0'])->assertOk()
+        ->assertHeader('X-Frame-Options', 'DENY')
         ->assertInertia(function ($page) use (&$props) {
             $props = $page->toArray()['props'];
         });

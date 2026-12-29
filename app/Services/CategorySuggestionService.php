@@ -33,9 +33,14 @@ class CategorySuggestionService
     /** The best category must have at least this many times the support of the runner-up. */
     public const CLEAR_WINNER_RATIO = 2.0;
 
+    /**
+     * Create a new category suggestion service instance.
+     */
     public function __construct(private readonly AiManager $ai) {}
 
     /**
+     * Suggest a category for the description, or null when nothing fits.
+     *
      * @return array{category_id: int, source: 'history'|'ai', reason: string}|null
      */
     public function suggest(User $user, string $description, TransactionType $type): ?array
@@ -45,7 +50,7 @@ class CategorySuggestionService
         }
 
         return $this->fromHistory($this->history($user, $type), $description)
-            ?? $this->fromAi($user, $description, $type);
+            ?? ($this->fromAi($user, $description, $type, AiFeature::Categorize) ?: null);
     }
 
     /**
@@ -56,6 +61,7 @@ class CategorySuggestionService
      */
     public function history(User $user, TransactionType $type): Collection
     {
+        /** @var Collection<int, array{normalized: string, description: string, category_id: int, count: int}> $entries */
         $entries = $user->transactions()
             ->where('type', $type->value)
             ->whereNotNull('description')
@@ -72,22 +78,9 @@ class CategorySuggestionService
                 'count' => $group->count(),
             ])
             ->filter(fn (array $entry) => $entry['normalized'] !== '')
-            ->values()
-            ->all();
+            ->values();
 
-        return $this->historyEntries($entries);
-    }
-
-    /**
-     * Keeps the declared shape: a collection's value type is invariant, so the narrower
-     * types PHPStan infers from the query would not match the declared return type.
-     *
-     * @param  array<int, array{normalized: string, description: string, category_id: int, count: int}>  $entries
-     * @return Collection<int, array{normalized: string, description: string, category_id: int, count: int}>
-     */
-    private function historyEntries(array $entries): Collection
-    {
-        return new Collection($entries);
+        return $entries;
     }
 
     /**
@@ -143,13 +136,13 @@ class CategorySuggestionService
      * Ask the model, offering only the owner's category names of the right type. Whatever
      * it answers is checked against those ids, anything else is discarded.
      *
-     * @return array{category_id: int, source: 'ai', reason: string}|null
+     * @return array{category_id: int, source: 'ai', reason: string}|false|null false when the model did not answer
      */
-    private function fromAi(User $user, string $description, TransactionType $type): ?array
+    public function fromAi(User $user, string $description, TransactionType $type, AiFeature $feature): array|false|null
     {
         $description = trim($description);
 
-        if ($description === '' || ! $this->ai->isEnabled(AiFeature::Categorize)) {
+        if ($description === '' || ! $this->ai->isEnabled($feature)) {
             return null;
         }
 
@@ -166,7 +159,7 @@ class CategorySuggestionService
         $response = $this->ai->prompt(new CategorySuggestionAgent, $prompt, timeout: 30);
 
         if (! $response instanceof ArrayAccess) {
-            return null;
+            return false;
         }
 
         $categoryId = $response['category_id'] ?? null;
@@ -175,7 +168,7 @@ class CategorySuggestionService
             return null;
         }
 
-        $reason = trim(strip_tags((string) ($response['reason'] ?? '')));
+        $reason = is_string($response['reason'] ?? null) ? trim(strip_tags($response['reason'])) : '';
 
         return [
             'category_id' => (int) $categoryId,

@@ -15,6 +15,9 @@ use Illuminate\Validation\Rule;
  */
 class TransactionRequest extends FormRequest
 {
+    /**
+     * Determine if the user is authorized to make this request.
+     */
     public function authorize(): bool
     {
         $transaction = $this->route('transaction');
@@ -25,6 +28,8 @@ class TransactionRequest extends FormRequest
     }
 
     /**
+     * Get the validation rules that apply to the request.
+     *
      * @return array<string, mixed>
      */
     public function rules(): array
@@ -53,14 +58,14 @@ class TransactionRequest extends FormRequest
             'type' => ['required', Rule::enum(TransactionType::class)],
             'account_id' => ['required', 'integer', $user->ownedAccountRule($transaction?->account_id)],
             'category_id' => ['nullable', 'integer', 'prohibited_if:type,transfer', $ownedCategory],
-            'to_account_id' => ['required_if:type,transfer', 'nullable', 'integer', 'different:account_id', 'prohibited_unless:type,transfer', $user->ownedAccountRule($transaction?->to_account_id)],
+            'to_account_id' => ['required_if:type,transfer', 'nullable', 'integer', 'prohibited_unless:type,transfer', $user->ownedAccountRule($transaction?->to_account_id), fn (string $attribute, mixed $value, Closure $fail) => self::destinationIsAnotherAccount($input, $value, $fail)],
             'amount' => ['required', 'numeric', 'min:0.01', 'max:9999999999.99', 'decimal:0,2'],
             'to_amount' => ['nullable', 'numeric', 'min:0.01', 'max:9999999999.99', 'decimal:0,2', 'prohibited_unless:type,transfer', fn (string $attribute, mixed $value, Closure $fail) => self::sameCurrencyReceivesWhatLeft($user, $input, $value, $fail)],
             'counterparty_id' => ['nullable', 'integer', 'prohibited_if:type,transfer', Rule::exists('counterparties', 'id')->where('user_id', $user->id)],
             'counterparty_name' => ['nullable', 'string', 'max:100', 'prohibited_if:type,transfer'],
             'is_advance' => ['nullable', 'boolean', fn (string $attribute, mixed $value, Closure $fail) => self::advanceIsAnExpenseForSomeone($input, $value, $fail)],
             'description' => ['nullable', 'string', 'max:1000'],
-            'date' => ['required', 'date_format:Y-m-d'],
+            'date' => ['required', 'date_format:Y-m-d', 'after_or_equal:1900-01-01', 'before_or_equal:2100-12-31'],
             'files' => ['nullable', 'array', 'max:5'],
             'files.*' => [
                 'file',
@@ -70,6 +75,9 @@ class TransactionRequest extends FormRequest
         ];
     }
 
+    /**
+     * Get the error messages for the defined validation rules.
+     */
     public function messages(): array
     {
         return [
@@ -79,10 +87,21 @@ class TransactionRequest extends FormRequest
             'amount.min' => 'Amount must be at least 0.01.',
             'date.required' => 'Date is required.',
             'account_id.required' => 'Account is required.',
-            'to_account_id.different' => 'Cannot transfer to the same account.',
             'to_account_id.required_if' => 'Choose the account the money goes to.',
             'counterparty_id.exists' => 'Choose one of your people.',
         ];
+    }
+
+    /**
+     * Compared as numbers: a client may send one id as 5 and the other as "5".
+     *
+     * @param  array<string, mixed>  $input
+     */
+    private static function destinationIsAnotherAccount(array $input, mixed $toAccountId, Closure $fail): void
+    {
+        if ((int) $toAccountId === (int) ($input['account_id'] ?? 0)) {
+            $fail('Cannot transfer to the same account.');
+        }
     }
 
     /**

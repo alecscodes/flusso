@@ -46,49 +46,81 @@ class User extends Authenticatable implements OAuthenticatable
         ];
     }
 
-    /** @return HasMany<Account, $this> */
+    /**
+     * Get the accounts of the user.
+     *
+     * @return HasMany<Account, $this>
+     */
     public function accounts(): HasMany
     {
         return $this->hasMany(Account::class);
     }
 
-    /** @return HasMany<Category, $this> */
+    /**
+     * Get the categories of the user.
+     *
+     * @return HasMany<Category, $this>
+     */
     public function categories(): HasMany
     {
         return $this->hasMany(Category::class);
     }
 
-    /** @return HasMany<Transaction, $this> */
+    /**
+     * Get the transactions of the user.
+     *
+     * @return HasMany<Transaction, $this>
+     */
     public function transactions(): HasMany
     {
         return $this->hasMany(Transaction::class);
     }
 
-    /** @return HasMany<Counterparty, $this> */
+    /**
+     * Get the counterparties of the user.
+     *
+     * @return HasMany<Counterparty, $this>
+     */
     public function counterparties(): HasMany
     {
         return $this->hasMany(Counterparty::class);
     }
 
-    /** @return HasMany<Statement, $this> */
+    /**
+     * Get the statements of the user.
+     *
+     * @return HasMany<Statement, $this>
+     */
     public function statements(): HasMany
     {
         return $this->hasMany(Statement::class);
     }
 
-    /** @return HasMany<RecurringPayment, $this> */
+    /**
+     * Get the recurring payments of the user.
+     *
+     * @return HasMany<RecurringPayment, $this>
+     */
     public function recurringPayments(): HasMany
     {
         return $this->hasMany(RecurringPayment::class);
     }
 
-    /** @return HasMany<DismissedRecurringSuggestion, $this> */
+    /**
+     * Get the dismissed recurring payment suggestions of the user.
+     *
+     * @return HasMany<DismissedRecurringSuggestion, $this>
+     */
     public function dismissedRecurringSuggestions(): HasMany
     {
         return $this->hasMany(DismissedRecurringSuggestion::class);
     }
 
-    /** @return HasMany<Payment, $this> */
+    /**
+     * Get the payments of the user.
+     *
+     * @return HasMany<Payment, $this>
+     */
     public function payments(): HasMany
     {
         return $this->hasMany(Payment::class);

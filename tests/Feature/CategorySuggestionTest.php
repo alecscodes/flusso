@@ -223,13 +223,13 @@ test('the suggestion endpoint answers with the suggestion or null', function () 
     suggestionsBook($user, $groceries, 'Lidl');
 
     actingAs($user)
-        ->getJson(route('transactions.suggestCategory', ['description' => 'lidl', 'type' => 'expense']))
+        ->getJson(route('transactions.suggest-category', ['description' => 'lidl', 'type' => 'expense']))
         ->assertSuccessful()
         ->assertJsonPath('suggestion.category_id', $groceries->id)
         ->assertJsonPath('suggestion.source', 'history');
 
     actingAs($user)
-        ->getJson(route('transactions.suggestCategory', ['description' => 'dentist', 'type' => 'expense']))
+        ->getJson(route('transactions.suggest-category', ['description' => 'dentist', 'type' => 'expense']))
         ->assertSuccessful()
         ->assertJsonPath('suggestion', null);
 });
@@ -237,9 +237,9 @@ test('the suggestion endpoint answers with the suggestion or null', function () 
 test('the suggestion endpoint validates its input', function () {
     $user = User::factory()->create();
 
-    actingAs($user)->getJson(route('transactions.suggestCategory'))->assertJsonValidationErrors(['description', 'type']);
-    actingAs($user)->getJson(route('transactions.suggestCategory', ['description' => 'x', 'type' => 'transfer']))->assertJsonValidationErrors(['type']);
-    actingAs($user)->getJson(route('transactions.suggestCategory', ['description' => str_repeat('a', 201), 'type' => 'expense']))->assertJsonValidationErrors(['description']);
+    actingAs($user)->getJson(route('transactions.suggest-category'))->assertJsonValidationErrors(['description', 'type']);
+    actingAs($user)->getJson(route('transactions.suggest-category', ['description' => 'x', 'type' => 'transfer']))->assertJsonValidationErrors(['type']);
+    actingAs($user)->getJson(route('transactions.suggest-category', ['description' => str_repeat('a', 201), 'type' => 'expense']))->assertJsonValidationErrors(['description']);
 });
 
 test('suggestions never use another users history', function () {
@@ -248,11 +248,22 @@ test('suggestions never use another users history', function () {
     suggestionsBook($other, suggestionsCategory($other, 'Their food'), 'Lidl', 3);
 
     actingAs($user)
-        ->getJson(route('transactions.suggestCategory', ['description' => 'lidl', 'type' => 'expense']))
+        ->getJson(route('transactions.suggest-category', ['description' => 'lidl', 'type' => 'expense']))
         ->assertSuccessful()
         ->assertJsonPath('suggestion', null);
 });
 
 test('guests cannot ask for a suggestion', function () {
-    getJson(route('transactions.suggestCategory', ['description' => 'lidl', 'type' => 'expense']))->assertUnauthorized();
+    getJson(route('transactions.suggest-category', ['description' => 'lidl', 'type' => 'expense']))->assertUnauthorized();
+});
+
+test('a reason that is not text is replaced, not an error', function () {
+    suggestionsEnableAi();
+    $user = User::factory()->create();
+    $health = suggestionsCategory($user, 'Health');
+    CategorySuggestionAgent::fake([['category_id' => $health->id, 'reason' => ['not', 'text']]]);
+
+    actingAs($user)
+        ->getJson(route('transactions.suggest-category', ['description' => 'dentist', 'type' => 'expense']))
+        ->assertExactJson(['suggestion' => ['category_id' => $health->id, 'source' => 'ai', 'reason' => 'Suggested by AI']]);
 });

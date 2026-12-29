@@ -26,6 +26,9 @@ class TransactionCleanupController extends Controller
     /** The most transactions "apply all" changes in one go. */
     private const APPLY_ALL_LIMIT = 200;
 
+    /**
+     * Create a new transaction cleanup controller instance.
+     */
     public function __construct(
         private TransactionService $transactionService,
         private CategoryService $categoryService,
@@ -33,6 +36,9 @@ class TransactionCleanupController extends Controller
         private AiManager $ai,
     ) {}
 
+    /**
+     * Show the transactions without a category, each with the suggestion from history.
+     */
     public function index(Request $request): Response
     {
         $this->authorize('viewAny', Transaction::class);
@@ -62,6 +68,8 @@ class TransactionCleanupController extends Controller
                 'suggestion' => $this->suggestionService->fromHistory($histories[$transaction->type->value], $transaction->description),
             ]);
 
+        $this->redirectPastLastPage($transactions);
+
         return Inertia::render('Transactions/Cleanup', [
             'transactions' => $transactions,
             'categories' => $this->categoryService->getCategoriesForUser($user),
@@ -69,9 +77,12 @@ class TransactionCleanupController extends Controller
         ]);
     }
 
+    /**
+     * Set the category of one transaction.
+     */
     public function apply(TransactionCategoryRequest $request, Transaction $transaction): RedirectResponse
     {
-        $this->setCategory($transaction, (int) $request->validated('category_id'));
+        $this->transactionService->setCategory($transaction, (int) $request->validated('category_id'));
 
         FlashToast::success('Category applied.');
 
@@ -83,8 +94,6 @@ class TransactionCleanupController extends Controller
      */
     public function applyAll(Request $request): RedirectResponse
     {
-        $this->authorize('viewAny', Transaction::class);
-
         $user = $request->user();
         $applied = 0;
 
@@ -96,7 +105,6 @@ class TransactionCleanupController extends Controller
             $user->transactions()
                 ->uncategorized()
                 ->where('type', $type->value)
-                ->with('user')
                 ->chunkByIdDesc(self::APPLY_ALL_LIMIT, function (Collection $transactions) use ($history, &$remembered, &$applied): bool {
                     foreach ($transactions as $transaction) {
                         $key = 'd:'.$transaction->description;
@@ -112,7 +120,8 @@ class TransactionCleanupController extends Controller
                             continue;
                         }
 
-                        $this->setCategory($transaction, $suggestion['category_id']);
+                        $this->authorize('update', $transaction);
+                        $this->transactionService->setCategory($transaction, $suggestion['category_id']);
 
                         if (++$applied >= self::APPLY_ALL_LIMIT) {
                             return false;
@@ -127,25 +136,13 @@ class TransactionCleanupController extends Controller
             }
         }
 
-        $applied > 0
-            ? FlashToast::success($applied === 1 ? 'Category applied to 1 transaction.' : "Category applied to {$applied} transactions.")
-            : FlashToast::info('Nothing to apply with confidence.');
+        match (true) {
+            $applied === 0 => FlashToast::info('Nothing to apply with confidence.'),
+            $applied === 1 => FlashToast::success('Category applied to 1 transaction.'),
+            $applied >= self::APPLY_ALL_LIMIT => FlashToast::success("Category applied to {$applied} transactions, the most in one go. Apply all again for the rest."),
+            default => FlashToast::success("Category applied to {$applied} transactions."),
+        };
 
         return redirect()->back(fallback: route('cleanup.index'));
-    }
-
-    private function setCategory(Transaction $transaction, int $categoryId): void
-    {
-        // The update path reads the owner; load it explicitly (lazy loading is off outside production).
-        $transaction->loadMissing('user');
-
-        $this->transactionService->updateTransaction($transaction, [
-            'account_id' => $transaction->account_id,
-            'type' => $transaction->type,
-            'amount' => $transaction->amount,
-            'date' => $transaction->date->toDateString(),
-            'description' => $transaction->description,
-            'category_id' => $categoryId,
-        ]);
     }
 }

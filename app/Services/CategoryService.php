@@ -11,6 +11,8 @@ use Illuminate\Support\Facades\DB;
 class CategoryService
 {
     /**
+     * Get the user's live categories, by type and name.
+     *
      * @return Collection<int, Category>
      */
     public function getCategoriesForUser(User $user): Collection
@@ -22,6 +24,8 @@ class CategoryService
     }
 
     /**
+     * Create a category for the user.
+     *
      * @param  array{name: string, type: string|CategoryType, icon?: string|null, color?: string|null}  $data
      */
     public function createCategory(User $user, array $data): Category
@@ -35,6 +39,8 @@ class CategoryService
     }
 
     /**
+     * Change a category; the unpaid payments in it follow its type.
+     *
      * @param  array{name?: string, type?: string|CategoryType, icon?: string|null, color?: string|null}  $data  icon and color are cleared when passed as null
      */
     public function updateCategory(Category $category, array $data): Category
@@ -49,7 +55,7 @@ class CategoryService
 
             // Every unpaid occurrence, past-due ones too, takes its type from the category.
             if ($category->wasChanged('type')) {
-                $category->payments()->pending()->update(['type' => $category->type->value]);
+                $category->payments()->unpaid()->update(['type' => $category->type->value]);
             }
         });
 

@@ -7,6 +7,9 @@ use App\Notifications\LiquidityAlert;
 
 class DashboardService
 {
+    /**
+     * Create a new dashboard service instance.
+     */
     public function __construct(
         private TransactionService $transactionService,
         private PaymentService $paymentService,
@@ -54,7 +57,7 @@ class DashboardService
      * The "Heads up" section: accounts at risk in the next 30 days (each with its sentence)
      * and the unread alerts.
      *
-     * @return array{at_risk: list<array<string, mixed>>, alerts: list<array{id: string, message: string, created_at: string}>, days: int}
+     * @return array{at_risk: list<array<string, mixed>>, alerts: list<array{id: string, message: string}>, days: int}
      */
     private function getLiquidityData(User $user): array
     {
@@ -70,7 +73,6 @@ class DashboardService
                 ->map(fn ($notification) => [
                     'id' => $notification->id,
                     'message' => (string) ($notification->data['message'] ?? ''),
-                    'created_at' => $notification->created_at->toDateString(),
                 ])
                 ->all(),
             'days' => LiquidityService::DEFAULT_DAYS,

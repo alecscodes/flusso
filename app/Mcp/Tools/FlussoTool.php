@@ -22,6 +22,9 @@ use Laravel\Mcp\Server\Tool;
  */
 abstract class FlussoTool extends Tool
 {
+    /**
+     * The signed-in owner the tool acts for.
+     */
     protected function user(Request $request): User
     {
         return $request->user() instanceof User ? $request->user() : throw new AuthenticationException;
@@ -37,6 +40,9 @@ abstract class FlussoTool extends Tool
         return [...parent::annotations(), 'openWorldHint' => false];
     }
 
+    /**
+     * The error for a record that is not there or not the owner's.
+     */
     protected function notFound(string $what): Response
     {
         return Response::error("{$what} not found.");
@@ -52,12 +58,7 @@ abstract class FlussoTool extends Tool
      */
     protected function owned(Request $request, Relation $own, string $what): Model|Response
     {
-        return $own->find($request->integer('id')) ?? $this->notFound($what);
-    }
-
-    protected function json(mixed $data): Response
-    {
-        return Response::json($data);
+        return $own->find($request->validate(['id' => ['required', 'integer:strict']])['id']) ?? $this->notFound($what);
     }
 
     /**
@@ -73,6 +74,8 @@ abstract class FlussoTool extends Tool
     }
 
     /**
+     * An account with its balance, in its own currency.
+     *
      * @return array<string, mixed>
      */
     protected function account(Account $account): array
@@ -88,6 +91,8 @@ abstract class FlussoTool extends Tool
     }
 
     /**
+     * A category, without the fields it has no value for.
+     *
      * @return array<string, mixed>
      */
     protected function category(Category $category): array
@@ -102,6 +107,8 @@ abstract class FlussoTool extends Tool
     }
 
     /**
+     * A transaction, without the fields it has no value for. Needs `account`, `category` and `toAccount` loaded.
+     *
      * @return array<string, mixed>
      */
     protected function transaction(Transaction $transaction): array
@@ -153,7 +160,7 @@ abstract class FlussoTool extends Tool
     }
 
     /**
-     * A planned payment (rule). Needs `account`, `category` and `payments` loaded.
+     * A planned payment (rule). Needs `account` and `category` loaded.
      *
      * @return array<string, mixed>
      */
@@ -171,11 +178,13 @@ abstract class FlussoTool extends Tool
             'start_date' => $rule->start_date->toDateString(),
             'end_date' => $rule->end_date?->toDateString(),
             'installments' => $rule->installments,
-            'next_due_date' => $rule->payments->filter->isPending()->min(fn (Payment $payment) => $payment->due_date->toDateString()),
+            'next_due_date' => $rule->next_due_date,
         ], fn ($value) => $value !== null);
     }
 
     /**
+     * The id and name of a related account or category.
+     *
      * @return array{id: int, name: string}|null
      */
     protected function ref(Account|Category|null $model): ?array

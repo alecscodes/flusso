@@ -17,12 +17,18 @@ use Illuminate\Http\Request;
  */
 class TransactionSuggestionController extends Controller
 {
+    /**
+     * Create a new transaction suggestion controller instance.
+     */
     public function __construct(
         private TransactionShortcutService $shortcutService,
         private CategorySuggestionService $categorySuggestionService,
         private QuickEntryService $quickEntryService,
     ) {}
 
+    /**
+     * List the transactions booked again and again, as shortcuts for the form.
+     */
     public function shortcuts(Request $request): JsonResponse
     {
         $this->authorize('viewAny', Transaction::class);
@@ -32,6 +38,9 @@ class TransactionSuggestionController extends Controller
         ]);
     }
 
+    /**
+     * Suggest a category for a description.
+     */
     public function category(CategorySuggestionRequest $request): JsonResponse
     {
         $data = $request->validated();
