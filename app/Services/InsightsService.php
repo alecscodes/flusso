@@ -19,7 +19,7 @@ use Carbon\CarbonInterface;
  * @phpstan-type Change array{amount: float, percent: float|null}
  * @phpstan-type PeriodRange array{start: CarbonImmutable, end: CarbonImmutable}
  * @phpstan-type CategorySpend array{name: string, color: string|null, total: float}
- * @phpstan-type TopCategory array{category_id: int, name: string, color: string|null, total: float, previous_total: float, change_amount: float, change_percent: float|null}
+ * @phpstan-type TopCategory array{category_id: int, name: string, color: string|null, total: float, spent: float, previous_total: float, change_amount: float, change_percent: float|null}
  * @phpstan-type UnusualCategory array{category_id: int, name: string, total: float, average: float, ratio: float}
  * @phpstan-type BiggestExpense array{id: int, date: string, description: string|null, category: string|null, amount: float, currency: string, amount_primary: float}
  * @phpstan-type PaymentLine array{id: int, name: string, due_date: string, amount: float, currency: string, type: string}
@@ -33,6 +33,7 @@ use Carbon\CarbonInterface;
  *     is_estimate: bool,
  *     summary: array{income: float, expenses: float, net: float, transaction_count: int},
  *     previous_summary: array{income: float, expenses: float, net: float, transaction_count: int},
+ *     spent: float,
  *     expense_change: Change,
  *     top_categories: list<TopCategory>,
  *     unusual_categories: list<UnusualCategory>,
@@ -61,6 +62,9 @@ class InsightsService
 
     private const LISTED_PAYMENTS = 10;
 
+    /**
+     * Create a new insights service instance.
+     */
     public function __construct(
         private TransactionService $transactionService,
         private PaymentService $paymentService,
@@ -82,9 +86,9 @@ class InsightsService
 
         $spending = $this->spendingByCategory($user, $period);
         $previousSpending = $this->spendingByCategory($user, $previous);
-        $topCategories = $figures['period']['is_current']
-            ? $this->topCategories($spending, $this->spendingByCategory($user, $figures['compared_range']), $this->spendingByCategory($user, $figures['to_date_range']))
-            : $this->topCategories($spending, $previousSpending);
+        $isCurrent = $figures['period']['is_current'];
+        $spentByCategory = $isCurrent ? $this->spendingByCategory($user, $figures['to_date_range']) : $spending;
+        $comparedSpending = $isCurrent ? $this->spendingByCategory($user, $figures['compared_range']) : $previousSpending;
 
         return [
             'period' => $figures['period'],
@@ -101,14 +105,15 @@ class InsightsService
             'is_estimate' => $figures['is_estimate'],
             'summary' => $figures['summary'],
             'previous_summary' => $figures['previous_summary'],
+            'spent' => $figures['spent'],
             'expense_change' => $figures['expense_change'],
-            'top_categories' => $topCategories,
+            'top_categories' => $this->topCategories($spending, $spentByCategory, $comparedSpending),
             'unusual_categories' => $this->unusualCategories($spending, $this->history($user, $previous, $previousSpending)),
             'biggest_expenses' => $this->biggestExpenses($user, $period, $figures['currency']),
             'payments' => $this->payments($user),
             'people' => $this->people($user),
             'liquidity' => $this->liquidityMention($user),
-            'sentence' => $this->sentence($figures['spent'], $figures['expense_change'], $figures['currency'], $topCategories[0]['name'] ?? null, $figures['period']['is_current']),
+            'sentence' => $this->sentence($figures['spent'], $figures['expense_change'], $figures['currency'], $spentByCategory, $isCurrent),
         ];
     }
 
@@ -121,7 +126,6 @@ class InsightsService
     public function cardFor(User $user): array
     {
         $figures = $this->figures($user);
-        $topCategories = $this->topCategories($this->spendingByCategory($user, $figures['range']), []);
 
         return [
             'period' => $figures['period'],
@@ -129,7 +133,7 @@ class InsightsService
             'is_estimate' => $figures['is_estimate'],
             'summary' => $figures['summary'],
             'expense_change' => $figures['expense_change'],
-            'sentence' => $this->sentence($figures['spent'], $figures['expense_change'], $figures['currency'], $topCategories[0]['name'] ?? null, $figures['period']['is_current']),
+            'sentence' => $this->sentence($figures['spent'], $figures['expense_change'], $figures['currency'], $this->spendingByCategory($user, $figures['to_date_range']), $figures['period']['is_current']),
         ];
     }
 
@@ -180,11 +184,13 @@ class InsightsService
 
     /**
      * The deterministic one-sentence summary, e.g. "You spent 1,200.00 EUR, 12% more than last period, mostly on Groceries."
-     * ("so far" and "by this day last period" while the period is running).
+     * ("so far" and "by this day last period" while the period is running). The biggest category
+     * is named only when it is at least half of the expenses.
      *
      * @param  Change  $change
+     * @param  array<int, CategorySpend>  $spentByCategory
      */
-    private function sentence(float $expenses, array $change, string $currency, ?string $topCategory, bool $isCurrent): string
+    private function sentence(float $expenses, array $change, string $currency, array $spentByCategory, bool $isCurrent): string
     {
         if ($expenses <= 0) {
             return 'No expenses were recorded in this period.';
@@ -197,8 +203,10 @@ class InsightsService
             $sentence .= ', '.rtrim(rtrim(number_format(abs($percent), 1), '0'), '.').'% '.($percent > 0 ? 'more' : 'less').($isCurrent ? ' than by this day last period' : ' than last period');
         }
 
-        if ($topCategory !== null) {
-            $sentence .= ', mostly on '.$topCategory;
+        $topCategory = array_first($spentByCategory);
+
+        if ($topCategory !== null && $topCategory['total'] >= $expenses / 2) {
+            $sentence .= ', mostly on '.$topCategory['name'];
         }
 
         return $sentence.'.';
@@ -254,25 +262,29 @@ class InsightsService
     }
 
     /**
+     * The biggest categories of the whole period, with what was spent so far and how that compares.
+     *
      * @param  array<int, CategorySpend>  $spending
-     * @param  array<int, CategorySpend>  $previousSpending
-     * @param  array<int, CategorySpend>|null  $comparedSpending  what is compared with the previous one, when not all of `$spending`
+     * @param  array<int, CategorySpend>  $spentByCategory  the part of `$spending` that is not booked for later
+     * @param  array<int, CategorySpend>  $comparedSpending  what that part is compared with
      * @return list<TopCategory>
      */
-    private function topCategories(array $spending, array $previousSpending, ?array $comparedSpending = null): array
+    private function topCategories(array $spending, array $spentByCategory, array $comparedSpending): array
     {
         $top = [];
 
         foreach (array_slice($spending, 0, self::TOP_CATEGORIES, true) as $categoryId => $row) {
-            $previousTotal = $previousSpending[$categoryId]['total'] ?? 0.0;
-            $change = $this->change($comparedSpending === null ? $row['total'] : ($comparedSpending[$categoryId]['total'] ?? 0.0), $previousTotal);
+            $spent = $spentByCategory[$categoryId]['total'] ?? 0.0;
+            $previousTotal = $comparedSpending[$categoryId]['total'] ?? 0.0;
+            $change = $this->change($spent, $previousTotal);
 
             $top[] = [
                 'category_id' => $categoryId,
                 'name' => $row['name'],
                 'color' => $row['color'],
-                'total' => round($row['total'], 2),
-                'previous_total' => round($previousTotal, 2),
+                'total' => $row['total'],
+                'spent' => $spent,
+                'previous_total' => $previousTotal,
                 'change_amount' => $change['amount'],
                 'change_percent' => $change['percent'],
             ];
@@ -303,7 +315,7 @@ class InsightsService
             $unusual[] = [
                 'category_id' => $categoryId,
                 'name' => $row['name'],
-                'total' => round($row['total'], 2),
+                'total' => $row['total'],
                 'average' => round($average, 2),
                 'ratio' => round($row['total'] / $average, 1),
             ];
@@ -332,7 +344,7 @@ class InsightsService
         foreach ($expenses()->distinct()->pluck('currency') as $currency) {
             $biggest = $expenses()
                 ->where('currency', $currency)
-                ->with(['category' => fn ($query) => $query->withTrashed()])
+                ->with('category')
                 ->orderByDesc('amount')
                 ->orderByDesc('id')
                 ->limit(self::BIGGEST_EXPENSES)
@@ -389,12 +401,14 @@ class InsightsService
             'days' => self::UPCOMING_DAYS,
             'overdue' => $overdue->take(self::LISTED_PAYMENTS)->map(fn (Payment $payment): array => $this->paymentLine($payment))->values()->all(),
             'upcoming' => $upcoming->take(self::LISTED_PAYMENTS)->map(fn (Payment $payment): array => $this->paymentLine($payment))->values()->all(),
-            'overdue_total' => round($this->paymentService->totalDue($user, $overdue), 2),
-            'upcoming_total' => round($this->paymentService->totalDue($user, $upcoming), 2),
+            'overdue_total' => $this->paymentService->totalDue($user, $overdue),
+            'upcoming_total' => $this->paymentService->totalDue($user, $upcoming),
         ];
     }
 
     /**
+     * One payment as the page lists it.
+     *
      * @return PaymentLine
      */
     private function paymentLine(Payment $payment): array
@@ -449,6 +463,8 @@ class InsightsService
     }
 
     /**
+     * The difference between two amounts, also in percent when there was something before.
+     *
      * @return Change
      */
     private function change(float $current, float $previous): array

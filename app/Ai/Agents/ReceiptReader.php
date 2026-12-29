@@ -9,7 +9,6 @@ use Laravel\Ai\Contracts\Agent;
 use Laravel\Ai\Contracts\HasProviderOptions;
 use Laravel\Ai\Contracts\HasStructuredOutput;
 use Laravel\Ai\Promptable;
-use Stringable;
 
 /**
  * Reads a shopping receipt (Italian, Romanian or English) into a few fields. It
@@ -19,9 +18,15 @@ class ReceiptReader implements Agent, HasProviderOptions, HasStructuredOutput
 {
     use AnswersDirectly, Promptable;
 
+    /**
+     * Create a new receipt reader instance.
+     */
     public function __construct(private readonly ReceiptScanMode $mode) {}
 
-    public function instructions(): Stringable|string
+    /**
+     * Get the instructions that the agent should follow.
+     */
+    public function instructions(): string
     {
         $task = $this->mode === ReceiptScanMode::Split
             ? 'List every purchased item as a line with its price and the best category id.'
@@ -40,6 +45,8 @@ class ReceiptReader implements Agent, HasProviderOptions, HasStructuredOutput
     }
 
     /**
+     * Get the agent's structured output schema definition.
+     *
      * @return array<string, mixed>
      */
     public function schema(JsonSchema $schema): array

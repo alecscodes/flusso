@@ -2,18 +2,12 @@
 
 namespace App\Services\QuickEntry;
 
-use App\Ai\Agents\QuickEntryAgent;
 use App\Enums\AiFeature;
 use App\Enums\TransactionType;
-use App\Models\Category;
 use App\Models\User;
-use App\Services\Ai\AiManager;
 use App\Services\CategorySuggestionService;
 use App\Support\DescriptionMatcher;
-use ArrayAccess;
-use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Str;
 
 /**
  * Turns free text into proposed transactions for the add-transaction form. The
@@ -26,26 +20,28 @@ class QuickEntryService
     /** Bounds the model calls one request can cause. */
     private const MAX_AI_CALLS = 5;
 
+    /**
+     * Create a new quick entry service instance.
+     */
     public function __construct(
         private readonly QuickEntryParser $parser,
         private readonly CategorySuggestionService $categorySuggestions,
-        private readonly AiManager $ai,
     ) {}
 
     /**
+     * Read the text into proposed entries, each with the category the owner most likely wants.
+     *
      * @return array{entries: list<array{type: string, amount: string, currency: string|null, account_id: int|null, category_id: int|null, description: string|null, date: string, source: 'history'|'ai'|null}>, unparsed: list<string>}
      */
     public function parse(User $user, string $text): array
     {
         $parsed = $this->parser->parse($text, $this->accountsOf($user), now((string) config('app.timezone'))->startOfDay()->toImmutable());
 
-        $useAi = $this->ai->isEnabled(AiFeature::QuickEntry);
+        $modelAnswers = true;
         $aiCalls = 0;
 
         /** @var array<string, Collection<int, array{normalized: string, description: string, category_id: int, count: int}>> $histories */
         $histories = [];
-        /** @var array<string, EloquentCollection<int, Category>> $categories */
-        $categories = [];
         /** @var array<string, int|null> $answers */
         $answers = [];
         $entries = [];
@@ -62,13 +58,14 @@ class QuickEntryService
                 if ($match !== null) {
                     $categoryId = $match['category_id'];
                     $source = 'history';
-                } elseif ($useAi && DescriptionMatcher::normalize($entry['description']) !== '') {
+                } elseif (DescriptionMatcher::normalize($entry['description']) !== '') {
                     $key = $type->value.'|'.DescriptionMatcher::normalize($entry['description']);
 
-                    if (! array_key_exists($key, $answers) && $aiCalls < self::MAX_AI_CALLS) {
+                    if ($modelAnswers && ! array_key_exists($key, $answers) && $aiCalls < self::MAX_AI_CALLS) {
                         $aiCalls++;
-                        $categories[$type->value] ??= $user->categories()->where('type', $type->value)->orderBy('name')->get(['id', 'name']);
-                        $answers[$key] = $this->askModel($categories[$type->value], $type, $entry['description']);
+                        $suggestion = $this->categorySuggestions->fromAi($user, $entry['description'], $type, AiFeature::QuickEntry);
+                        $modelAnswers = $suggestion !== false;
+                        $answers[$key] = $suggestion['category_id'] ?? null;
                     }
 
                     $categoryId = $answers[$key] ?? null;
@@ -105,32 +102,5 @@ class QuickEntryService
         }
 
         return $accounts;
-    }
-
-    /**
-     * Ask the model for one of the given categories. Whatever it answers is checked against
-     * those ids, anything else is discarded.
-     *
-     * @param  EloquentCollection<int, Category>  $categories
-     */
-    private function askModel(EloquentCollection $categories, TransactionType $type, string $description): ?int
-    {
-        if ($categories->isEmpty()) {
-            return null;
-        }
-
-        $prompt = "Categories (id: name):\n"
-            .$categories->map(fn (Category $category): string => $category->id.': '.$category->name)->implode("\n")
-            ."\n\nTransaction type: {$type->value}\nNote: ".json_encode(Str::limit($description, QuickEntryParser::MAX_DESCRIPTION_LENGTH, ''), JSON_UNESCAPED_UNICODE);
-
-        $response = $this->ai->prompt(new QuickEntryAgent, $prompt, timeout: 30);
-
-        if (! $response instanceof ArrayAccess) {
-            return null;
-        }
-
-        $categoryId = $response['category_id'] ?? null;
-
-        return is_numeric($categoryId) && $categories->contains('id', (int) $categoryId) ? (int) $categoryId : null;
     }
 }

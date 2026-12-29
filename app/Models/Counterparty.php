@@ -21,13 +21,21 @@ class Counterparty extends Model
         'name',
     ];
 
-    /** @return BelongsTo<User, $this> */
+    /**
+     * The owner this person belongs to.
+     *
+     * @return BelongsTo<User, $this>
+     */
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
     }
 
-    /** @return HasMany<Transaction, $this> */
+    /**
+     * The advances paid for this person and the incomes from them.
+     *
+     * @return HasMany<Transaction, $this>
+     */
     public function transactions(): HasMany
     {
         return $this->hasMany(Transaction::class);

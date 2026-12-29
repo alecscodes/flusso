@@ -7,12 +7,17 @@ use App\Models\TransactionSettlement;
 use App\Services\SettlementService;
 use App\Support\FlashToast;
 use Illuminate\Http\RedirectResponse;
-use Illuminate\Http\Request;
 
 class SettlementController extends Controller
 {
+    /**
+     * Create a new settlement controller instance.
+     */
     public function __construct(private SettlementService $settlementService) {}
 
+    /**
+     * Settle advances with an income.
+     */
     public function store(SettleRequest $request): RedirectResponse
     {
         $user = $request->user();
@@ -26,14 +31,14 @@ class SettlementController extends Controller
         return redirect()->back(fallback: route('counterparties.index'));
     }
 
-    public function destroy(Request $request, TransactionSettlement $settlement): RedirectResponse
+    /**
+     * Take back a settlement: both transactions stay and are open again for its amount.
+     */
+    public function destroy(TransactionSettlement $settlement): RedirectResponse
     {
-        // A trashed income still owns its settlements: without it the relation would be null.
-        $settlement->load(['income' => fn ($query) => $query->withTrashed()]);
+        $this->authorize('delete', $settlement);
 
-        abort_unless($settlement->income->user_id === $request->user()->id, 403);
-
-        $this->settlementService->remove($settlement);
+        $settlement->delete();
 
         FlashToast::success('Settlement removed.');
 

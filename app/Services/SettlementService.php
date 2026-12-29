@@ -120,99 +120,22 @@ class SettlementService
 
                 $available -= $cents;
 
-                $existing = TransactionSettlement::query()
-                    ->live()
-                    ->where('income_transaction_id', $income->id)
-                    ->where('expense_transaction_id', $expense->id)
-                    ->first();
-
-                if ($existing !== null) {
-                    $existing->update(['amount' => self::decimal(self::cents($existing->amount) + $cents)]);
-                    $settlements->push($existing);
-
-                    continue;
-                }
-
-                $settlements->push(TransactionSettlement::create([
+                $settlement = TransactionSettlement::firstOrNew([
                     'income_transaction_id' => $income->id,
                     'expense_transaction_id' => $expense->id,
-                    'amount' => self::decimal($cents),
-                ]));
+                ]);
+                $settlement->fill(['amount' => self::decimal(self::cents($settlement->amount) + $cents)])->save();
+                $settlements->push($settlement);
             }
 
             return $settlements;
         });
     }
 
-    public function remove(TransactionSettlement $settlement): void
-    {
-        $settlement->delete();
-    }
-
     /**
-     * The advances of a person that are not fully settled yet, oldest first, with what is left in cents.
+     * The default split of an income: the oldest unsettled advances first (FIFO), as many
+     * as it covers, the last one possibly in part.
      *
-     * @return Collection<int, array{transaction: Transaction, remaining: int}>
-     */
-    public function openAdvances(int $userId, int $counterpartyId, ?string $currency = null): Collection
-    {
-        $expenses = Transaction::query()
-            ->where('user_id', $userId)
-            ->where('counterparty_id', $counterpartyId)
-            ->where('type', TransactionType::Expense)
-            ->where('is_advance', true)
-            ->when($currency !== null, fn (Builder $query) => $query->where('currency', $currency))
-            ->orderBy('date')
-            ->orderBy('id')
-            ->get();
-
-        $settled = $this->settledCents($expenses->modelKeys(), TransactionType::Expense);
-
-        $advances = [];
-
-        foreach ($expenses as $expense) {
-            $remaining = self::cents($expense->amount) - ($settled[$expense->id] ?? 0);
-
-            if ($remaining > 0) {
-                $advances[] = ['transaction' => $expense, 'remaining' => $remaining];
-            }
-        }
-
-        return $this->advanceRows($advances);
-    }
-
-    /**
-     * @param  array<int, array{transaction: Transaction, remaining: int}>  $advances
-     * @return Collection<int, array{transaction: Transaction, remaining: int}>
-     */
-    private function advanceRows(array $advances): Collection
-    {
-        return new Collection($advances);
-    }
-
-    /**
-     * The default split of an income: the person's oldest unsettled advances first (FIFO),
-     * as many as the income covers, the last one possibly in part. Nothing is saved.
-     *
-     * @return list<array{expense_id: int, amount: string}>
-     */
-    public function suggestAllocations(Transaction $income): array
-    {
-        if ($income->type !== TransactionType::Income || $income->counterparty_id === null) {
-            return [];
-        }
-
-        $available = self::cents($income->amount) - ($this->settledCents([$income->id], TransactionType::Income)[$income->id] ?? 0);
-
-        return self::fifo(
-            $this->openAdvances($income->user_id, $income->counterparty_id, $income->currency)
-                ->map(fn (array $advance) => ['id' => $advance['transaction']->id, 'remaining' => $advance['remaining']])
-                ->all(),
-            $available,
-        );
-    }
-
-    /**
      * @param  array<int, array{id: int, remaining: int}>  $advances  oldest first, in cents
      * @return list<array{expense_id: int, amount: string}>
      */
@@ -280,13 +203,13 @@ class SettlementService
     }
 
     /**
-     * The settled part of a set of expenses or incomes, per category and currency: what the
+     * The settled part (in cents) of a set of expenses or incomes, per category and currency: what the
      * opt-in "net" totals take off. Pass a query already limited to the transactions that count.
      *
      * @param  Builder<Transaction>  $transactions
-     * @return Collection<int, array{category_id: int|null, currency: string, settled: float}>
+     * @return list<array{category_id: int|null, currency: string, settled: int}>
      */
-    public function settledAmounts(Builder $transactions, TransactionType $side): Collection
+    public function settledAmounts(Builder $transactions, TransactionType $side): array
     {
         $column = $this->column($side);
 
@@ -297,37 +220,34 @@ class SettlementService
             ->selectRaw("{$column} as transaction_id, sum(amount) as settled")
             ->toBase()
             ->get()
-            ->mapWithKeys(fn (stdClass $row) => [(int) $row->transaction_id => (float) $row->settled]);
+            ->mapWithKeys(fn (stdClass $row) => [(int) $row->transaction_id => self::cents($row->settled)]);
 
         if ($settled->isEmpty()) {
-            return new Collection;
+            return [];
         }
 
         $groups = [];
 
         foreach ($transactions->clone()->whereKey($settled->keys()->all())->get(['id', 'category_id', 'currency']) as $transaction) {
             $key = $transaction->category_id.'|'.$transaction->currency;
-            $groups[$key] ??= ['category_id' => $transaction->category_id, 'currency' => $transaction->currency, 'settled' => 0.0];
-            $groups[$key]['settled'] += (float) $settled[$transaction->id];
+            $groups[$key] ??= ['category_id' => $transaction->category_id, 'currency' => $transaction->currency, 'settled' => 0];
+            $groups[$key]['settled'] += $settled[$transaction->id];
         }
 
-        return $this->settledRows(array_values($groups));
+        return array_values($groups);
     }
 
     /**
-     * @param  array<int, array{category_id: int|null, currency: string, settled: float}>  $rows
-     * @return Collection<int, array{category_id: int|null, currency: string, settled: float}>
+     * The settlement column that points to a transaction of this side.
      */
-    private function settledRows(array $rows): Collection
-    {
-        return new Collection($rows);
-    }
-
     private function column(TransactionType $side): string
     {
         return $side === TransactionType::Income ? 'income_transaction_id' : 'expense_transaction_id';
     }
 
+    /**
+     * Refuse the change with a message on one field.
+     */
     private function fail(string $key, string $message): never
     {
         throw ValidationException::withMessages([$key => $message]);

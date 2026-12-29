@@ -20,6 +20,9 @@ class TransactionSettlement extends Model
         'amount',
     ];
 
+    /**
+     * Get the attributes that should be cast.
+     */
     protected function casts(): array
     {
         return [
@@ -40,13 +43,21 @@ class TransactionSettlement extends Model
             ->whereIn('transaction_settlements.expense_transaction_id', Transaction::query()->select('id'));
     }
 
-    /** @return BelongsTo<Transaction, $this> */
+    /**
+     * The income that pays.
+     *
+     * @return BelongsTo<Transaction, $this>
+     */
     public function income(): BelongsTo
     {
         return $this->belongsTo(Transaction::class, 'income_transaction_id');
     }
 
-    /** @return BelongsTo<Transaction, $this> */
+    /**
+     * The expense (an advance) that is paid back.
+     *
+     * @return BelongsTo<Transaction, $this>
+     */
     public function expense(): BelongsTo
     {
         return $this->belongsTo(Transaction::class, 'expense_transaction_id');

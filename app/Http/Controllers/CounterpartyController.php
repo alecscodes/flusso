@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Http\Requests\CounterpartyRequest;
 use App\Models\Counterparty;
 use App\Services\CounterpartyService;
+use App\Services\TransactionService;
 use App\Support\FlashToast;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -14,8 +15,17 @@ use Inertia\Response;
 
 class CounterpartyController extends Controller
 {
-    public function __construct(private CounterpartyService $counterpartyService) {}
+    /**
+     * Create a new counterparty controller instance.
+     */
+    public function __construct(
+        private CounterpartyService $counterpartyService,
+        private TransactionService $transactionService,
+    ) {}
 
+    /**
+     * Show the people and what each of them owes.
+     */
     public function index(Request $request): Response
     {
         $this->authorize('viewAny', Counterparty::class);
@@ -40,6 +50,9 @@ class CounterpartyController extends Controller
         ]);
     }
 
+    /**
+     * Show the advances, repayments and settlements of a person.
+     */
     public function show(Request $request, Counterparty $counterparty): Response
     {
         $this->authorize('view', $counterparty);
@@ -50,6 +63,9 @@ class CounterpartyController extends Controller
         ]);
     }
 
+    /**
+     * Add a person.
+     */
     public function store(CounterpartyRequest $request): RedirectResponse
     {
         $this->counterpartyService->create($request->user(), $request->validated());
@@ -59,6 +75,9 @@ class CounterpartyController extends Controller
         return redirect()->route('counterparties.index');
     }
 
+    /**
+     * Rename a person.
+     */
     public function update(CounterpartyRequest $request, Counterparty $counterparty): RedirectResponse
     {
         $this->counterpartyService->update($counterparty, $request->validated());
@@ -68,6 +87,9 @@ class CounterpartyController extends Controller
         return redirect()->back(fallback: route('counterparties.index'));
     }
 
+    /**
+     * Delete a person and keep their transactions.
+     */
     public function destroy(Counterparty $counterparty): RedirectResponse
     {
         $this->authorize('delete', $counterparty);
@@ -80,7 +102,7 @@ class CounterpartyController extends Controller
     }
 
     /**
-     * Link a transaction without a person to this one (what the "looks like" suggestions do).
+     * Link an income without a person to this one (what the "looks like" suggestions do).
      */
     public function assign(Request $request, Counterparty $counterparty): RedirectResponse
     {
@@ -88,7 +110,7 @@ class CounterpartyController extends Controller
 
         $validated = $request->validate(['transaction_id' => ['required', 'integer']]);
 
-        $this->counterpartyService->assign($request->user(), $counterparty, (int) $validated['transaction_id']);
+        $this->transactionService->assignIncome($request->user(), $counterparty, (int) $validated['transaction_id']);
 
         FlashToast::success('Transaction linked.');
 

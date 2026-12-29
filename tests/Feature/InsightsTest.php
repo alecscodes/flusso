@@ -464,11 +464,11 @@ test('the model output is stripped of tags, capped and never empty', function ()
     InsightsNarrator::fake([['summary' => "   \n  "]]);
     expect($narration->narrate($user, $insights)['source'])->toBe('template');
 
-    $insights['summary']['expenses'] = 51.0;
+    $insights['spent'] = 51.0;
     InsightsNarrator::fake([['summary' => '<b>You spent</b> <i>a lot</i>']]);
     expect($narration->narrate($user, $insights)['text'])->toBe('You spent a lot');
 
-    $insights['summary']['expenses'] = 52.0;
+    $insights['spent'] = 52.0;
     InsightsNarrator::fake([['summary' => str_repeat('word ', 300)]]);
     expect(mb_strlen($narration->narrate($user, $insights)['text']))->toBeLessThanOrEqual(600);
 });
@@ -488,4 +488,41 @@ test('what is already booked for later in the period is not compared with the da
         ->and($insights['expense_change'])->toBe(['amount' => 0.0, 'percent' => 0.0])
         ->and($insights['top_categories'][0])->toMatchArray(['total' => 900.0, 'change_amount' => 0.0])
         ->and($insights['sentence'])->toBe('You spent 100.00 EUR so far, mostly on Rent.');
+});
+
+test('a bigger expense booked for later is not in what was spent so far', function () {
+    insightsEnableAi();
+    [$user, $account] = insightsSetup();
+    insightsBook($user, $account, 'expense', 100, '2026-10-02', insightsCategory($user, 'Old'));
+    $food = insightsCategory($user, 'Food');
+    insightsBook($user, $account, 'expense', 100, '2026-11-02', $food);
+    insightsBook($user, $account, 'expense', 50, '2026-11-28', $food);
+    insightsBook($user, $account, 'expense', 800, '2026-11-28', insightsCategory($user, 'Rent'));
+    InsightsNarrator::fake([['summary' => 'Fine.']]);
+
+    actingAs($user)->get(route('insights.index'))->assertInertia(fn ($page) => $page
+        ->where('insights.summary.expenses', 950)
+        ->where('insights.spent', 100)
+        ->where('insights.sentence', 'You spent 100.00 EUR so far, mostly on Food.')
+        ->loadDeferredProps(fn ($page) => $page->where('narrative.source', 'ai')));
+    actingAs($user)->get(route('dashboard'))->assertInertia(fn ($page) => $page
+        ->loadDeferredProps(fn ($page) => $page->where('insights.sentence', 'You spent 100.00 EUR so far, mostly on Food.')->etc()));
+
+    InsightsNarrator::assertPrompted(fn (AgentPrompt $prompt) => $prompt->contains('"expenses":100')
+        && $prompt->contains('Food')
+        && ! $prompt->contains('Rent')
+        && ! $prompt->contains('150')
+        && ! $prompt->contains('950'));
+});
+
+test('a category is named only when it is at least half of what was spent', function () {
+    [$user, $account] = insightsSetup();
+    insightsBook($user, $account, 'expense', 10, '2026-11-02', insightsCategory($user, 'Food'));
+    $uncategorised = insightsBook($user, $account, 'expense', 90, '2026-11-02');
+
+    actingAs($user)->get(route('insights.index'))->assertInertia(fn ($page) => $page->where('insights.sentence', 'You spent 100.00 EUR so far.'));
+
+    $uncategorised->update(['amount' => 10]);
+
+    actingAs($user)->get(route('insights.index'))->assertInertia(fn ($page) => $page->where('insights.sentence', 'You spent 20.00 EUR so far, mostly on Food.'));
 });

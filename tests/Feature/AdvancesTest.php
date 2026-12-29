@@ -71,7 +71,7 @@ test('an income settles several advances and an advance can be settled in parts'
         ->and($service->settledCents([$first->id, $second->id], TransactionType::Expense))->toBe([$first->id => 10000, $second->id => 5000])
         ->and($service->settledCents([$income->id], TransactionType::Income))->toBe([$income->id => 12000]);
 
-    $balance = app(CounterpartyService::class)->balances($user)->first()['balances'][0];
+    $balance = app(CounterpartyService::class)->balances($user)[0]['balances'][0];
 
     expect($balance)->toMatchArray([
         'currency' => 'EUR', 'advanced' => 150.0, 'settled' => 150.0, 'outstanding' => 0.0,
@@ -215,7 +215,7 @@ test('money received but not matched yet lowers what they owe', function () {
     advancesBook($user, $account, 'expense', 160, $person);
     advancesBook($user, $account, 'income', 200, $person);
 
-    $balance = app(CounterpartyService::class)->balances($user)->first()['balances'][0];
+    $balance = app(CounterpartyService::class)->balances($user)[0]['balances'][0];
 
     expect($balance)->toMatchArray(['advanced' => 429.0, 'settled' => 0.0, 'outstanding' => 429.0, 'received' => 200.0, 'unallocated' => 200.0, 'balance' => 229.0]);
 });
@@ -226,7 +226,7 @@ test('balances are kept per currency', function () {
     advancesBook($user, $account, 'expense', 10, $person);
     advancesBook($user, $ron, 'expense', 40, $person);
 
-    $balances = app(CounterpartyService::class)->balances($user)->first()['balances'];
+    $balances = app(CounterpartyService::class)->balances($user)[0]['balances'];
 
     expect(array_column($balances, 'currency'))->toBe(['EUR', 'RON'])
         ->and(array_column($balances, 'balance'))->toEqual([10, 40]);
@@ -238,24 +238,77 @@ test('the suggestion settles the oldest advances first', function () {
     $middle = advancesBook($user, $account, 'expense', 80, $person, ['date' => '2026-04-10']);
     $oldest = advancesBook($user, $account, 'expense', 50, $person, ['date' => '2026-04-01']);
     $income = advancesBook($user, $account, 'income', 100, $person);
-    $service = app(SettlementService::class);
+    $suggestionFor = fn (Transaction $repayment): array => collect(actingAs($user)->get(route('counterparties.show', $person))->viewData('page')['props']['repayments'])
+        ->firstWhere('id', $repayment->id)['suggestion'];
 
-    expect($service->suggestAllocations($income))->toBe([
+    expect($suggestionFor($income))->toBe([
         ['expense_id' => $oldest->id, 'amount' => '50.00'],
         ['expense_id' => $middle->id, 'amount' => '50.00'],
     ]);
 
     $partly = advancesBook($user, $account, 'income', 20, $person);
-    $service->allocate($user, $partly, advancesAllocation($oldest, 20));
+    actingAs($user)->post(route('settlements.store'), ['income_id' => $partly->id, 'allocations' => advancesAllocation($oldest, 20)])->assertSessionHasNoErrors();
 
-    expect($service->suggestAllocations($income))->toBe([
+    expect($suggestionFor($income))->toBe([
         ['expense_id' => $oldest->id, 'amount' => '30.00'],
         ['expense_id' => $middle->id, 'amount' => '70.00'],
-    ]);
+    ])->and($suggestionFor($partly))->toBe([]);
 
     $big = advancesBook($user, $account, 'income', 500, $person);
 
-    expect(array_column($service->suggestAllocations($big), 'expense_id'))->toBe([$oldest->id, $middle->id, $newest->id]);
+    expect(array_column($suggestionFor($big), 'expense_id'))->toBe([$oldest->id, $middle->id, $newest->id]);
+});
+
+test('the suggestion only takes advances in the currency of the income', function () {
+    [$user, $account, $person] = advancesSetup();
+    $ron = Account::factory()->create(['user_id' => $user->id, 'currency' => 'RON', 'balance' => 1000]);
+    advancesBook($user, $ron, 'expense', 40, $person, ['date' => '2026-04-01']);
+    $expense = advancesBook($user, $account, 'expense', 30, $person);
+    advancesBook($user, $account, 'income', 100, $person);
+
+    $props = actingAs($user)->get(route('counterparties.show', $person))->viewData('page')['props'];
+
+    expect($props['repayments'][0]['suggestion'])->toBe([['expense_id' => $expense->id, 'amount' => '30.00']]);
+});
+
+test('the person page keeps everything open but only the latest hundred settlements', function () {
+    [$user, $account, $person] = advancesSetup();
+    $open = advancesBook($user, $account, 'expense', 7, $person, ['date' => '2020-01-01']);
+    $unmatched = advancesBook($user, $account, 'income', 9, $person, ['date' => '2020-01-01']);
+    $row = ['user_id' => $user->id, 'account_id' => $account->id, 'currency' => 'EUR', 'counterparty_id' => $person->id, 'amount' => 1, 'date' => '2026-04-12'];
+    $expenses = Transaction::factory()->count(101)->create([...$row, 'type' => 'expense', 'is_advance' => true]);
+    $incomes = Transaction::factory()->count(101)->create([...$row, 'type' => 'income']);
+    $settlements = $expenses->map(fn (Transaction $expense, int $index) => TransactionSettlement::create([
+        'income_transaction_id' => $incomes[$index]->id, 'expense_transaction_id' => $expense->id, 'amount' => 1,
+    ]));
+
+    $props = actingAs($user)->get(route('counterparties.show', $person))->assertSuccessful()->viewData('page')['props'];
+
+    expect($props['settlements'])->toHaveCount(100)
+        ->and(array_column($props['settlements'], 'id'))->not->toContain($settlements[0]->id)
+        ->and($props['advances'])->toHaveCount(101)
+        ->and($props['advances'][0]['id'])->toBe($open->id)
+        ->and(array_column($props['advances'], 'id'))->not->toContain($expenses[0]->id)
+        ->and($props['repayments'])->toHaveCount(101)
+        ->and($props['repayments'][0]['id'])->toBe($unmatched->id)
+        ->and($props['balances'][0])->toMatchArray(['advanced' => 108.0, 'settled' => 101.0, 'received' => 110.0]);
+});
+
+test('an over-settlement older than the latest hundred settlements still comes with its settlements', function () {
+    [$user, $person, $expense, $first, $second] = advancesOverSettledSetup();
+    $old = TransactionSettlement::orderBy('id')->pluck('id')->all();
+    $row = ['user_id' => $user->id, 'account_id' => $expense->account_id, 'currency' => 'EUR', 'counterparty_id' => $person->id, 'amount' => 1, 'date' => '2026-04-12'];
+    $income = Transaction::factory()->create([...$row, 'type' => 'income', 'amount' => 100]);
+    Transaction::factory()->count(100)->create([...$row, 'type' => 'expense', 'is_advance' => true])
+        ->each(fn (Transaction $advance) => TransactionSettlement::create(['income_transaction_id' => $income->id, 'expense_transaction_id' => $advance->id, 'amount' => 1]));
+
+    $props = actingAs($user)->get(route('counterparties.show', $person))->viewData('page')['props'];
+
+    expect($props['over_settled'][0]['settlement_ids'])->toBe($old)
+        ->and(array_slice(array_column($props['settlements'], 'id'), 0, 2))->toBe($old)
+        ->and($props['settlements'])->toHaveCount(102)
+        ->and(array_column($props['advances'], 'id'))->toContain($expense->id)
+        ->and(array_column($props['repayments'], 'id'))->toContain($first->id, $second->id);
 });
 
 test('the person page lists advances and repayments with the suggestion', function () {
@@ -277,31 +330,49 @@ test('the person page lists advances and repayments with the suggestion', functi
 test('an income that names a person is suggested for them but never assigned', function () {
     [$user, $account] = advancesSetup();
     $irina = Counterparty::factory()->create(['user_id' => $user->id, 'name' => 'Irina']);
-    $income = advancesBook($user, $account, 'income', 100, null, ['description' => 'Irina, utilitati']);
+    $income = advancesBook($user, $account, 'income', 100, null, ['description' => 'irina, utilitati']);
     advancesBook($user, $account, 'income', 10, null, ['description' => 'Sirina bakery']);
-    $service = app(CounterpartyService::class);
-
-    expect($service->suggestForDescription($user, 'irina, Amazon')?->is($irina))->toBeTrue()
-        ->and($service->suggestForDescription($user, 'Sirina bakery'))->toBeNull()
-        ->and($service->suggestForDescription($user, null))->toBeNull()
-        ->and($income->fresh()->counterparty_id)->toBeNull();
+    advancesBook($user, $account, 'income', 10, null);
 
     $props = actingAs($user)->get(route('counterparties.index'))->viewData('page')['props'];
 
     expect($props['suggestions'])->toHaveCount(1)
-        ->and($props['suggestions'][0])->toMatchArray(['transaction_id' => $income->id, 'counterparty_id' => $irina->id]);
+        ->and($props['suggestions'][0])->toMatchArray(['transaction_id' => $income->id, 'counterparty_id' => $irina->id])
+        ->and($income->fresh()->counterparty_id)->toBeNull();
 
     actingAs($user)->post(route('counterparties.assign', $irina), ['transaction_id' => $income->id])->assertSessionHasNoErrors();
 
     expect($income->fresh()->counterparty_id)->toBe($irina->id);
 });
 
+test('only an income that has no person yet can be linked to someone', function () {
+    [$user, $account, $person] = advancesSetup();
+    $irina = Counterparty::factory()->create(['user_id' => $user->id, 'name' => 'Irina']);
+    $savings = Account::factory()->create(['user_id' => $user->id, 'currency' => 'EUR', 'balance' => 0]);
+    $taken = advancesBook($user, $account, 'income', 100, $person);
+    $expense = advancesBook($user, $account, 'expense', 100, null);
+    $transfer = advancesBook($user, $account, 'transfer', 100, null, ['to_account_id' => $savings->id]);
+
+    foreach ([$taken, $expense, $transfer] as $transaction) {
+        actingAs($user)->post(route('counterparties.assign', $irina), ['transaction_id' => $transaction->id])
+            ->assertSessionHasErrors(['transaction_id' => 'Pick one of your incomes that has no person yet.']);
+    }
+
+    expect($taken->fresh()->counterparty_id)->toBe($person->id)
+        ->and($expense->fresh()->counterparty_id)->toBeNull()
+        ->and($transfer->fresh()->counterparty_id)->toBeNull();
+});
+
 test('the longest matching name wins', function () {
-    [$user] = advancesSetup();
+    [$user, $account] = advancesSetup();
     Counterparty::factory()->create(['user_id' => $user->id, 'name' => 'Irina']);
     $full = Counterparty::factory()->create(['user_id' => $user->id, 'name' => 'Irina Popescu']);
+    advancesBook($user, $account, 'income', 100, null, ['description' => 'Irina Popescu utilitati']);
 
-    expect(app(CounterpartyService::class)->suggestForDescription($user, 'Irina Popescu utilitati')?->is($full))->toBeTrue();
+    $props = actingAs($user)->get(route('counterparties.index'))->viewData('page')['props'];
+
+    expect($props['suggestions'])->toHaveCount(1)
+        ->and($props['suggestions'][0]['counterparty_id'])->toBe($full->id);
 });
 
 /**
@@ -371,6 +442,22 @@ test('a fully settled category drops out of the net breakdown', function () {
     $user->update(['count_advances_until_settled' => true]);
 
     expect(app(TransactionService::class)->getCategorySpendingForPeriod($user->fresh(), now()->startOfMonth(), now()->endOfMonth()))->toHaveCount(0);
+});
+
+test('a category settled in several amounts drops out completely, without a rest of a fraction of a cent', function () {
+    test()->travelTo('2026-04-15 12:00:00');
+    [$user, $account, $person] = advancesSetup();
+    $gifts = Category::factory()->create(['user_id' => $user->id, 'type' => 'expense']);
+    $income = advancesBook($user, $account, 'income', 511.12, $person);
+
+    foreach ([160.25, 109.21, 130.64, 111.02] as $amount) {
+        app(SettlementService::class)->allocate($user, $income, advancesAllocation(advancesBook($user, $account, 'expense', $amount, $person, ['category_id' => $gifts->id]), $amount));
+    }
+
+    $props = actingAs($user)->get(route('dashboard'))->viewData('page')['props'];
+
+    expect($props['categorySpending'])->toHaveCount(0)
+        ->and($props['summary'])->toBe(['income' => 0.0, 'expenses' => 0.0, 'net' => 0.0, 'transaction_count' => 5]);
 });
 
 test('a settlement reduces the spending of the period of the expense', function () {
@@ -486,6 +573,41 @@ test('an update that does not mention the person leaves it alone, even through t
     expect(Transaction::latest('id')->first())->is_advance->toBeFalse()->counterparty_id->toBeNull();
 });
 
+test('the MCP tools book, change and clear the person and the advance flag', function () {
+    [$user, $account, $person] = advancesSetup();
+    $create = ['type' => 'expense', 'account_id' => $account->id, 'amount' => 5];
+    $server = FlussoServer::actingAs($user);
+
+    $server->tool(Tools\CreateTransaction::class, [...$create, 'is_advance' => true])->assertHasErrors(['Choose who this was paid for.']);
+    $server->tool(Tools\CreateTransaction::class, [...$create, 'counterparty_name' => 'mama', 'is_advance' => true])->assertOk();
+
+    $expense = Transaction::sole();
+    expect($expense)->is_advance->toBeTrue()->counterparty_id->toBe($person->id);
+
+    $server->tool(Tools\UpdateTransaction::class, ['id' => $expense->id, 'counterparty_name' => 'Irina'])->assertOk();
+    $irina = Counterparty::where('name', 'Irina')->sole();
+    expect($expense->fresh())->is_advance->toBeTrue()->counterparty_id->toBe($irina->id);
+
+    $server->tool(Tools\UpdateTransaction::class, ['id' => $expense->id, 'type' => 'income'])->assertOk();
+    expect($expense->fresh())->type->toBe(TransactionType::Income)->is_advance->toBeFalse()->counterparty_id->toBe($irina->id);
+
+    $server->tool(Tools\UpdateTransaction::class, ['id' => $expense->id, 'is_advance' => true])->assertHasErrors(['Only an expense can be paid for someone else.']);
+
+    $server->tool(Tools\UpdateTransaction::class, ['id' => $expense->id, 'counterparty_name' => null])->assertOk();
+    expect($expense->fresh()->counterparty_id)->toBeNull();
+});
+
+test('an advance the MCP tools turn into a transfer loses its person', function () {
+    [$user, $account, $person] = advancesSetup();
+    $savings = Account::factory()->create(['user_id' => $user->id, 'currency' => 'EUR', 'balance' => 0]);
+    $expense = advancesBook($user, $account, 'expense', 25, $person);
+
+    FlussoServer::actingAs($user)->tool(Tools\UpdateTransaction::class, ['id' => $expense->id, 'type' => 'transfer', 'to_account_id' => $savings->id])->assertOk();
+
+    expect($expense->fresh())->type->toBe(TransactionType::Transfer)->is_advance->toBeFalse()->counterparty_id->toBeNull()
+        ->and($savings->fresh()->balance)->toBe('25.00');
+});
+
 test('turning an expense into an income drops the advance flag but keeps the person', function () {
     [$user, $account, $person] = advancesSetup();
     $expense = advancesBook($user, $account, 'expense', 25, $person);
@@ -527,7 +649,7 @@ test('a deleted transaction keeps its settlements but they count for nothing unt
     $second = advancesBook($user, $account, 'expense', 50, $person);
     $income = advancesBook($user, $account, 'income', 120, $person);
     app(SettlementService::class)->allocate($user, $income, [['expense_id' => $first->id, 'amount' => 100], ['expense_id' => $second->id, 'amount' => 20]]);
-    $balances = fn () => app(CounterpartyService::class)->balances($user)->first()['balances'][0];
+    $balances = fn () => app(CounterpartyService::class)->balances($user)[0]['balances'][0];
 
     app(TransactionService::class)->deleteTransaction($first);
 
@@ -628,7 +750,7 @@ test('removing one of the settlements clears the over-settlement', function () {
     actingAs($user)->delete(route('settlements.destroy', $settlement))->assertRedirect();
 
     expect($service->overSettled($user))->toBe([])
-        ->and($service->balances($user)->first()['over_settled_count'])->toBe(0)
+        ->and($service->balances($user)[0]['over_settled_count'])->toBe(0)
         ->and(actingAs($user)->get(route('counterparties.show', $person))->viewData('page')['props']['over_settled'])->toBe([]);
 });
 
@@ -683,6 +805,15 @@ test('people have unique names per user ignoring case', function () {
 
     expect($person->fresh()->name)->toBe('MAMA')
         ->and(Counterparty::where('name', 'Irina')->count())->toBe(2);
+});
+
+test('a name that is not text is a validation error', function () {
+    [$user, , $person] = advancesSetup();
+
+    actingAs($user)->post(route('counterparties.store'), ['name' => ['x']])->assertSessionHasErrors('name');
+    actingAs($user)->put(route('counterparties.update', $person), ['name' => ['x']])->assertSessionHasErrors('name');
+
+    expect(Counterparty::pluck('name')->all())->toBe(['Mama']);
 });
 
 test('the settle routes settle, validate and unsettle', function () {

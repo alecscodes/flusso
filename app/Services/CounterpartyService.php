@@ -16,6 +16,12 @@ use Illuminate\Validation\ValidationException;
  */
 class CounterpartyService
 {
+    /** How far back the settled history on a person's page goes. */
+    private const LATEST_SETTLEMENTS = 100;
+
+    /**
+     * Create a new counterparty service instance.
+     */
     public function __construct(private SettlementService $settlements) {}
 
     /**
@@ -29,27 +35,53 @@ class CounterpartyService
             ->first(fn (Counterparty $counterparty) => mb_strtolower($counterparty->name) === $key);
     }
 
+    /**
+     * The person with this name, added when the user has no one by it.
+     */
     public function findOrCreate(User $user, string $name): Counterparty
     {
         return $this->findByName($user, $name) ?? $user->counterparties()->create(['name' => trim($name)]);
     }
 
     /**
+     * Add a person.
+     *
      * @param  array{name: string}  $data
      */
     public function create(User $user, array $data): Counterparty
     {
-        return $user->counterparties()->create(['name' => $data['name']]);
+        return DB::transaction(function () use ($user, $data) {
+            $this->assertNameIsFree($this->findByName($user, $data['name']));
+
+            return $user->counterparties()->create(['name' => $data['name']]);
+        });
     }
 
     /**
+     * Rename a person.
+     *
      * @param  array{name: string}  $data
      */
     public function update(Counterparty $counterparty, array $data): Counterparty
     {
-        $counterparty->update(['name' => $data['name']]);
+        return DB::transaction(function () use ($counterparty, $data) {
+            $existing = $this->findByName($counterparty->user, $data['name']);
+            $this->assertNameIsFree($counterparty->is($existing) ? null : $existing);
 
-        return $counterparty;
+            $counterparty->update(['name' => $data['name']]);
+
+            return $counterparty;
+        });
+    }
+
+    /**
+     * Refuse a name that is already taken by someone else.
+     */
+    private function assertNameIsFree(?Counterparty $namesake): void
+    {
+        if ($namesake !== null) {
+            throw ValidationException::withMessages(['name' => 'You already have someone with this name.']);
+        }
     }
 
     /**
@@ -58,7 +90,7 @@ class CounterpartyService
     public function delete(Counterparty $counterparty): void
     {
         DB::transaction(function () use ($counterparty) {
-            $ids = Transaction::withTrashed()->where('counterparty_id', $counterparty->id)->pluck('id');
+            $ids = Transaction::withTrashed()->where('counterparty_id', $counterparty->id)->select('id');
 
             TransactionSettlement::query()
                 ->whereIn('income_transaction_id', $ids)
@@ -72,31 +104,8 @@ class CounterpartyService
     }
 
     /**
-     * Give a transaction without a person to this one. Only incomes and expenses of the same user qualify.
-     */
-    public function assign(User $user, Counterparty $counterparty, int $transactionId): Transaction
-    {
-        $transaction = $user->transactions()->find($transactionId);
-
-        if ($transaction === null || $transaction->type === TransactionType::Transfer || $transaction->counterparty_id !== null || $counterparty->user_id !== $user->id) {
-            throw ValidationException::withMessages(['transaction_id' => 'Pick one of your incomes or expenses that has no person yet.']);
-        }
-
-        $transaction->update(['counterparty_id' => $counterparty->id]);
-
-        return $transaction;
-    }
-
-    /**
-     * The person an income's description names, if any (never assigned automatically). When
-     * several names fit, the longest wins ("Irina Popescu" over "Irina").
-     */
-    public function suggestForDescription(User $user, ?string $description): ?Counterparty
-    {
-        return $this->matchName($user->counterparties()->get(), $description);
-    }
-
-    /**
+     * The person a description names. When several names fit, the longest wins ("Irina Popescu" over "Irina").
+     *
      * @param  Collection<int, Counterparty>  $counterparties
      */
     private function matchName(Collection $counterparties, ?string $description): ?Counterparty
@@ -163,9 +172,9 @@ class CounterpartyService
      *
      * `over_settled_count` is how many transactions of the person are settled for more than their amount.
      *
-     * @return Collection<int, array{id: int, name: string, over_settled_count: int, balances: list<array{currency: string, advanced: float, settled: float, outstanding: float, received: float, unallocated: float, balance: float}>}>
+     * @return list<array{id: int, name: string, over_settled_count: int, balances: list<array{currency: string, advanced: float, settled: float, outstanding: float, received: float, unallocated: float, balance: float}>}>
      */
-    public function balances(User $user, ?int $counterpartyId = null): Collection
+    public function balances(User $user, ?int $counterpartyId = null): array
     {
         $totals = [];
         $blank = ['advanced' => 0, 'received' => 0, 'settled' => 0];
@@ -233,16 +242,7 @@ class CounterpartyService
             ];
         }
 
-        return $this->balanceRows($rows);
-    }
-
-    /**
-     * @param  array<int, array{id: int, name: string, over_settled_count: int, balances: list<array{currency: string, advanced: float, settled: float, outstanding: float, received: float, unallocated: float, balance: float}>}>  $rows
-     * @return Collection<int, array{id: int, name: string, over_settled_count: int, balances: list<array{currency: string, advanced: float, settled: float, outstanding: float, received: float, unallocated: float, balance: float}>}>
-     */
-    private function balanceRows(array $rows): Collection
-    {
-        return new Collection($rows);
+        return $rows;
     }
 
     /**
@@ -299,79 +299,85 @@ class CounterpartyService
     }
 
     /**
-     * Everything the person's page shows: the balance, their advances and repayments
-     * (with what is settled) and the settlements between them. Each repayment carries the FIFO suggestion.
+     * Everything the person's page shows: the balance, every advance and repayment that is still
+     * open (each repayment with the FIFO suggestion), and the latest settlements with the
+     * transactions they link. An over-settlement is always there with its settlements.
      *
      * @return array<string, mixed>
      */
     public function details(User $user, Counterparty $counterparty): array
     {
-        $balance = $this->balances($user, $counterparty->id)->first();
+        $columns = ['id', 'date', 'amount', 'currency', 'description'];
 
         $expenses = $user->transactions()
             ->where('counterparty_id', $counterparty->id)
             ->where('type', TransactionType::Expense)
             ->where('is_advance', true)
             ->orderBy('date')->orderBy('id')
-            ->get();
+            ->get($columns);
 
         $incomes = $user->transactions()
             ->where('counterparty_id', $counterparty->id)
             ->where('type', TransactionType::Income)
             ->orderBy('date')->orderBy('id')
-            ->get();
+            ->get($columns);
 
         $settledOfExpense = $this->settlements->settledCents($expenses->modelKeys(), TransactionType::Expense);
         $settledOfIncome = $this->settlements->settledCents($incomes->modelKeys(), TransactionType::Income);
 
-        $open = $expenses
-            ->map(fn (Transaction $expense) => [
-                'id' => $expense->id,
-                'currency' => $expense->currency,
-                'remaining' => SettlementService::cents($expense->amount) - ($settledOfExpense[$expense->id] ?? 0),
-            ])
-            ->filter(fn (array $advance) => $advance['remaining'] > 0);
+        $overSettled = $this->overSettled($user, $counterparty->id);
+        $ofPerson = fn () => TransactionSettlement::query()->live()->whereIn('income_transaction_id', $incomes->modelKeys());
+        $settlements = $ofPerson()->latest('id')->limit(self::LATEST_SETTLEMENTS)->get()
+            ->merge($ofPerson()->whereKey(array_merge(...array_column($overSettled, 'settlement_ids')))->get())
+            ->sortBy('id');
 
-        return [
-            'balances' => $balance['balances'] ?? [],
-            'advances' => $expenses->map(fn (Transaction $expense) => [
+        $advances = $expenses->map(function (Transaction $expense) use ($settledOfExpense) {
+            $settled = $settledOfExpense[$expense->id] ?? 0;
+
+            return [
                 'id' => $expense->id,
                 'date' => $expense->date->toDateString(),
                 'amount' => (float) $expense->amount,
                 'currency' => $expense->currency,
                 'description' => $expense->description,
-                'settled' => (float) (($settledOfExpense[$expense->id] ?? 0) / 100),
-                'remaining' => (float) ((SettlementService::cents($expense->amount) - ($settledOfExpense[$expense->id] ?? 0)) / 100),
-            ])->values()->all(),
-            'repayments' => $incomes->map(function (Transaction $income) use ($settledOfIncome, $open) {
-                $unallocated = SettlementService::cents($income->amount) - ($settledOfIncome[$income->id] ?? 0);
+                'settled' => (float) ($settled / 100),
+                'remaining' => (float) ((SettlementService::cents($expense->amount) - $settled) / 100),
+            ];
+        });
+        $openAdvances = $advances->where('remaining', '>', 0);
 
-                return [
-                    'id' => $income->id,
-                    'date' => $income->date->toDateString(),
-                    'amount' => (float) $income->amount,
-                    'currency' => $income->currency,
-                    'description' => $income->description,
-                    'allocated' => (float) (($settledOfIncome[$income->id] ?? 0) / 100),
-                    'unallocated' => (float) ($unallocated / 100),
-                    'suggestion' => SettlementService::fifo(
-                        $open->where('currency', $income->currency)->map(fn (array $advance) => ['id' => $advance['id'], 'remaining' => $advance['remaining']])->values()->all(),
+        $repayments = $incomes->map(function (Transaction $income) use ($settledOfIncome, $openAdvances) {
+            $allocated = $settledOfIncome[$income->id] ?? 0;
+            $unallocated = SettlementService::cents($income->amount) - $allocated;
+
+            return [
+                'id' => $income->id,
+                'date' => $income->date->toDateString(),
+                'amount' => (float) $income->amount,
+                'currency' => $income->currency,
+                'description' => $income->description,
+                'allocated' => (float) ($allocated / 100),
+                'unallocated' => (float) ($unallocated / 100),
+                'suggestion' => $unallocated > 0
+                    ? SettlementService::fifo(
+                        $openAdvances->where('currency', $income->currency)->map(fn (array $advance) => ['id' => $advance['id'], 'remaining' => SettlementService::cents($advance['remaining'])])->all(),
                         $unallocated,
-                    ),
-                ];
-            })->values()->all(),
-            'over_settled' => $this->overSettled($user, $counterparty->id),
-            'settlements' => TransactionSettlement::query()
-                ->live()
-                ->whereIn('income_transaction_id', $incomes->modelKeys())
-                ->orderBy('id')
-                ->get()
-                ->map(fn (TransactionSettlement $settlement) => [
-                    'id' => $settlement->id,
-                    'income_id' => $settlement->income_transaction_id,
-                    'expense_id' => $settlement->expense_transaction_id,
-                    'amount' => (float) $settlement->amount,
-                ])->all(),
+                    )
+                    : [],
+            ];
+        });
+
+        return [
+            'balances' => $this->balances($user, $counterparty->id)[0]['balances'],
+            'advances' => $advances->filter(fn (array $advance) => $advance['remaining'] > 0 || $settlements->contains('expense_transaction_id', $advance['id']))->values()->all(),
+            'repayments' => $repayments->filter(fn (array $repayment) => $repayment['unallocated'] > 0 || $settlements->contains('income_transaction_id', $repayment['id']))->values()->all(),
+            'over_settled' => $overSettled,
+            'settlements' => $settlements->map(fn (TransactionSettlement $settlement) => [
+                'id' => $settlement->id,
+                'income_id' => $settlement->income_transaction_id,
+                'expense_id' => $settlement->expense_transaction_id,
+                'amount' => (float) $settlement->amount,
+            ])->values()->all(),
         ];
     }
 }

@@ -3,16 +3,17 @@
 namespace App\Http\Requests;
 
 use App\Models\Counterparty;
-use App\Services\CounterpartyService;
-use Closure;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 
 /**
- * Create and update share one rule: a person has a name no other person of the user has (ignoring case).
+ * Create and update share one rule: a person has a name. That no other person of the user has it is checked by the CounterpartyService.
  */
 class CounterpartyRequest extends FormRequest
 {
+    /**
+     * Determine if the user is authorized to make this request.
+     */
     public function authorize(): bool
     {
         $counterparty = $this->route('counterparty');
@@ -23,19 +24,14 @@ class CounterpartyRequest extends FormRequest
     }
 
     /**
+     * Get the validation rules that apply to the request.
+     *
      * @return array<string, ValidationRule|array<mixed>|string>
      */
     public function rules(): array
     {
         return [
-            'name' => ['required', 'string', 'max:100', function (string $attribute, mixed $value, Closure $fail) {
-                $existing = app(CounterpartyService::class)->findByName($this->user(), (string) $value);
-                $editing = $this->route('counterparty');
-
-                if ($existing !== null && ! ($editing instanceof Counterparty && $editing->is($existing))) {
-                    $fail('You already have someone with this name.');
-                }
-            }],
+            'name' => ['required', 'string', 'max:100'],
         ];
     }
 }
