@@ -5,7 +5,7 @@ import type { Category } from '@/types';
 import { computed } from 'vue';
 
 interface Props {
-    category: Category;
+    category: Pick<Category, 'name' | 'icon' | 'color'>;
     size?: 'sm' | 'md';
     class?: string;
 }
