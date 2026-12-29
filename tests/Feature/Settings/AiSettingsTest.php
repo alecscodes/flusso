@@ -1,9 +1,12 @@
 <?php
 
+use App\Ai\Agents\ConnectionCheckAgent;
 use App\Models\Setting;
 use App\Models\User;
 use App\Services\Ai\AiManager;
 use App\Services\Ai\AiSettings;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Http;
 use Inertia\Testing\AssertableInertia as Assert;
 
 use function Pest\Laravel\actingAs;
@@ -133,6 +136,19 @@ test('testing the connection without a usable configuration says so', function (
     expect(app(AiManager::class)->isEnabled())->toBeFalse();
 });
 
+test('testing the connection says whether the model answered', function (int $status, string $type, string $message) {
+    app(AiSettings::class)->save(aiPayload());
+    Http::fake(['ollama:11434/*' => Http::response(['message' => ['role' => 'assistant', 'content' => '{"ok":true}'], 'done' => true], $status)]);
+
+    actingAs($this->owner)->post(route('settings.ai.test'))
+        ->assertRedirect(route('settings.ai.edit'))
+        ->assertInertiaFlash('toast.type', $type)
+        ->assertInertiaFlash('toast.message', $message);
+})->with([
+    'it does' => [200, 'success', 'The model answered.'],
+    'it does not' => [500, 'error', 'The model did not answer. Check the URL, the key and the model name.'],
+]);
+
 test('a stored key never follows a change of provider or URL', function (array $change, ?string $kept) {
     $saved = ['driver' => 'openai-compatible', 'url' => 'https://one.example/v1', 'api_key' => 'secret-one'];
     actingAs($this->owner)->patch(route('settings.ai.update'), aiPayload($saved))->assertSessionHasNoErrors();
@@ -166,5 +182,7 @@ test('the key of the environment is only used with the provider itself, never wi
 
     config(['ai.providers.openai-compatible' => ['driver' => 'openai-compatible', 'url' => null, 'key' => 'gateway-key']]);
     $settings->save(aiPayload(['driver' => 'openai-compatible', 'url' => 'https://gateway.example/v1']));
-    expect((fn () => $this->apiKey($this->settings->all()))->call($manager))->toBe('gateway-key');
+    Http::fake(['gateway.example/*' => Http::response(['choices' => [['message' => ['content' => '{"ok":true}'], 'finish_reason' => 'stop']]])]);
+    $manager->prompt(new ConnectionCheckAgent, 'Ping');
+    Http::assertSent(fn (Request $request) => $request->hasHeader('Authorization', 'Bearer gateway-key'));
 });

@@ -28,7 +28,7 @@ use Throwable;
 class AiManager
 {
     /** Drivers that work without an API key (local models and gateways). */
-    private const KEYLESS_DRIVERS = ['ollama', 'openai-compatible'];
+    private const array KEYLESS_DRIVERS = ['ollama', 'openai-compatible'];
 
     private const string PLAN_LIMIT_REACHED = 'Your ChatGPT plan, or the limit you set for Flusso in ChatGPT, is used up for now.';
 
@@ -42,6 +42,9 @@ class AiManager
     /** Why the last prompt() returned nothing, in words for the owner. */
     private ?string $problem = null;
 
+    /**
+     * Create a new ai manager instance.
+     */
     public function __construct(
         private readonly AiSettings $settings,
         private readonly ChatGptConnection $chatGpt,
@@ -87,6 +90,9 @@ class AiManager
         return $this->settings->all()['vision'];
     }
 
+    /**
+     * Build the SDK provider for the saved settings.
+     */
     public function provider(): Provider
     {
         $config = $this->settings->all();
@@ -255,16 +261,25 @@ class AiManager
         Cache::forget($this->limitPauseKey());
     }
 
+    /**
+     * Leave the used up plan alone for a while.
+     */
     private function pauseForPlanLimit(): void
     {
         Cache::put($this->limitPauseKey(), true, now()->addMinutes(self::LIMIT_PAUSE_MINUTES));
     }
 
+    /**
+     * Get the cache key of the pause of a plan (the one in use, unless named).
+     */
     private function limitPauseKey(?string $driver = null): string
     {
         return self::LIMIT_PAUSE_KEY.($driver ?? $this->settings->all()['driver']);
     }
 
+    /**
+     * Log a failed Claude Code request and put its reason in words for the owner.
+     */
     private function handleClaudeFailure(ClaudeCodeException $exception, Agent $agent): void
     {
         Log::warning('AI request through Claude Code failed.', ['agent' => $agent::class, 'reason' => $exception->reason]);
@@ -281,6 +296,9 @@ class AiManager
         };
     }
 
+    /**
+     * Log a failed ChatGPT plan request and put its reason in words for the owner.
+     */
     private function handlePlanFailure(ChatGptPlanException $exception, Agent $agent): void
     {
         Log::warning('AI request on the ChatGPT plan failed.', [

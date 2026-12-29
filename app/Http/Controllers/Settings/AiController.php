@@ -52,6 +52,9 @@ class AiController extends Controller
         ]);
     }
 
+    /**
+     * Save the AI settings, and say so when the stored key did not survive a change of provider.
+     */
     public function update(AiSettingsUpdateRequest $request, AiSettings $settings): RedirectResponse
     {
         $hadKey = $settings->hasApiKey();

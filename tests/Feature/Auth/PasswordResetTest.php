@@ -2,6 +2,7 @@
 
 use App\Models\User;
 use Illuminate\Auth\Notifications\ResetPassword;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 
 test('reset password link screen can be rendered', function () {
@@ -47,13 +48,15 @@ test('password can be reset with valid token', function () {
         $response = $this->post(route('password.update'), [
             'token' => $notification->token,
             'email' => $user->email,
-            'password' => 'password',
-            'password_confirmation' => 'password',
+            'password' => 'new-password',
+            'password_confirmation' => 'new-password',
         ]);
 
         $response
             ->assertSessionHasNoErrors()
             ->assertRedirect(route('login'));
+
+        expect(Hash::check('new-password', $user->refresh()->password))->toBeTrue();
 
         return true;
     });
@@ -70,4 +73,19 @@ test('password cannot be reset with invalid token', function () {
     ]);
 
     $response->assertSessionHasErrors('email');
+    expect(Hash::check('password', $user->refresh()->password))->toBeTrue();
+});
+
+test('the mailed link goes to the address of the app, whatever host the request named', function () {
+    Notification::fake();
+    config(['app.url' => 'https://flusso.example/']);
+    $user = User::factory()->create(['email' => 'me@example.test']);
+
+    $this->post('http://evil.example/forgot-password', ['email' => $user->email]);
+
+    Notification::assertSentTo($user, ResetPassword::class, function (ResetPassword $notification) use ($user) {
+        expect($notification->toMail($user)->actionUrl)->toBe("https://flusso.example/reset-password/{$notification->token}?email=me%40example.test");
+
+        return true;
+    });
 });

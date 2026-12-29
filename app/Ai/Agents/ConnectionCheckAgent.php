@@ -16,6 +16,9 @@ class ConnectionCheckAgent implements Agent, HasProviderOptions, HasStructuredOu
 {
     use AnswersDirectly, Promptable;
 
+    /**
+     * Get the instructions that the agent should follow.
+     */
     public function instructions(): string
     {
         return 'Answer with ok set to true.';

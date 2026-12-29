@@ -5,12 +5,14 @@ namespace App\Providers;
 use App\Actions\Fortify\CreateNewUser;
 use App\Actions\Fortify\ResetUserPassword;
 use App\Models\Setting;
+use App\Models\User;
 use App\Services\IpBanService;
 use Illuminate\Auth\Events\Failed;
+use Illuminate\Auth\Events\Login;
+use Illuminate\Auth\Notifications\ResetPassword;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Event;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
@@ -28,30 +30,29 @@ class FortifyServiceProvider extends ServiceProvider
         Fortify::resetUserPasswordsUsing(ResetUserPassword::class);
         Fortify::createUsersUsing(CreateNewUser::class);
 
+        // Never the Host header of the request: whoever asks for the mail chooses that one.
+        ResetPassword::createUrlUsing(fn (User $user, string $token): string => rtrim((string) config('app.url'), '/').route('password.reset', ['token' => $token, 'email' => $user->email], absolute: false));
+
         $this->configureViews();
         $this->configureRateLimiting();
         $this->banRepeatedFailedLogins();
     }
 
+    /**
+     * Ban visitors who keep failing to sign in; a successful login starts the count again.
+     */
     private function banRepeatedFailedLogins(): void
     {
-        Event::listen(Failed::class, function () {
-            $banned = app(IpBanService::class)->recordFailedLogin(request());
-
-            if ($banned) {
-                Log::alert('Login blocked due to IP ban', [
-                    'category' => 'security',
-                    'email' => request()->input('email'),
-                ]);
-                abort(403, 'Access denied');
-            }
-        });
+        Event::listen(Failed::class, fn () => abort_if(app(IpBanService::class)->recordFailedLogin(request()), 403, 'Access denied'));
+        Event::listen(Login::class, fn () => app(IpBanService::class)->forgetFailedLogins(request()));
     }
 
+    /**
+     * Render the authentication pages with Inertia.
+     */
     private function configureViews(): void
     {
         Fortify::loginView(fn (Request $request) => Inertia::render('Auth/Login', [
-            'canResetPassword' => Features::enabled(Features::resetPasswords()),
             'canRegister' => Features::enabled(Features::registration()) && Setting::isRegistrationAllowed(),
             'status' => $request->session()->get('status'),
         ]));
@@ -76,14 +77,18 @@ class FortifyServiceProvider extends ServiceProvider
         Fortify::confirmPasswordView(fn () => Inertia::render('Auth/ConfirmPassword'));
     }
 
+    /**
+     * Limit the login and two-factor attempts.
+     */
     private function configureRateLimiting(): void
     {
         RateLimiter::for('two-factor', fn (Request $request) => Limit::perMinute(5)->by($request->session()->get('login.id')));
 
         RateLimiter::for('login', function (Request $request) {
-            $throttleKey = Str::transliterate(Str::lower($request->input(Fortify::username())).'|'.$request->ip());
+            // This runs before the validation, so anything can be in the field.
+            $username = $request->input(Fortify::username());
 
-            return Limit::perMinute(5)->by($throttleKey);
+            return Limit::perMinute(5)->by(Str::transliterate(Str::lower(is_string($username) ? $username : '').'|'.$request->ip()));
         });
     }
 }

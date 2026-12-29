@@ -9,22 +9,22 @@ use Illuminate\Support\Facades\Crypt;
 
 /**
  * The instance-wide AI configuration, kept in one `settings` row. The API key is
- * encrypted at rest and never leaves this class except through `all()`/`apiKey()`.
+ * encrypted at rest and never leaves this class except through `all()`.
  *
  * @phpstan-type AiConfig array{enabled: bool, driver: string, url: string|null, model: string|null, api_key: string|null, vision: bool, monthly_limit: int|null, features: array<string, bool>}
  */
 class AiSettings
 {
-    public const KEY = 'ai_config';
+    public const string KEY = 'ai_config';
 
     /** The owner's ChatGPT plan instead of an API key. */
-    public const CHATGPT = 'chatgpt';
+    public const string CHATGPT = 'chatgpt';
 
     /** The owner's Claude Code program, with their own Claude subscription. */
-    public const CLAUDE_CODE = 'claude-code';
+    public const string CLAUDE_CODE = 'claude-code';
 
     /** Plenty for one household; keeps a mistake or a loop from running up a bill. */
-    public const DEFAULT_MONTHLY_LIMIT = 1000;
+    public const int DEFAULT_MONTHLY_LIMIT = 1000;
 
     /** @var AiConfig|null */
     private ?array $config = null;
@@ -34,7 +34,7 @@ class AiSettings
      *
      * @var list<string>
      */
-    public const DRIVERS = [
+    public const array DRIVERS = [
         'ollama',
         'openai-compatible',
         'openai',
@@ -50,6 +50,8 @@ class AiSettings
     ];
 
     /**
+     * Get the configuration, read once per request.
+     *
      * @return AiConfig
      */
     public function all(): array
@@ -58,6 +60,8 @@ class AiSettings
     }
 
     /**
+     * Read the stored configuration, with a default for everything that is missing.
+     *
      * @return AiConfig
      */
     private function load(): array
@@ -82,6 +86,9 @@ class AiSettings
         ];
     }
 
+    /**
+     * Determine if a readable API key is stored.
+     */
     public function hasApiKey(): bool
     {
         return $this->all()['api_key'] !== null;
@@ -162,11 +169,17 @@ class AiSettings
         $this->config = null;
     }
 
+    /**
+     * Read a monthly limit; anything but a positive number means none.
+     */
     private function limit(mixed $value): ?int
     {
         return is_numeric($value) && (int) $value > 0 ? (int) $value : null;
     }
 
+    /**
+     * Trim a text; an empty one counts as missing.
+     */
     private function filled(mixed $value): ?string
     {
         return is_string($value) && trim($value) !== '' ? trim($value) : null;

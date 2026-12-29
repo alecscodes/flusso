@@ -21,6 +21,9 @@ class ClaudeCode
         'SSL_CERT_FILE', 'SSL_CERT_DIR', 'NODE_EXTRA_CA_CERTS',
     ];
 
+    /**
+     * Determine if the owner installed the program.
+     */
     public function isInstalled(): bool
     {
         return $this->binary() !== null;
@@ -57,7 +60,11 @@ class ClaudeCode
     }
 
     /**
+     * Read the answer out of the program's event stream.
+     *
      * @return Result
+     *
+     * @throws ClaudeCodeException
      */
     private function read(string $output, bool $structured): array
     {
@@ -117,6 +124,9 @@ class ClaudeCode
         return (string) config('services.claude_code.home');
     }
 
+    /**
+     * Get the path of the program, or null when it is not installed.
+     */
     private function binary(): ?string
     {
         $binary = $this->home().'/.local/bin/claude';
@@ -125,6 +135,8 @@ class ClaudeCode
     }
 
     /**
+     * Get the environment the program starts with.
+     *
      * @return array<string, string|false> false removes a variable
      */
     private function environment(): array

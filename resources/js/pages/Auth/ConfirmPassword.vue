@@ -6,7 +6,7 @@ import { Lock } from '@lucide/vue';
 </script>
 
 <template>
-    <Head title="Confirm Password" />
+    <Head title="Confirm password" />
 
     <div class="text-center">
         <div
@@ -15,7 +15,7 @@ import { Lock } from '@lucide/vue';
             <Lock class="h-8 w-8 text-primary" />
         </div>
 
-        <h1 class="text-2xl font-bold text-foreground">
+        <h1 class="text-2xl font-semibold text-foreground">
             Confirm your password
         </h1>
         <p class="mt-2 text-muted-foreground">

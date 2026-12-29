@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Settings;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Settings\PasswordUpdateRequest;
+use App\Support\FlashToast;
 use Illuminate\Http\RedirectResponse;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -27,6 +28,8 @@ class PasswordController extends Controller
             'password' => $request->validated('password'),
         ]);
 
-        return back();
+        FlashToast::success('Password updated.');
+
+        return redirect()->route('user-password.edit');
     }
 }

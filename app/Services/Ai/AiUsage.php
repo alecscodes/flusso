@@ -23,6 +23,9 @@ class AiUsage
             ->increment('requests', 1, ['updated_at' => now()]) === 1;
     }
 
+    /**
+     * Add the tokens of an answered request to the month.
+     */
     public function record(int $inputTokens, int $outputTokens): void
     {
         DB::table('ai_usages')->where('month', $this->month())->incrementEach([
@@ -32,6 +35,8 @@ class AiUsage
     }
 
     /**
+     * Get the usage of the current month.
+     *
      * @return array{requests: int, input_tokens: int, output_tokens: int}
      */
     public function thisMonth(): array
@@ -45,6 +50,9 @@ class AiUsage
         ];
     }
 
+    /**
+     * Get the current month as stored.
+     */
     private function month(): string
     {
         return now()->format('Y-m');

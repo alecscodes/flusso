@@ -1,41 +1,31 @@
 <script setup lang="ts">
+import RegistrationController from '@/actions/App/Http/Controllers/Settings/RegistrationController';
 import { Button, Checkbox, Label } from '@/components/ui';
-import { edit } from '@/routes/settings/registration';
 import { Form, Head } from '@inertiajs/vue3';
-import { ref, watch } from 'vue';
+import { ref } from 'vue';
 
 interface Props {
-    registration_enabled: boolean;
+    registrationEnabled: boolean;
 }
 
 const props = defineProps<Props>();
 
-const registrationEnabled = ref<boolean>(props.registration_enabled);
-
-watch(
-    () => props.registration_enabled,
-    (newValue) => {
-        registrationEnabled.value = newValue;
-    },
-);
+const enabled = ref(props.registrationEnabled);
 </script>
 
 <template>
-    <Head title="Registration Settings" />
+    <Head title="Registration" />
 
     <div class="space-y-8">
         <div>
-            <h2 class="text-xl font-semibold text-foreground">
-                Registration Settings
-            </h2>
+            <h2 class="text-xl font-semibold text-foreground">Registration</h2>
             <p class="mt-1 text-sm text-muted-foreground">
                 Control whether users can register new accounts
             </p>
         </div>
 
         <Form
-            :action="edit().url"
-            method="patch"
+            v-bind="RegistrationController.update.form()"
             :options="{ preserveScroll: true }"
             class="space-y-6"
             v-slot="{ errors, processing, recentlySuccessful }"
@@ -45,7 +35,7 @@ watch(
             >
                 <Checkbox
                     id="registration_enabled"
-                    v-model="registrationEnabled"
+                    v-model="enabled"
                     class="mt-0.5"
                 />
                 <div class="space-y-1">
@@ -74,18 +64,19 @@ watch(
             <input
                 type="hidden"
                 name="registration_enabled"
-                :value="registrationEnabled ? '1' : '0'"
+                :value="enabled ? '1' : '0'"
             />
 
             <div class="flex items-center justify-end gap-4">
                 <p
                     v-show="recentlySuccessful"
+                    role="status"
                     class="text-sm text-muted-foreground"
                 >
                     Saved.
                 </p>
                 <Button type="submit" :loading="processing">
-                    Save Settings
+                    Save settings
                 </Button>
             </div>
         </Form>

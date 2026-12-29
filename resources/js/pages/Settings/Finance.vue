@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import FinanceController from '@/actions/App/Http/Controllers/Settings/FinanceController';
 import { Button, Checkbox, Input, Label } from '@/components/ui';
+import { useDate } from '@/composables';
 import { Form, Head } from '@inertiajs/vue3';
 import { ref } from 'vue';
 
 interface Props {
     resetDate: number | null;
-    countAdvancesUntilSettled?: boolean;
+    countAdvancesUntilSettled: boolean;
     currentPeriod: {
         start: string;
         end: string;
@@ -15,17 +16,17 @@ interface Props {
 
 const props = defineProps<Props>();
 
-const countNet = ref(props.countAdvancesUntilSettled ?? false);
+const { formatDate } = useDate();
+
+const countNet = ref(props.countAdvancesUntilSettled);
 </script>
 
 <template>
-    <Head title="Finance Settings" />
+    <Head title="Finance" />
 
     <div class="space-y-8">
         <div>
-            <h2 class="text-xl font-semibold text-foreground">
-                Finance Settings
-            </h2>
+            <h2 class="text-xl font-semibold text-foreground">Finance</h2>
             <p class="mt-1 text-sm text-muted-foreground">
                 Configure how your financial data is calculated and displayed.
             </p>
@@ -95,24 +96,23 @@ const countNet = ref(props.countAdvancesUntilSettled ?? false);
                     will run from the 15th of each month to the 14th of the next
                     month. This is useful if your salary arrives mid-month.
                 </p>
-                <p
-                    v-if="currentPeriod"
-                    class="mt-3 text-sm text-muted-foreground"
-                >
+                <p class="mt-3 text-sm text-muted-foreground">
                     Current period:
-                    {{ currentPeriod.start }} — {{ currentPeriod.end }}
+                    {{ formatDate(currentPeriod.start) }} to
+                    {{ formatDate(currentPeriod.end) }}
                 </p>
             </div>
 
             <div class="flex items-center justify-end gap-4">
                 <p
                     v-show="recentlySuccessful"
+                    role="status"
                     class="text-sm text-muted-foreground"
                 >
                     Saved.
                 </p>
                 <Button type="submit" :loading="processing">
-                    Save Settings
+                    Save settings
                 </Button>
             </div>
         </Form>

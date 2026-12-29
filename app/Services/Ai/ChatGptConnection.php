@@ -8,6 +8,7 @@ use App\Models\Setting;
 use App\Models\User;
 use Firebase\JWT\JWK;
 use Firebase\JWT\JWT;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Response;
@@ -35,6 +36,8 @@ class ChatGptConnection
     public const string API_URL = 'https://api.openai.com/v1';
 
     public const string USAGE_URL = 'https://chatgpt.com/settings/usage';
+
+    private const string MODELS_KEY = 'chatgpt_models';
 
     private const string HOST_KEY = 'chatgpt_host_id';
 
@@ -165,6 +168,9 @@ class ChatGptConnection
                 'refreshed_at' => now()->getTimestamp(),
                 'declined' => ! $allowed,
             ]);
+
+            // Another account or plan may offer other models.
+            Cache::forget(self::MODELS_KEY);
         });
 
         if (! $allowed) {
@@ -172,6 +178,9 @@ class ChatGptConnection
         }
     }
 
+    /**
+     * Determine if a plan is connected.
+     */
     public function isConnected(): bool
     {
         return ($this->load()['refresh_token'] ?? null) !== null;
@@ -183,11 +192,7 @@ class ChatGptConnection
      */
     public function isAvailableTo(?User $user): bool
     {
-        $connection = $this->load();
-
-        return $connection !== null
-            && $connection['refresh_token'] !== null
-            && $user?->id === $connection['user_id'];
+        return $user !== null && $this->isConnected() && $this->load()['user_id'] === $user->id;
     }
 
     /**
@@ -200,7 +205,7 @@ class ChatGptConnection
         $connection = $this->load();
 
         return [
-            'connected' => ($connection['refresh_token'] ?? null) !== null,
+            'connected' => $this->isConnected(),
             'known' => $connection !== null,
             'email' => $connection['email'] ?? null,
         ];
@@ -347,8 +352,7 @@ class ChatGptConnection
      */
     public function models(): array
     {
-        $key = 'chatgpt_models_'.md5((string) ($this->load()['client_id'] ?? ''));
-        $models = Cache::get($key);
+        $models = Cache::get(self::MODELS_KEY);
 
         if (is_array($models)) {
             return $models;
@@ -374,14 +378,18 @@ class ChatGptConnection
             ->all();
 
         if ($models !== []) {
-            Cache::put($key, $models, now()->addHour());
+            Cache::put(self::MODELS_KEY, $models, now()->addHour());
         }
 
         return $models;
     }
 
     /**
+     * Trade the code of the sign-in for tokens.
+     *
      * @return array<string, mixed>
+     *
+     * @throws ChatGptSignInException
      */
     private function exchange(string $clientId, string $code, string $verifier): array
     {
@@ -411,6 +419,8 @@ class ChatGptConnection
      * The verified person behind an ID token.
      *
      * @return array{sub: string, email: string|null}
+     *
+     * @throws ChatGptSignInException
      */
     private function identity(string $idToken, string $clientId, string $nonce): array
     {
@@ -455,6 +465,8 @@ class ChatGptConnection
     }
 
     /**
+     * Send a form to OpenAI.
+     *
      * @param  array<string, string>  $data
      */
     private function post(string $url, array $data): Response
@@ -463,14 +475,22 @@ class ChatGptConnection
     }
 
     /**
+     * Run work on the stored tokens while nobody else can change them.
+     *
      * @template T
      *
      * @param  callable(): T  $work
      * @return T
+     *
+     * @throws ChatGptSignInException
      */
     private function exclusively(callable $work): mixed
     {
-        return Cache::lock('chatgpt_connection', self::HTTP_TIMEOUT * 3)->block(self::HTTP_TIMEOUT + 5, $work);
+        try {
+            return Cache::lock('chatgpt_connection', self::HTTP_TIMEOUT * 3)->block(self::HTTP_TIMEOUT + 5, $work);
+        } catch (LockTimeoutException) {
+            throw new ChatGptSignInException('ChatGPT is busy with another request. Try again in a minute.');
+        }
     }
 
     /**
@@ -495,6 +515,8 @@ class ChatGptConnection
     }
 
     /**
+     * Store the connection, encrypted.
+     *
      * @param  Connection  $connection
      */
     private function save(array $connection): void

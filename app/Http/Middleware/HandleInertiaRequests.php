@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Services\CurrencyService;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rules\Password;
 use Inertia\Middleware;
@@ -34,7 +35,8 @@ class HandleInertiaRequests extends Middleware
                 'user' => $request->user(),
                 'canManageInstance' => (bool) $request->user()?->can('manage-instance'),
             ],
-            'sidebarOpen' => ! $request->hasCookie('sidebar_state') || $request->cookie('sidebar_state') === 'true',
+            // A closure, so it runs after the controller has added up the page's totals.
+            'missingRates' => fn (): array => app(CurrencyService::class)->missingRates(),
         ];
     }
 }

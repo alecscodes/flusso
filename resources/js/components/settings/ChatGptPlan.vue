@@ -11,6 +11,9 @@ const address = ref('');
 const error = ref<string>();
 const busy = ref<'start' | 'finish' | 'disconnect'>();
 
+// Without `only`, the saved settings replace what is typed in the rest of the form.
+const onlyChatGpt = { only: ['chatgpt', 'chatgptModels'] };
+
 const visit = (action: NonNullable<typeof busy.value>) => ({
     preserveScroll: true,
     preserveState: true,
@@ -18,18 +21,22 @@ const visit = (action: NonNullable<typeof busy.value>) => ({
     onFinish: () => (busy.value = undefined),
 });
 
-// Only the ChatGPT part is reloaded, so what is typed in the rest of the form stays.
-function start(anotherAccount = false) {
+const start = (anotherAccount = false) => {
     error.value = undefined;
     address.value = '';
     router.post(
         ChatGptController.store.url(),
         { another_account: anotherAccount },
-        { ...visit('start'), only: ['chatgpt'] },
+        { ...visit('start'), ...onlyChatGpt },
     );
-}
+};
 
-function finish() {
+// Connecting also saves the provider and the model, so everything is reloaded.
+const finish = () => {
+    if (address.value === '' || busy.value !== undefined) {
+        return;
+    }
+
     error.value = undefined;
     router.patch(
         ChatGptController.update.url(),
@@ -40,11 +47,14 @@ function finish() {
             onError: (errors) => (error.value = errors.address),
         },
     );
-}
+};
 
-function disconnect() {
-    router.delete(ChatGptController.destroy.url(), visit('disconnect'));
-}
+const disconnect = () => {
+    router.delete(ChatGptController.destroy.url(), {
+        ...visit('disconnect'),
+        ...onlyChatGpt,
+    });
+};
 </script>
 
 <template>
@@ -144,7 +154,7 @@ function disconnect() {
                 <Button
                     v-if="status.sign_in_url"
                     type="button"
-                    :disabled="!address"
+                    :disabled="address === ''"
                     :loading="busy === 'finish'"
                     @click="finish"
                 >

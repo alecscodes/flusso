@@ -29,7 +29,7 @@ const navigation = [
     { name: 'Profile', href: profileEdit.url(), icon: User },
     { name: 'Password', href: passwordEdit.url(), icon: KeyRound },
     { name: 'Appearance', href: appearanceEdit.url(), icon: Palette },
-    { name: 'Two-Factor Auth', href: twoFactorShow.url(), icon: Shield },
+    { name: 'Two-factor auth', href: twoFactorShow.url(), icon: Shield },
     {
         name: 'Registration',
         href: registrationEdit.url(),
@@ -52,7 +52,7 @@ const isActive = (href: string) => page.url.split('?')[0] === href;
 const tabBar = ref<HTMLElement | null>(null);
 
 /** The tab bar scrolls sideways on mobile: keep the current tab in view. */
-async function scrollActiveTabIntoView(): Promise<void> {
+const scrollActiveTabIntoView = async (): Promise<void> => {
     await nextTick();
 
     const bar = tabBar.value;
@@ -62,7 +62,7 @@ async function scrollActiveTabIntoView(): Promise<void> {
         bar.scrollLeft =
             tab.offsetLeft - (bar.clientWidth - tab.offsetWidth) / 2;
     }
-}
+};
 
 onMounted(scrollActiveTabIntoView);
 watch(() => page.url, scrollActiveTabIntoView);
@@ -72,7 +72,9 @@ watch(() => page.url, scrollActiveTabIntoView);
     <AppLayout>
         <div class="mx-auto max-w-4xl">
             <div class="mb-6 lg:mb-8">
-                <h1 class="text-3xl font-bold tracking-tight text-foreground">
+                <h1
+                    class="text-3xl font-semibold tracking-tight text-foreground"
+                >
                     Settings
                 </h1>
                 <p class="mt-1 text-muted-foreground">

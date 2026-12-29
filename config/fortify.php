@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\RejectArrayInput;
 use Laravel\Fortify\Features;
 
 return [
@@ -101,7 +102,7 @@ return [
     |
     */
 
-    'middleware' => ['web'],
+    'middleware' => ['web', RejectArrayInput::class, 'throttle:30,1,fortify'],
 
     /*
     |--------------------------------------------------------------------------

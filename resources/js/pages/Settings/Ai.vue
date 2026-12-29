@@ -111,13 +111,13 @@ watch([usesChatGpt, () => props.chatgptModels], ([isChatGpt, models]) => {
 });
 
 // What the chosen ChatGPT model can do is known, so nobody has to tick it.
-function onModelInput(value: string | number) {
+const onModelInput = (value: string | number) => {
     const known = props.chatgptModels?.find((item) => item.slug === value);
 
     if (usesChatGpt.value && known) {
         vision.value = known.vision;
     }
-}
+};
 
 watch(
     () => props.config,
@@ -148,7 +148,7 @@ const driverLabels: Record<string, string> = {
     xai: 'xAI',
 };
 
-const number = new Intl.NumberFormat();
+const number = new Intl.NumberFormat('en-US');
 
 const urlHints: Record<string, string> = {
     ollama: 'http://localhost:11434 (or http://ollama:11434 in Docker)',
@@ -158,7 +158,7 @@ const urlHints: Record<string, string> = {
 </script>
 
 <template>
-    <Head title="AI Settings" />
+    <Head title="AI" />
 
     <div class="space-y-8">
         <div>
@@ -212,7 +212,7 @@ const urlHints: Record<string, string> = {
                     id="driver"
                     name="driver"
                     v-model="driver"
-                    class="flex h-11 w-full rounded-xl border border-input bg-background px-4 py-2 text-base focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none md:text-sm"
+                    class="flex h-11 w-full rounded-xl border border-input bg-background px-4 py-2 text-base focus:border-primary focus:ring-2 focus:ring-ring focus:outline-none md:text-sm"
                 >
                     <option v-for="item in drivers" :key="item" :value="item">
                         {{ driverLabels[item] ?? item }}
@@ -401,19 +401,23 @@ const urlHints: Record<string, string> = {
             <div class="flex items-center justify-end gap-4">
                 <p
                     v-show="recentlySuccessful"
+                    role="status"
                     class="text-sm text-muted-foreground"
                 >
                     Saved.
                 </p>
                 <Button type="submit" :loading="processing">
-                    Save Settings
+                    Save settings
                 </Button>
             </div>
         </Form>
 
         <Form
             v-bind="AiController.test.form()"
-            :options="{ preserveScroll: true }"
+            :options="{
+                preserveScroll: true,
+                except: ['config', 'chatgptModels'],
+            }"
             v-slot="{ processing }"
         >
             <Button type="submit" variant="outline" :loading="processing">
