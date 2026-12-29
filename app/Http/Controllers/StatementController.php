@@ -77,6 +77,7 @@ class StatementController extends Controller
             ])
             ->orderByDesc('period_end')
             ->orderByDesc('created_at')
+            ->orderByDesc('id')
             ->paginate(25)
             ->withQueryString()
             ->through(fn (Statement $statement) => [
