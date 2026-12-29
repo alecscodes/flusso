@@ -38,9 +38,7 @@ class TransactionSettlement extends Model
      */
     public function scopeLive(Builder $query): Builder
     {
-        return $query
-            ->whereIn('transaction_settlements.income_transaction_id', Transaction::query()->select('id'))
-            ->whereIn('transaction_settlements.expense_transaction_id', Transaction::query()->select('id'));
+        return $query->whereHas('income')->whereHas('expense');
     }
 
     /**

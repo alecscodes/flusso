@@ -367,10 +367,13 @@ class CounterpartyService
             ];
         });
 
+        $settledExpenses = $settlements->pluck('expense_transaction_id')->flip();
+        $settledIncomes = $settlements->pluck('income_transaction_id')->flip();
+
         return [
             'balances' => $this->balances($user, $counterparty->id)[0]['balances'],
-            'advances' => $advances->filter(fn (array $advance) => $advance['remaining'] > 0 || $settlements->contains('expense_transaction_id', $advance['id']))->values()->all(),
-            'repayments' => $repayments->filter(fn (array $repayment) => $repayment['unallocated'] > 0 || $settlements->contains('income_transaction_id', $repayment['id']))->values()->all(),
+            'advances' => $advances->filter(fn (array $advance) => $advance['remaining'] > 0 || $settledExpenses->has($advance['id']))->values()->all(),
+            'repayments' => $repayments->filter(fn (array $repayment) => $repayment['unallocated'] > 0 || $settledIncomes->has($repayment['id']))->values()->all(),
             'over_settled' => $overSettled,
             'settlements' => $settlements->map(fn (TransactionSettlement $settlement) => [
                 'id' => $settlement->id,

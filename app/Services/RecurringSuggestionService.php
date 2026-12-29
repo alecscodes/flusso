@@ -86,7 +86,7 @@ class RecurringSuggestionService
             $group = $merchantOnAccount->values();
             $key = $this->merchantKey($group->firstOrFail()->description);
 
-            if ($key === '' || $this->isPlanned($key, $plannedKeys) || ($dismissals->get($key)?->hidesOn($today) ?? false)) {
+            if ($key === '' || ($dismissals->get($key)?->hidesOn($today) ?? false)) {
                 continue;
             }
 
@@ -94,7 +94,8 @@ class RecurringSuggestionService
             $row = $this->candidate($key, $recent, $currencies->all(), $categoryIds, $today)
                 ?? $this->candidate($key, $group, $currencies->all(), $categoryIds, $today);
 
-            if ($row !== null) {
+            // Last, because comparing names is the slow part.
+            if ($row !== null && ! $this->isPlanned($key, $plannedKeys)) {
                 $rows[] = $row;
             }
         }

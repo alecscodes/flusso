@@ -15,7 +15,7 @@ use Illuminate\Validation\ValidationException;
 class PaymentService
 {
     /** Enough to list a pending occurrence; paid ones also need their transaction and its account. */
-    private const RELATIONS = ['account', 'category', 'recurringPayment'];
+    private const RELATIONS = ['account:id,name', 'category:id,name,icon,color', 'recurringPayment:id,name,installments'];
 
     /**
      * Create a new payment service instance.

@@ -155,9 +155,9 @@ export interface Payment {
     skipped_at: string | null;
     created_at: string;
     updated_at: string;
-    account?: Account;
-    category?: Category;
-    recurring_payment?: RecurringPayment;
+    account?: Pick<Account, 'id' | 'name'>;
+    category?: Pick<Category, 'id' | 'name' | 'icon' | 'color'>;
+    recurring_payment?: Pick<RecurringPayment, 'id' | 'name' | 'installments'>;
     transaction?: Transaction | null;
 }
 
