@@ -21,7 +21,11 @@ export function useTransactionActions() {
         remove: (transaction: Transaction) => {
             if (
                 !removing &&
-                confirm('Are you sure you want to delete this transaction?')
+                confirm(
+                    transaction.counterparty_id
+                        ? 'Are you sure you want to delete this transaction? What was settled with it is removed too.'
+                        : 'Are you sure you want to delete this transaction?',
+                )
             ) {
                 removing = true;
                 router.delete(destroy.url(transaction), {

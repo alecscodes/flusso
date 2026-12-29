@@ -58,25 +58,12 @@ interface SettlementRow extends Settlement {
     advance: Advance;
 }
 
-interface OverSettled {
-    transaction_id: number;
-    side: 'expense' | 'income';
-    currency: string;
-    date: string;
-    description: string | null;
-    amount: number;
-    settled: number;
-    over: number;
-    settlement_ids: number[];
-}
-
 interface Props {
     counterparty: { id: number; name: string };
     balances: CounterpartyBalanceRow[];
     advances: Advance[];
     repayments: Repayment[];
     settlements: Settlement[];
-    over_settled: OverSettled[];
 }
 
 const props = defineProps<Props>();
@@ -248,63 +235,6 @@ const formErrors = computed(() => Object.values(form.errors));
                     :name="counterparty.name"
                     :balances="balances"
                 />
-            </CardContent>
-        </Card>
-
-        <Card
-            v-if="over_settled.length > 0"
-            class="border-destructive"
-            role="alert"
-        >
-            <CardHeader>
-                <CardTitle class="text-destructive">Over-settled</CardTitle>
-            </CardHeader>
-            <CardContent class="space-y-4">
-                <div
-                    v-for="item in over_settled"
-                    :key="`${item.side}-${item.transaction_id}`"
-                    class="space-y-2"
-                >
-                    <p class="text-sm">
-                        <span class="font-semibold tabular-nums">
-                            Over-settled by
-                            {{ formatCurrency(item.over, item.currency) }}:
-                        </span>
-                        the
-                        {{ item.side === 'expense' ? 'advance' : 'repayment' }}
-                        “{{ item.description || formatDate(item.date) }}” of
-                        {{ formatCurrency(item.amount, item.currency) }} has
-                        {{ formatCurrency(item.settled, item.currency) }}
-                        {{ item.side === 'expense' ? 'settled' : 'allocated' }}.
-                        Remove one of these settlements:
-                    </p>
-                    <div
-                        v-for="settlement in settlementRows.filter((row) =>
-                            item.settlement_ids.includes(row.id),
-                        )"
-                        :key="settlement.id"
-                        class="flex items-center justify-between gap-3 rounded-xl p-3 hover:bg-muted/50"
-                    >
-                        <p class="min-w-0 text-sm tabular-nums">
-                            {{
-                                formatCurrency(settlement.amount, item.currency)
-                            }}
-                            from
-                            {{ formatDate(settlement.repayment.date) }}
-                            towards
-                            {{ settlement.advance.description || 'an advance' }}
-                        </p>
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            class="text-destructive hover:bg-destructive/10 hover:text-destructive"
-                            :disabled="removal.processing"
-                            @click="removeSettlement(settlement)"
-                        >
-                            Remove
-                        </Button>
-                    </div>
-                </div>
             </CardContent>
         </Card>
 

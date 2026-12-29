@@ -294,23 +294,6 @@ test('the person page keeps everything open but only the latest hundred settleme
         ->and($props['balances'][0])->toMatchArray(['advanced' => 108.0, 'settled' => 101.0, 'received' => 110.0]);
 });
 
-test('an over-settlement older than the latest hundred settlements still comes with its settlements', function () {
-    [$user, $person, $expense, $first, $second] = advancesOverSettledSetup();
-    $old = TransactionSettlement::orderBy('id')->pluck('id')->all();
-    $row = ['user_id' => $user->id, 'account_id' => $expense->account_id, 'currency' => 'EUR', 'counterparty_id' => $person->id, 'amount' => 1, 'date' => '2026-04-12'];
-    $income = Transaction::factory()->create([...$row, 'type' => 'income', 'amount' => 100]);
-    Transaction::factory()->count(100)->create([...$row, 'type' => 'expense', 'is_advance' => true])
-        ->each(fn (Transaction $advance) => TransactionSettlement::create(['income_transaction_id' => $income->id, 'expense_transaction_id' => $advance->id, 'amount' => 1]));
-
-    $props = actingAs($user)->get(route('counterparties.show', $person))->viewData('page')['props'];
-
-    expect($props['over_settled'][0]['settlement_ids'])->toBe($old)
-        ->and(array_slice(array_column($props['settlements'], 'id'), 0, 2))->toBe($old)
-        ->and($props['settlements'])->toHaveCount(102)
-        ->and(array_column($props['advances'], 'id'))->toContain($expense->id)
-        ->and(array_column($props['repayments'], 'id'))->toContain($first->id, $second->id);
-});
-
 test('the person page lists advances and repayments with the suggestion', function () {
     [$user, $account, $person] = advancesSetup();
     $expense = advancesBook($user, $account, 'expense', 100, $person);
@@ -643,48 +626,23 @@ test('an edit that would break an existing settlement is refused and rolled back
     expect($expense->fresh()->amount)->toBe('90.00');
 });
 
-test('a deleted transaction keeps its settlements but they count for nothing until it is restored', function () {
+test('deleting a transaction removes its settlements, so what it settled is owed again', function (string $deleted, array $left, array $balance) {
     [$user, $account, $person] = advancesSetup();
     $first = advancesBook($user, $account, 'expense', 100, $person);
     $second = advancesBook($user, $account, 'expense', 50, $person);
     $income = advancesBook($user, $account, 'income', 120, $person);
     app(SettlementService::class)->allocate($user, $income, [['expense_id' => $first->id, 'amount' => 100], ['expense_id' => $second->id, 'amount' => 20]]);
-    $balances = fn () => app(CounterpartyService::class)->balances($user)[0]['balances'][0];
 
-    app(TransactionService::class)->deleteTransaction($first);
+    actingAs($user)->delete(route('transactions.destroy', $deleted === 'income' ? $income : $first))->assertRedirect();
 
-    expect(TransactionSettlement::count())->toBe(2)
-        ->and(TransactionSettlement::live()->count())->toBe(1)
-        ->and($balances())->toMatchArray([
-            'advanced' => 50.0, 'settled' => 20.0, 'outstanding' => 30.0, 'received' => 120.0, 'unallocated' => 100.0, 'balance' => -70.0,
-        ]);
+    expect(TransactionSettlement::pluck('amount')->all())->toBe($left)
+        ->and(app(CounterpartyService::class)->balances($user)[0]['balances'][0])->toMatchArray($balance);
+})->with([
+    'the advance' => ['expense', ['20.00'], ['advanced' => 50.0, 'settled' => 20.0, 'outstanding' => 30.0, 'received' => 120.0, 'unallocated' => 100.0, 'balance' => -70.0]],
+    'the repayment' => ['income', [], ['advanced' => 150.0, 'settled' => 0.0, 'outstanding' => 150.0, 'received' => 0.0, 'unallocated' => 0.0, 'balance' => 150.0]],
+]);
 
-    $first->restore();
-
-    expect(TransactionSettlement::live()->count())->toBe(2)
-        ->and($balances())->toMatchArray([
-            'advanced' => 150.0, 'settled' => 120.0, 'outstanding' => 30.0, 'received' => 120.0, 'unallocated' => 0.0, 'balance' => 30.0,
-        ]);
-
-    app(TransactionService::class)->deleteTransaction($income);
-
-    expect(TransactionSettlement::count())->toBe(2)
-        ->and(TransactionSettlement::live()->count())->toBe(0)
-        ->and($balances())->toMatchArray(['advanced' => 150.0, 'settled' => 0.0, 'received' => 0.0, 'balance' => 150.0]);
-
-    $newIncome = advancesBook($user, $account, 'income', 150, $person);
-    app(SettlementService::class)->allocate($user, $newIncome, advancesAllocation($first, 100));
-
-    expect(TransactionSettlement::live()->count())->toBe(1);
-});
-
-/**
- * An expense of 100 settled by income A, A deleted, income B settling it too, then A restored.
- *
- * @return array{0: User, 1: Counterparty, 2: Transaction, 3: Transaction, 4: Transaction}
- */
-function advancesOverSettledSetup(): array
-{
+test('an advance settled again after its repayment was deleted is never settled twice', function () {
     [$user, $account, $person] = advancesSetup();
     $expense = advancesBook($user, $account, 'expense', 100, $person);
     $first = advancesBook($user, $account, 'income', 100, $person);
@@ -692,90 +650,12 @@ function advancesOverSettledSetup(): array
     $service = app(SettlementService::class);
     $service->allocate($user, $first, advancesAllocation($expense, 100));
 
-    app(TransactionService::class)->deleteTransaction($first);
+    $first->delete();
     $service->allocate($user, $second, advancesAllocation($expense, 100));
     $first->restore();
 
-    return [$user, $person, $expense, $first, $second];
-}
-
-test('restoring a transaction never changes a settlement, even when that over-settles the other side', function () {
-    [, , $expense, $first] = advancesOverSettledSetup();
-
-    expect(TransactionSettlement::live()->count())->toBe(2)
-        ->and(TransactionSettlement::pluck('amount')->all())->toBe(['100.00', '100.00'])
-        ->and(app(SettlementService::class)->settledCents([$expense->id], TransactionType::Expense))->toBe([$expense->id => 20000])
-        ->and(app(SettlementService::class)->settledCents([$first->id], TransactionType::Income))->toBe([$first->id => 10000]);
-});
-
-test('an over-settled advance is reported with the settlements to remove and the balance stays honest', function () {
-    [$user, $person, $expense, $first, $second] = advancesOverSettledSetup();
-    $settlementIds = TransactionSettlement::orderBy('id')->pluck('id')->all();
-
-    $props = actingAs($user)->get(route('counterparties.show', $person))->assertSuccessful()->viewData('page')['props'];
-
-    expect($props['over_settled'])->toHaveCount(1)
-        ->and($props['over_settled'][0])->toMatchArray([
-            'transaction_id' => $expense->id, 'side' => 'expense', 'currency' => 'EUR',
-            'amount' => 100.0, 'settled' => 200.0, 'over' => 100.0, 'settlement_ids' => $settlementIds,
-        ])
-        ->and($props['balances'][0])->toMatchArray(['advanced' => 100.0, 'settled' => 200.0, 'outstanding' => -100.0, 'received' => 200.0, 'balance' => -100.0])
-        ->and(actingAs($user)->get(route('counterparties.index'))->viewData('page')['props']['counterparties'][0]['over_settled_count'])->toBe(1);
-});
-
-test('an income allocated past its amount is reported too', function () {
-    [$user, $account, $person] = advancesSetup();
-    $income = advancesBook($user, $account, 'income', 100, $person);
-    $firstExpense = advancesBook($user, $account, 'expense', 100, $person);
-    $secondExpense = advancesBook($user, $account, 'expense', 100, $person);
-    $service = app(SettlementService::class);
-    $service->allocate($user, $income, advancesAllocation($firstExpense, 100));
-    app(TransactionService::class)->deleteTransaction($firstExpense);
-    $service->allocate($user, $income, advancesAllocation($secondExpense, 100));
-    $firstExpense->restore();
-
-    $over = app(CounterpartyService::class)->overSettled($user);
-
-    expect($over)->toHaveCount(1)
-        ->and($over[0])->toMatchArray(['transaction_id' => $income->id, 'side' => 'income', 'amount' => 100.0, 'settled' => 200.0, 'over' => 100.0]);
-});
-
-test('removing one of the settlements clears the over-settlement', function () {
-    [$user, $person] = advancesOverSettledSetup();
-    $service = app(CounterpartyService::class);
-    $settlement = TransactionSettlement::orderBy('id')->first();
-
-    expect($service->overSettled($user))->toHaveCount(1);
-
-    actingAs($user)->delete(route('settlements.destroy', $settlement))->assertRedirect();
-
-    expect($service->overSettled($user))->toBe([])
-        ->and($service->balances($user)[0]['over_settled_count'])->toBe(0)
-        ->and(actingAs($user)->get(route('counterparties.show', $person))->viewData('page')['props']['over_settled'])->toBe([]);
-});
-
-test('over-settlements are only reported to their owner', function () {
-    [$user] = advancesOverSettledSetup();
-    $stranger = User::factory()->create();
-
-    expect(app(CounterpartyService::class)->overSettled($user))->toHaveCount(1)
-        ->and(app(CounterpartyService::class)->overSettled($stranger))->toBe([]);
-});
-
-test('settled amounts are compared in cents, so float noise is not an over-settlement', function () {
-    [$user, $account, $person] = advancesSetup();
-    $expense = advancesBook($user, $account, 'expense', 0.3, $person);
-    $small = advancesBook($user, $account, 'income', 0.1, $person);
-    $big = advancesBook($user, $account, 'income', 0.2, $person);
-    $extra = advancesBook($user, $account, 'income', 0.1, $person);
-    TransactionSettlement::create(['income_transaction_id' => $small->id, 'expense_transaction_id' => $expense->id, 'amount' => '0.10']);
-    TransactionSettlement::create(['income_transaction_id' => $big->id, 'expense_transaction_id' => $expense->id, 'amount' => '0.20']);
-
-    expect(app(CounterpartyService::class)->overSettled($user))->toBe([]);
-
-    TransactionSettlement::create(['income_transaction_id' => $extra->id, 'expense_transaction_id' => $expense->id, 'amount' => '0.01']);
-
-    expect(app(CounterpartyService::class)->overSettled($user)[0])->toMatchArray(['amount' => 0.3, 'settled' => 0.31, 'over' => 0.01]);
+    expect($service->settledCents([$expense->id], TransactionType::Expense))->toBe([$expense->id => 10000])
+        ->and(TransactionSettlement::sole()->income_transaction_id)->toBe($second->id);
 });
 
 test('deleting a person unlinks their transactions and drops the settlements', function () {
@@ -888,16 +768,6 @@ test('the transactions list carries the person for the edit form', function () {
         ->where('transactions.data', fn ($rows) => collect($rows)->contains(fn ($row) => $row['counterparty_id'] === $person->id
             && $row['is_advance'] === true
             && $row['counterparty']['name'] === 'Mama')));
-});
-
-test('a settlement can still be removed while its income is in the trash', function () {
-    [$user] = advancesOverSettledSetup();
-    $settlement = TransactionSettlement::orderBy('id')->first();
-    $settlement->income()->withTrashed()->firstOrFail()->delete();
-
-    actingAs($user)->delete(route('settlements.destroy', $settlement))->assertRedirect();
-
-    expect(TransactionSettlement::query()->whereKey($settlement->id)->exists())->toBeFalse();
 });
 
 test('a settlement whose other side was deleted does not block editing', function () {

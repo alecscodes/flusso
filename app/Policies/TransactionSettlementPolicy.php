@@ -8,10 +8,10 @@ use App\Models\User;
 class TransactionSettlementPolicy
 {
     /**
-     * Determine whether the user can delete the model (also while its income is in the trash).
+     * Determine whether the user can delete the model.
      */
     public function delete(User $user, TransactionSettlement $settlement): bool
     {
-        return $user->id === $settlement->income()->withTrashed()->value('user_id');
+        return $user->id === $settlement->income->user_id;
     }
 }

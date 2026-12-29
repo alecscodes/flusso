@@ -10,6 +10,7 @@ use App\Models\RecurringPayment;
 use App\Models\Statement;
 use App\Models\StatementLine;
 use App\Models\Transaction;
+use App\Models\TransactionSettlement;
 use App\Services\Statements\StatementMatcher;
 use Illuminate\Database\Eloquent\Builder;
 use RuntimeException;
@@ -108,11 +109,12 @@ class TransactionObserver
     }
 
     /**
-     * Fires for soft and force deletes: a payment whose transaction is gone is open again,
-     * or gone as well when its rule was deleted, since nothing is owed any more.
+     * Fires for soft and force deletes: what it settled is owed again, and a payment whose transaction
+     * is gone is open again, or gone as well when its rule was deleted, since nothing is owed any more.
      */
     public function deleted(Transaction $transaction): void
     {
+        TransactionSettlement::where('income_transaction_id', $transaction->id)->orWhere('expense_transaction_id', $transaction->id)->delete();
         Payment::where('transaction_id', $transaction->id)->whereIn('recurring_payment_id', RecurringPayment::onlyTrashed()->select('id'))->delete();
         Payment::where('transaction_id', $transaction->id)->update(['transaction_id' => null]);
 
@@ -120,8 +122,7 @@ class TransactionObserver
     }
 
     /**
-     * Its settlements count again as they were: any over-settlement this causes is
-     * shown to the owner (see CounterpartyService::overSettled), never fixed silently.
+     * Bring the balances up to date; its settlements went when it was deleted.
      */
     public function restored(Transaction $transaction): void
     {

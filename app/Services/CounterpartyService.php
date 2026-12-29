@@ -171,9 +171,7 @@ class CounterpartyService
      * advanced minus received: positive means they owe the owner, negative that they
      * overpaid (the owner owes them).
      *
-     * `over_settled_count` is how many transactions of the person are settled for more than their amount.
-     *
-     * @return list<array{id: int, name: string, over_settled_count: int, balances: list<array{currency: string, advanced: float, settled: float, outstanding: float, received: float, unallocated: float, balance: float}>}>
+     * @return list<array{id: int, name: string, balances: list<array{currency: string, advanced: float, settled: float, outstanding: float, received: float, unallocated: float, balance: float}>}>
      */
     public function balances(User $user, ?int $counterpartyId = null): array
     {
@@ -199,10 +197,8 @@ class CounterpartyService
         }
 
         $settled = TransactionSettlement::query()
-            ->live()
             ->join('transactions', 'transactions.id', '=', 'transaction_settlements.expense_transaction_id')
             ->where('transactions.user_id', $user->id)
-            ->whereNull('transactions.deleted_at')
             ->whereNotNull('transactions.counterparty_id')
             ->when($counterpartyId !== null, fn ($query) => $query->where('transactions.counterparty_id', $counterpartyId))
             ->groupBy('transactions.counterparty_id', 'transactions.currency')
@@ -215,7 +211,6 @@ class CounterpartyService
             $totals[$row->counterparty_id][$row->currency]['settled'] += Money::cents($row->total);
         }
 
-        $overSettledCounts = array_count_values(array_column($this->overSettled($user, $counterpartyId), 'counterparty_id'));
         $rows = [];
 
         foreach ($user->counterparties()->when($counterpartyId !== null, fn ($query) => $query->whereKey($counterpartyId))->orderBy('name')->get() as $counterparty) {
@@ -238,7 +233,6 @@ class CounterpartyService
             $rows[] = [
                 'id' => $counterparty->id,
                 'name' => $counterparty->name,
-                'over_settled_count' => $overSettledCounts[$counterparty->id] ?? 0,
                 'balances' => $balances,
             ];
         }
@@ -247,62 +241,9 @@ class CounterpartyService
     }
 
     /**
-     * Transactions settled for more than their amount, which restoring a deleted transaction can
-     * cause (nothing is trimmed then). Compared in cents in SQL, live settlements only. `settlement_ids`
-     * are the settlements to remove one of.
-     *
-     * @return list<array{transaction_id: int, counterparty_id: int, side: string, currency: string, date: string, description: string|null, amount: float, settled: float, over: float, settlement_ids: list<int>}>
-     */
-    public function overSettled(User $user, ?int $counterpartyId = null): array
-    {
-        $rows = [];
-
-        foreach ([TransactionType::Expense, TransactionType::Income] as $side) {
-            $column = $side === TransactionType::Income ? 'income_transaction_id' : 'expense_transaction_id';
-
-            $found = TransactionSettlement::query()
-                ->live()
-                ->join('transactions', 'transactions.id', '=', "transaction_settlements.{$column}")
-                ->where('transactions.user_id', $user->id)
-                ->whereNull('transactions.deleted_at')
-                ->whereNotNull('transactions.counterparty_id')
-                ->when($counterpartyId !== null, fn ($query) => $query->where('transactions.counterparty_id', $counterpartyId))
-                ->groupBy('transactions.id', 'transactions.counterparty_id', 'transactions.currency', 'transactions.date', 'transactions.description', 'transactions.amount')
-                ->havingRaw('round(sum(transaction_settlements.amount) * 100) > round(transactions.amount * 100)')
-                ->selectRaw('transactions.id as id, transactions.counterparty_id as counterparty_id, transactions.currency as currency, transactions.date as date, transactions.description as description, transactions.amount as amount, sum(transaction_settlements.amount) as settled, group_concat(transaction_settlements.id) as settlement_ids')
-                ->orderBy('transactions.date')
-                ->orderBy('transactions.id')
-                ->toBase()
-                ->get();
-
-            foreach ($found as $row) {
-                $amount = Money::cents($row->amount);
-                $settled = Money::cents($row->settled);
-                $ids = array_map('intval', explode(',', (string) $row->settlement_ids));
-                sort($ids);
-
-                $rows[] = [
-                    'transaction_id' => (int) $row->id,
-                    'counterparty_id' => (int) $row->counterparty_id,
-                    'side' => $side->value,
-                    'currency' => (string) $row->currency,
-                    'date' => substr((string) $row->date, 0, 10),
-                    'description' => $row->description === null ? null : (string) $row->description,
-                    'amount' => (float) ($amount / 100),
-                    'settled' => (float) ($settled / 100),
-                    'over' => (float) (($settled - $amount) / 100),
-                    'settlement_ids' => $ids,
-                ];
-            }
-        }
-
-        return $rows;
-    }
-
-    /**
      * Everything the person's page shows: the balance, every advance and repayment that is still
      * open (each repayment with the FIFO suggestion), and the latest settlements with the
-     * transactions they link. An over-settlement is always there with its settlements.
+     * transactions they link.
      *
      * @return array<string, mixed>
      */
@@ -326,10 +267,11 @@ class CounterpartyService
         $settledOfExpense = $this->settlements->settledCents($expenses->modelKeys(), TransactionType::Expense);
         $settledOfIncome = $this->settlements->settledCents($incomes->modelKeys(), TransactionType::Income);
 
-        $overSettled = $this->overSettled($user, $counterparty->id);
-        $ofPerson = fn () => TransactionSettlement::query()->live()->whereIn('income_transaction_id', $incomes->modelKeys());
-        $settlements = $ofPerson()->latest('id')->limit(self::LATEST_SETTLEMENTS)->get()
-            ->merge($ofPerson()->whereKey(array_merge(...array_column($overSettled, 'settlement_ids')))->get())
+        $settlements = TransactionSettlement::query()
+            ->whereIn('income_transaction_id', $incomes->modelKeys())
+            ->latest('id')
+            ->limit(self::LATEST_SETTLEMENTS)
+            ->get()
             ->sortBy('id');
 
         $advances = $expenses->map(function (Transaction $expense) use ($settledOfExpense) {
@@ -375,7 +317,6 @@ class CounterpartyService
             'balances' => $this->balances($user, $counterparty->id)[0]['balances'],
             'advances' => $advances->filter(fn (array $advance) => $advance['remaining'] > 0 || $settledExpenses->has($advance['id']))->values()->all(),
             'repayments' => $repayments->filter(fn (array $repayment) => $repayment['unallocated'] > 0 || $settledIncomes->has($repayment['id']))->values()->all(),
-            'over_settled' => $overSettled,
             'settlements' => $settlements->map(fn (TransactionSettlement $settlement) => [
                 'id' => $settlement->id,
                 'income_id' => $settlement->income_transaction_id,

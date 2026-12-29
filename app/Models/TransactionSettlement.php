@@ -2,7 +2,6 @@
 
 namespace App\Models;
 
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -28,17 +27,6 @@ class TransactionSettlement extends Model
         return [
             'amount' => 'decimal:2',
         ];
-    }
-
-    /**
-     * Only settlements whose income and expense are both not deleted.
-     *
-     * @param  Builder<TransactionSettlement>  $query
-     * @return Builder<TransactionSettlement>
-     */
-    public function scopeLive(Builder $query): Builder
-    {
-        return $query->whereHas('income')->whereHas('expense');
     }
 
     /**

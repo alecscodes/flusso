@@ -35,7 +35,6 @@ class SettlementService
         $column = $side === TransactionType::Income ? 'income_transaction_id' : 'expense_transaction_id';
 
         return TransactionSettlement::query()
-            ->live()
             ->whereIn($column, $transactionIds)
             ->groupBy($column)
             ->selectRaw("{$column} as transaction_id, sum(amount) as settled")
@@ -150,9 +149,8 @@ class SettlementService
      */
     public function assertStillConsistent(Transaction $transaction): void
     {
-        // Only the settlements the owner can see: one with a deleted transaction could not be removed, so it must not block.
-        $asExpense = $transaction->settlementsAsExpense()->live()->with('income')->get();
-        $asIncome = $transaction->settlementsAsIncome()->live()->with('expense')->get();
+        $asExpense = $transaction->settlementsAsExpense()->with('income')->get();
+        $asIncome = $transaction->settlementsAsIncome()->with('expense')->get();
 
         if ($asExpense->isEmpty() && $asIncome->isEmpty()) {
             return;
@@ -173,8 +171,7 @@ class SettlementService
         }
 
         $others = $asExpense->map(fn (TransactionSettlement $settlement) => $settlement->income)
-            ->concat($asIncome->map(fn (TransactionSettlement $settlement) => $settlement->expense))
-            ->filter();
+            ->concat($asIncome->map(fn (TransactionSettlement $settlement) => $settlement->expense));
 
         foreach ($others as $other) {
             if ($other->counterparty_id !== $transaction->counterparty_id) {
