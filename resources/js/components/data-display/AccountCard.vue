@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { Dropdown, DropdownItem } from '@/components/ui';
 import { useCurrency } from '@/composables';
-import { cn } from '@/lib/utils';
+import { accountGradient } from '@/lib/accounts';
+import { show } from '@/routes/accounts';
 import type { Account } from '@/types';
+import { Link } from '@inertiajs/vue3';
 import {
     AlertCircle,
     CreditCard,
@@ -18,7 +20,6 @@ import { computed } from 'vue';
 interface Props {
     account: Account;
     showActions?: boolean;
-    class?: string;
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -28,14 +29,13 @@ const props = withDefaults(defineProps<Props>(), {
 const emit = defineEmits<{
     edit: [account: Account];
     delete: [account: Account];
-    click: [account: Account];
 }>();
 
 const { formatCurrency } = useCurrency();
 
 const balance = computed(() => parseFloat(props.account.balance));
-const initialBalance = computed(() =>
-    parseFloat(props.account.initial_balance),
+const change = computed(
+    () => balance.value - parseFloat(props.account.initial_balance),
 );
 
 const isBelowThreshold = computed(
@@ -44,43 +44,12 @@ const isBelowThreshold = computed(
         props.account.alert_threshold !== null &&
         balance.value <= parseFloat(props.account.alert_threshold),
 );
-
-const balanceChange = computed(() => {
-    const change = balance.value - initialBalance.value;
-    return {
-        value: change,
-        percentage:
-            initialBalance.value !== 0
-                ? (change / initialBalance.value) * 100
-                : 0,
-        isPositive: change >= 0,
-    };
-});
-
-const cardClasses = computed(() =>
-    cn(
-        'group relative overflow-hidden rounded-2xl border border-border bg-card p-6',
-        'transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:shadow-primary/5',
-        'cursor-pointer',
-        props.class,
-    ),
-);
-
-const currencyColors: Record<string, string> = {
-    EUR: 'from-blue-500 to-indigo-600',
-    USD: 'from-emerald-500 to-teal-600',
-    GBP: 'from-purple-500 to-pink-600',
-    CHF: 'from-red-500 to-orange-600',
-    PLN: 'from-rose-500 to-red-600',
-};
-
-const gradientClass = computed(() => {
-    return currencyColors[props.account.currency] || 'from-primary to-accent';
-});
 </script>
 
 <template>
-    <div :class="cardClasses" @click="emit('click', account)">
+    <div
+        class="group relative overflow-hidden rounded-2xl border border-border bg-card p-6 transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:shadow-primary/5"
+    >
         <div class="flex items-start justify-between">
             <div class="flex items-center gap-3">
                 <div
@@ -88,7 +57,7 @@ const gradientClass = computed(() => {
                         'flex h-12 w-12 items-center justify-center rounded-xl bg-linear-to-br text-white shadow-lg',
                         account.is_savings
                             ? 'from-green-500 to-emerald-600'
-                            : gradientClass,
+                            : accountGradient(account),
                     ]"
                 >
                     <PiggyBank v-if="account.is_savings" class="h-6 w-6" />
@@ -97,18 +66,24 @@ const gradientClass = computed(() => {
                 <div>
                     <div class="flex items-center gap-2">
                         <h3 class="font-semibold text-foreground">
-                            {{ account.name }}
+                            <!-- The link covers the whole card; the actions menu comes later, so it stays on top. -->
+                            <Link
+                                :href="show(account)"
+                                class="after:absolute after:inset-0"
+                            >
+                                {{ account.name }}
+                            </Link>
                         </h3>
                         <span
                             v-if="account.is_savings"
-                            class="inline-flex items-center gap-1 rounded-full bg-green-100 px-2 py-0.5 text-xs font-medium text-green-700 dark:bg-green-900/30 dark:text-green-300"
+                            class="inline-flex items-center gap-1 rounded-full bg-green-100 px-2 py-0.5 text-xs font-medium text-green-800 dark:bg-green-900/30 dark:text-green-300"
                         >
                             <PiggyBank class="h-3 w-3" />
                             Savings
                         </span>
                         <span
                             v-if="isBelowThreshold"
-                            class="inline-flex items-center gap-1 rounded-full bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-600 dark:text-amber-400"
+                            class="inline-flex items-center gap-1 rounded-full bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-400"
                         >
                             <AlertCircle class="h-3 w-3" />
                             Low balance
@@ -124,7 +99,6 @@ const gradientClass = computed(() => {
                     <button
                         type="button"
                         :aria-label="`Actions for ${account.name}`"
-                        aria-haspopup="menu"
                         :aria-expanded="open"
                         class="rounded-lg p-1.5 text-muted-foreground transition-all hover:bg-muted hover:text-foreground focus-visible:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100"
                     >
@@ -133,7 +107,7 @@ const gradientClass = computed(() => {
                 </template>
                 <template #default="{ close }">
                     <DropdownItem
-                        @click.stop="
+                        @click="
                             close();
                             emit('edit', account);
                         "
@@ -143,7 +117,7 @@ const gradientClass = computed(() => {
                     </DropdownItem>
                     <DropdownItem
                         destructive
-                        @click.stop="
+                        @click="
                             close();
                             emit('delete', account);
                         "
@@ -156,9 +130,9 @@ const gradientClass = computed(() => {
         </div>
 
         <div class="mt-6">
-            <p class="text-sm text-muted-foreground">Current Balance</p>
+            <p class="text-sm text-muted-foreground">Current balance</p>
             <p
-                class="mt-1 text-2xl font-bold tracking-tight break-words text-foreground sm:text-3xl"
+                class="mt-1 text-2xl font-semibold tracking-tight break-words text-foreground sm:text-3xl"
             >
                 {{ formatCurrency(balance, account.currency) }}
             </p>
@@ -168,26 +142,21 @@ const gradientClass = computed(() => {
             <span
                 :class="[
                     'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium',
-                    balanceChange.isPositive
-                        ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                        : 'bg-rose-500/10 text-rose-600 dark:text-rose-400',
+                    change >= 0
+                        ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                        : 'bg-rose-500/10 text-rose-700 dark:text-rose-400',
                 ]"
             >
-                <TrendingUp v-if="balanceChange.isPositive" class="h-3 w-3" />
+                <TrendingUp v-if="change >= 0" class="h-3 w-3" />
                 <TrendingDown v-else class="h-3 w-3" />
-                {{
-                    formatCurrency(
-                        Math.abs(balanceChange.value),
-                        account.currency,
-                    )
-                }}
+                {{ formatCurrency(Math.abs(change), account.currency) }}
             </span>
             <span class="text-xs text-muted-foreground">since start</span>
         </div>
 
         <div
-            class="absolute -right-12 -bottom-12 h-32 w-32 rounded-full bg-linear-to-br opacity-10"
-            :class="gradientClass"
+            class="pointer-events-none absolute -right-12 -bottom-12 h-32 w-32 rounded-full bg-linear-to-br opacity-10"
+            :class="accountGradient(account)"
         />
     </div>
 </template>

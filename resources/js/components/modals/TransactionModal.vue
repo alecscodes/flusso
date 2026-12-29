@@ -30,18 +30,18 @@ const { formatDate } = useDate();
 const { formatCurrency } = useCurrency();
 
 const types: Record<
-    string,
+    Transaction['type'],
     { label: string; icon: Component; colors: string }
 > = {
     income: {
         label: 'Income',
         icon: ArrowDownLeft,
-        colors: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
+        colors: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
     },
     expense: {
         label: 'Expense',
         icon: ArrowUpRight,
-        colors: 'border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400',
+        colors: 'border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-400',
     },
     transfer: {
         label: 'Transfer',
@@ -50,14 +50,7 @@ const types: Record<
     },
 };
 
-const type = computed(
-    () =>
-        types[props.transaction.type] ?? {
-            label: 'Transaction',
-            icon: ArrowUpRight,
-            colors: 'border-border bg-muted text-muted-foreground',
-        },
-);
+const type = computed(() => types[props.transaction.type]);
 
 const isTransfer = computed(() => props.transaction.type === 'transfer');
 
@@ -67,16 +60,6 @@ const formatFileSize = (bytes: number): string => {
     const i = Math.floor(Math.log(bytes) / Math.log(1024));
     const r = bytes / Math.pow(1024, i);
     return Math.round(r * 100) / 100 + ' ' + sizes[i];
-};
-
-const downloadFile = (file: { id: number }) => {
-    const link = document.createElement('a');
-    link.href = downloadTransactionFile.url({
-        transaction: props.transaction.id,
-        file: file.id,
-    });
-    link.target = '_blank';
-    link.click();
 };
 </script>
 
@@ -248,10 +231,17 @@ const downloadFile = (file: { id: number }) => {
                     </div>
 
                     <Button
+                        as="a"
+                        :href="
+                            downloadTransactionFile.url({
+                                transaction: transaction.id,
+                                file: file.id,
+                            })
+                        "
+                        :aria-label="`Download ${file.original_filename}`"
                         variant="outline"
                         size="sm"
                         class="shrink-0"
-                        @click="downloadFile(file)"
                     >
                         <Download class="h-4 w-4" />
                         <span class="ml-1 hidden sm:inline">Download</span>

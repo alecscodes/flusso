@@ -22,20 +22,20 @@ const emit = defineEmits<{
 const checkboxClasses = computed(() =>
     cn(
         'peer h-5 w-5 shrink-0 rounded-md border-2 transition-all duration-200',
-        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20',
+        'focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
         'disabled:cursor-not-allowed disabled:opacity-50',
         props.modelValue
             ? 'border-primary bg-primary text-primary-foreground'
-            : 'border-muted-foreground/50 hover:border-primary/50',
-        props.class
-    )
+            : 'border-muted-foreground hover:border-primary',
+        props.class,
+    ),
 );
 
-function toggle() {
+const toggle = () => {
     if (!props.disabled) {
         emit('update:modelValue', !props.modelValue);
     }
-}
+};
 </script>
 
 <template>
@@ -48,9 +48,6 @@ function toggle() {
         :class="checkboxClasses"
         @click="toggle"
     >
-        <Check
-            v-if="modelValue"
-            class="h-3.5 w-3.5 text-white"
-        />
+        <Check v-if="modelValue" class="h-3.5 w-3.5" />
     </button>
 </template>

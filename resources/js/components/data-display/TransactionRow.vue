@@ -112,11 +112,11 @@ const receivedNote = computed(() =>
 const looks = {
     income: {
         icon: ArrowDownLeft,
-        classes: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
+        classes: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
     },
     expense: {
         icon: ArrowUpRight,
-        classes: 'bg-rose-500/10 text-rose-600 dark:text-rose-400',
+        classes: 'bg-rose-500/10 text-rose-700 dark:text-rose-400',
     },
     transfer: {
         icon: ArrowLeftRight,
@@ -129,7 +129,7 @@ const look = computed(() => {
     if (isTransferSource.value) {
         return {
             icon: ArrowUp,
-            classes: 'bg-amber-500/10 text-amber-600 dark:text-amber-400',
+            classes: 'bg-amber-500/10 text-amber-700 dark:text-amber-400',
         };
     }
 
@@ -142,21 +142,14 @@ const look = computed(() => {
 
 const rowClasses = computed(() =>
     cn(
-        'group flex cursor-pointer items-center gap-3 rounded-xl p-2 transition-colors outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-primary/30 sm:gap-4 sm:p-3',
+        'group relative flex items-center gap-3 rounded-xl p-2 transition-colors hover:bg-muted/50 sm:gap-4 sm:p-3',
         props.class,
     ),
 );
 </script>
 
 <template>
-    <div
-        :class="rowClasses"
-        role="button"
-        tabindex="0"
-        @click="emit('view', transaction)"
-        @keydown.enter.self="emit('view', transaction)"
-        @keydown.space.self.prevent="emit('view', transaction)"
-    >
+    <div :class="rowClasses">
         <div
             :class="[
                 'flex h-10 w-10 shrink-0 items-center justify-center rounded-xl',
@@ -168,9 +161,14 @@ const rowClasses = computed(() =>
 
         <div class="min-w-0 flex-1">
             <div class="flex items-baseline justify-between gap-3">
-                <p class="min-w-0 truncate font-medium text-foreground">
+                <!-- The button's ::after covers the row, so a tap anywhere on it opens the transaction. -->
+                <button
+                    type="button"
+                    class="min-w-0 cursor-pointer truncate text-left font-medium text-foreground outline-none after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-ring"
+                    @click="emit('view', transaction)"
+                >
                     {{ title }}
-                </p>
+                </button>
                 <div class="shrink-0 text-right">
                     <AmountDisplay
                         :amount="amount"
@@ -212,7 +210,6 @@ const rowClasses = computed(() =>
                 <button
                     type="button"
                     :aria-label="`Actions for ${title}`"
-                    aria-haspopup="menu"
                     :aria-expanded="open"
                     class="rounded-lg p-1.5 text-muted-foreground transition-all hover:bg-muted hover:text-foreground focus-visible:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100"
                 >
@@ -221,7 +218,7 @@ const rowClasses = computed(() =>
             </template>
             <template #default="{ close }">
                 <DropdownItem
-                    @click.stop="
+                    @click="
                         close();
                         emit('edit', transaction);
                     "
@@ -231,7 +228,7 @@ const rowClasses = computed(() =>
                 </DropdownItem>
                 <DropdownItem
                     destructive
-                    @click.stop="
+                    @click="
                         close();
                         emit('delete', transaction);
                     "

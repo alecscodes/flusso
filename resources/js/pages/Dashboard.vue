@@ -17,19 +17,20 @@ import {
     EmptyState,
 } from '@/components/ui';
 import { useCurrency, useDate } from '@/composables';
-import { show as accountShow, index as accountsIndex } from '@/routes/accounts';
+import { index as accountsIndex } from '@/routes/accounts';
 import { index as paymentsIndex } from '@/routes/payments';
 import { index as transactionsIndex } from '@/routes/transactions';
 import type {
     Account,
     CategorySpending,
+    InsightsCard as InsightsCardData,
     Liquidity,
     Payment,
     PaymentSummary,
     Period,
     Summary,
 } from '@/types';
-import { Head, Link, router } from '@inertiajs/vue3';
+import { Head, Link } from '@inertiajs/vue3';
 import {
     ArrowDownLeft,
     ArrowUpRight,
@@ -54,6 +55,7 @@ interface Props {
     totalBalance: number;
     savingsBalance: number;
     liquidity: Liquidity;
+    insights?: InsightsCardData;
 }
 
 const props = defineProps<Props>();
@@ -61,13 +63,7 @@ const props = defineProps<Props>();
 const { formatCurrency } = useCurrency();
 const { formatDate } = useDate();
 
-const primaryCurrency = computed(() => {
-    return (
-        props.paymentSummary.primary_currency ||
-        props.accounts[0]?.currency ||
-        'EUR'
-    );
-});
+const primaryCurrency = computed(() => props.paymentSummary.primary_currency);
 
 const topCategories = computed(() => {
     return props.categorySpending.slice(0, 5);
@@ -91,7 +87,9 @@ const totalCategorySpending = computed(() => {
             class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"
         >
             <div>
-                <h1 class="text-3xl font-bold tracking-tight text-foreground">
+                <h1
+                    class="text-3xl font-semibold tracking-tight text-foreground"
+                >
                     Dashboard
                 </h1>
                 <p class="mt-1 text-muted-foreground">
@@ -100,30 +98,28 @@ const totalCategorySpending = computed(() => {
                 </p>
             </div>
             <div class="flex gap-3">
-                <Link :href="transactionsIndex().url">
-                    <Button>
-                        <Plus class="h-4 w-4" />
-                        Add Transaction
-                    </Button>
-                </Link>
+                <Button :as="Link" :href="transactionsIndex().url">
+                    <Plus class="h-4 w-4" />
+                    Add transaction
+                </Button>
             </div>
         </div>
 
         <HeadsUp :liquidity="liquidity" />
 
-        <InsightsCard />
+        <InsightsCard :insights="insights" />
 
         <div
             class="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-6 xl:grid-cols-4"
         >
             <StatCard
-                title="Available Balance"
+                title="Available balance"
                 :value="formatCurrency(availableBalance, primaryCurrency)"
                 subtitle="Ready to use"
                 :icon="Wallet"
             />
             <StatCard
-                title="Total Balance"
+                title="Total balance"
                 :value="formatCurrency(totalBalance, primaryCurrency)"
                 subtitle="Including savings"
                 :icon="CircleDollarSign"
@@ -133,14 +129,12 @@ const totalCategorySpending = computed(() => {
                 title="Income (period)"
                 :value="formatCurrency(summary.income, primaryCurrency)"
                 :icon="ArrowDownLeft"
-                trend="up"
                 class="border-emerald-200 dark:border-emerald-900/50"
             />
             <StatCard
                 title="Expenses (period)"
                 :value="formatCurrency(summary.expenses, primaryCurrency)"
                 :icon="ArrowUpRight"
-                trend="down"
                 class="border-rose-200 dark:border-rose-900/50"
             />
         </div>
@@ -152,7 +146,6 @@ const totalCategorySpending = computed(() => {
                 title="Net (period)"
                 :value="formatCurrency(summary.net, primaryCurrency)"
                 :icon="TrendingUp"
-                :trend="summary.net >= 0 ? 'up' : 'down'"
             />
             <StatCard
                 title="Planned expenses"
@@ -165,7 +158,7 @@ const totalCategorySpending = computed(() => {
             />
             <StatCard
                 v-if="savingsBalance > 0"
-                title="Savings Balance"
+                title="Savings balance"
                 :value="formatCurrency(savingsBalance, primaryCurrency)"
                 subtitle="Set aside for future"
                 :icon="CircleDollarSign"
@@ -180,11 +173,14 @@ const totalCategorySpending = computed(() => {
                         class="flex flex-row items-center justify-between"
                     >
                         <CardTitle>Accounts</CardTitle>
-                        <Link :href="accountsIndex().url">
-                            <Button variant="ghost" size="sm">
-                                View All
-                            </Button>
-                        </Link>
+                        <Button
+                            :as="Link"
+                            :href="accountsIndex().url"
+                            variant="ghost"
+                            size="sm"
+                        >
+                            View all
+                        </Button>
                     </CardHeader>
                     <CardContent>
                         <div
@@ -196,7 +192,6 @@ const totalCategorySpending = computed(() => {
                                 :key="account.id"
                                 :account="account"
                                 :show-actions="false"
-                                @click="router.visit(accountShow.url(account))"
                             />
                         </div>
                         <EmptyState
@@ -206,12 +201,10 @@ const totalCategorySpending = computed(() => {
                             :icon="Wallet"
                         >
                             <template #action>
-                                <Link :href="accountsIndex().url">
-                                    <Button>
-                                        <Plus class="h-4 w-4" />
-                                        Add Account
-                                    </Button>
-                                </Link>
+                                <Button :as="Link" :href="accountsIndex().url">
+                                    <Plus class="h-4 w-4" />
+                                    Add account
+                                </Button>
                             </template>
                         </EmptyState>
                     </CardContent>
@@ -221,7 +214,7 @@ const totalCategorySpending = computed(() => {
                     <CardHeader
                         class="flex flex-row items-center justify-between"
                     >
-                        <CardTitle>Spending by Category</CardTitle>
+                        <CardTitle>Spending by category</CardTitle>
                     </CardHeader>
                     <CardContent>
                         <div v-if="topCategories.length > 0" class="space-y-4">
@@ -286,13 +279,16 @@ const totalCategorySpending = computed(() => {
                     >
                         <CardTitle class="flex items-center gap-2">
                             <Calendar class="h-5 w-5 text-primary" />
-                            Upcoming Payments
+                            Upcoming payments
                         </CardTitle>
-                        <Link :href="paymentsIndex().url">
-                            <Button variant="ghost" size="sm">
-                                View All
-                            </Button>
-                        </Link>
+                        <Button
+                            :as="Link"
+                            :href="paymentsIndex().url"
+                            variant="ghost"
+                            size="sm"
+                        >
+                            View all
+                        </Button>
                     </CardHeader>
                     <CardContent>
                         <div v-if="overduePayments.length > 0" class="mb-4">
@@ -318,7 +314,7 @@ const totalCategorySpending = computed(() => {
                                 v-if="overduePayments.length > 0"
                                 class="mb-2 text-sm font-medium text-muted-foreground"
                             >
-                                Coming Up
+                                Coming up
                             </p>
                             <div class="space-y-3">
                                 <PaymentCard

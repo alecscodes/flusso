@@ -88,7 +88,12 @@ export interface RecurringPayment {
     status?: 'active' | 'paused' | 'finished';
     account?: Account;
     category?: Category;
+    /** Only on the planned payment's own page. */
     payments?: Payment[];
+    /** Only in the planned payments list: its payments, how many are paid and the earliest one still owed. */
+    payments_count?: number;
+    paid_payments_count?: number;
+    next_due_date?: string | null;
     /** Only on the planned payments pages: the latest paid amount strays from the rule's by more than 10%. */
     price_change?: { rule_amount: string; last_paid_amount: string } | null;
 }
@@ -227,7 +232,6 @@ export interface LiquidityForecast {
 export interface LiquidityAlert {
     id: string;
     message: string;
-    created_at: string;
 }
 
 export interface Liquidity {
@@ -260,24 +264,11 @@ export interface CounterpartyBalance {
     balances: CounterpartyBalanceRow[];
 }
 
-export interface InsightsChange {
-    amount: number;
-    percent: number | null;
-}
-
-export interface InsightsSummary {
-    income: number;
-    expenses: number;
-    net: number;
-    transaction_count: number;
-}
-
 export interface InsightsCard {
     period: Period & { is_current: boolean };
     currency: string;
     is_estimate: boolean;
-    summary: InsightsSummary;
-    expense_change: InsightsChange;
+    summary: Summary;
     sentence: string;
 }
 
@@ -286,7 +277,6 @@ export interface InsightsTopCategory {
     name: string;
     color: string | null;
     total: number;
-    previous_total: number;
     change_amount: number;
     change_percent: number | null;
 }
@@ -306,7 +296,6 @@ export interface InsightsExpense {
     category: string | null;
     amount: number;
     currency: string;
-    amount_primary: number;
 }
 
 export interface InsightsPaymentLine {
@@ -315,7 +304,7 @@ export interface InsightsPaymentLine {
     due_date: string;
     amount: number;
     currency: string;
-    type: string;
+    type: 'income' | 'expense';
 }
 
 export interface InsightsPerson {
@@ -325,10 +314,8 @@ export interface InsightsPerson {
 }
 
 export interface Insights extends InsightsCard {
-    previous_period: Period;
-    compared_until: string;
     navigation: { previous: string; next: string | null };
-    previous_summary: InsightsSummary;
+    previous_summary: Summary;
     top_categories: InsightsTopCategory[];
     unusual_categories: InsightsUnusualCategory[];
     biggest_expenses: InsightsExpense[];

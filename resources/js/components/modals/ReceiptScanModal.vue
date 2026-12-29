@@ -7,7 +7,8 @@ import {
     ModalFooter,
     SearchableSelect,
 } from '@/components/ui';
-import { useCurrency, useDate } from '@/composables';
+import { useDate } from '@/composables';
+import { formatAmount } from '@/lib/utils';
 import { scan, store } from '@/routes/receipts';
 import type { Account, Category } from '@/types';
 import { useForm, useHttp } from '@inertiajs/vue3';
@@ -23,16 +24,18 @@ type AmountMode = 'exact' | 'round_up';
 
 interface Proposal {
     mode: ScanMode;
-    amounts: AmountMode;
     merchant: string | null;
     date: string | null;
     total: number | null;
+    /** The category of a total scan; the lines of a split one have their own. */
+    category_id: number | null;
     lines: Array<{
         description: string;
         amount: number;
         category_id: number | null;
     }>;
-    transactions: Array<{ category_id: number | null }>;
+    /** Lines on the receipt the model could not make sense of. */
+    skipped_lines: number;
     token: string;
 }
 
@@ -62,10 +65,13 @@ const ACCOUNT_KEY = 'flusso.receipts.account';
 const TOLERANCE_CENTS = 5;
 
 const { toInputFormat } = useDate();
-const { formatCurrency } = useCurrency();
 const formId = useId();
 
-function remembered<T extends string>(key: string, allowed: T[], fallback: T) {
+const remembered = <T extends string>(
+    key: string,
+    allowed: T[],
+    fallback: T,
+) => {
     try {
         const value = localStorage.getItem(key);
 
@@ -73,15 +79,15 @@ function remembered<T extends string>(key: string, allowed: T[], fallback: T) {
     } catch {
         return fallback;
     }
-}
+};
 
-function remember(key: string, value: string) {
+const remember = (key: string, value: string) => {
     try {
         localStorage.setItem(key, value);
     } catch {
         // Private mode or blocked storage: the choice simply is not remembered.
     }
-}
+};
 
 const mode = ref<ScanMode>(remembered(MODE_KEY, ['total', 'split'], 'total'));
 const amounts = ref<AmountMode>(
@@ -96,19 +102,18 @@ watch(amounts, (value) => remember(AMOUNTS_KEY, value));
 const step = ref<'upload' | 'review'>('upload');
 const scanner = useHttp({
     image: null as File | null,
-    mode: mode.value as string,
-    amounts: amounts.value as string,
+    mode: mode.value,
 });
 const scanError = ref('');
 
-function pickImage(event: Event) {
+const pickImage = (event: Event) => {
     const file = (event.target as HTMLInputElement).files?.[0] ?? null;
 
     scanner.image = file;
     scanError.value = '';
-}
+};
 
-async function runScan() {
+const runScan = async () => {
     if (!scanner.image) {
         scanError.value = 'Choose a photo of the receipt first.';
 
@@ -116,7 +121,6 @@ async function runScan() {
     }
 
     scanner.mode = mode.value;
-    scanner.amounts = amounts.value;
     scanError.value = '';
 
     try {
@@ -133,10 +137,15 @@ async function runScan() {
 
         startReview(proposal);
     } catch {
+        // Closing the dialog cancels the reading.
+        if (!props.open) {
+            return;
+        }
+
         scanError.value =
             'The receipt could not be read. You can still add the transaction by hand.';
     }
-}
+};
 
 // --- Step 2: review the proposal -------------------------------------------
 
@@ -180,7 +189,7 @@ const categoryOptions = computed(() => [
 const currency = computed(
     () =>
         props.accounts.find((a) => a.id.toString() === form.account_id)
-            ?.currency ?? 'EUR',
+            ?.currency,
 );
 
 const isSplit = computed(() => proposal.value?.mode === 'split');
@@ -196,11 +205,11 @@ const totalCategory = computed({
 });
 
 // A total scan is one amount, whatever its category; a split one has an amount per category.
-function editKey(categoryId: string): string {
+const editKey = (categoryId: string): string => {
     return isSplit.value ? categoryId : 'total';
-}
+};
 
-function startReview(result: Proposal) {
+const startReview = (result: Proposal) => {
     // The account picked before, or the only one. Never a guess: the wrong account is also the wrong currency.
     const accountIds = props.accounts.map((a) => a.id.toString());
     const accountId =
@@ -227,9 +236,7 @@ function startReview(result: Proposal) {
                   {
                       description: result.merchant ?? '',
                       cents: Math.round((result.total ?? 0) * 100),
-                      category_id: toCategory(
-                          result.transactions[0]?.category_id ?? null,
-                      ),
+                      category_id: toCategory(result.category_id),
                   },
               ];
 
@@ -241,11 +248,11 @@ function startReview(result: Proposal) {
     clearEdits();
     adjustTo.value = groups.value[0]?.category_id ?? '';
     step.value = 'review';
-}
+};
 
-function clearEdits() {
+const clearEdits = () => {
     Object.keys(edited).forEach((key) => delete edited[key]);
-}
+};
 
 // Moving a line to another category makes any typed group amount stale.
 watch(
@@ -263,10 +270,10 @@ watch(
     { deep: true },
 );
 
-/** The same rule as the server: to the cent, or up to the next whole unit. */
-function applyMode(cents: number): number {
+/** To the cent, or up to the next whole unit. */
+const applyMode = (cents: number): number => {
     return amounts.value === 'round_up' ? Math.ceil(cents / 100) * 100 : cents;
-}
+};
 
 const groups = computed(() => {
     const sums = new Map<string, number>();
@@ -308,18 +315,18 @@ const groupOptions = computed(() =>
     groups.value.map((g) => ({ value: g.category_id, label: g.name })),
 );
 
-function addAdjustment() {
+const addAdjustment = () => {
     lines.value.push({
         description: 'Adjustment',
         cents: differenceCents.value,
         category_id: adjustTo.value,
         adjustment: true,
     });
-}
+};
 
-function removeAdjustment(index: number) {
+const removeAdjustment = (index: number) => {
     lines.value.splice(index, 1);
-}
+};
 
 const invalidAmount = computed(() =>
     groups.value.some((g) => !(parseFloat(g.amount) > 0)),
@@ -327,7 +334,7 @@ const invalidAmount = computed(() =>
 
 const errorMessages = computed(() => Object.values(form.errors));
 
-function submit() {
+const submit = () => {
     form.transform((data) => ({
         ...data,
         transactions: groups.value.map((g) => ({
@@ -341,17 +348,19 @@ function submit() {
             emit('close');
         },
     });
-}
+};
 
-function back() {
+const back = () => {
     step.value = 'upload';
-}
+};
 
-// Every opening starts from the photo again.
+// Every opening starts from the photo again; closing stops a reading, so its answer never lands in the next one.
 watch(
     () => props.open,
     (open) => {
-        if (open) {
+        if (!open) {
+            scanner.cancel();
+        } else {
             step.value = 'upload';
             scanner.image = null;
             scanError.value = '';
@@ -387,13 +396,17 @@ watch(
                     @change="pickImage"
                 />
                 <p class="text-xs text-muted-foreground">
-                    JPEG, PNG or WebP, up to 10 MB.
+                    {{
+                        scanner.image
+                            ? `Chosen: ${scanner.image.name}`
+                            : 'JPEG, PNG or WebP, up to 10 MB.'
+                    }}
                 </p>
             </div>
 
             <fieldset class="space-y-2">
                 <legend class="text-sm font-medium text-foreground">
-                    What to create
+                    What to add
                 </legend>
                 <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
                     <label
@@ -511,8 +524,24 @@ watch(
                         :error="form.errors.date"
                         required
                     />
+                    <p
+                        v-if="proposal?.date === null"
+                        class="text-xs text-muted-foreground"
+                    >
+                        No date was found on the receipt, so this is today.
+                    </p>
                 </div>
             </div>
+
+            <p
+                v-if="proposal && proposal.skipped_lines > 0"
+                class="text-sm font-medium text-foreground"
+                role="status"
+            >
+                {{ proposal.skipped_lines }}
+                {{ proposal.skipped_lines === 1 ? 'line' : 'lines' }} could not
+                be read.
+            </p>
 
             <div class="space-y-2">
                 <Label for="receipt-description">Description</Label>
@@ -533,16 +562,16 @@ watch(
                     class="flex items-start gap-2 text-sm font-medium text-foreground"
                 >
                     <AlertTriangle
-                        class="mt-0.5 h-4 w-4 shrink-0 text-amber-600"
+                        class="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400"
                     />
                     <span>
                         The items add up to
-                        {{ formatCurrency(linesCents / 100, currency) }} but the
+                        {{ formatAmount(linesCents / 100, currency) }} but the
                         receipt total is
-                        {{ formatCurrency(proposal?.total ?? 0, currency) }}
+                        {{ formatAmount(proposal?.total ?? 0, currency) }}
                         (difference
-                        {{ formatCurrency(differenceCents / 100, currency) }}).
-                        A discount or a missed item may explain it.
+                        {{ formatAmount(differenceCents / 100, currency) }}). A
+                        discount or a missed item may explain it.
                     </span>
                 </p>
                 <div class="flex flex-col gap-2 sm:flex-row sm:items-end">
@@ -571,8 +600,8 @@ watch(
                 <h3 class="text-sm font-semibold text-foreground">
                     {{
                         groups.length === 1
-                            ? 'Transaction to create'
-                            : 'Transactions to create'
+                            ? 'Transaction to add'
+                            : 'Transactions to add'
                     }}
                 </h3>
                 <div
@@ -604,6 +633,12 @@ watch(
                         "
                     />
                 </div>
+                <p v-if="invalidAmount" class="text-sm text-destructive">
+                    Every amount must be above 0.
+                    <template v-if="isSplit">
+                        A discount can move to the category it belongs to.
+                    </template>
+                </p>
                 <p class="text-xs text-muted-foreground">
                     <template v-if="form.account_id">
                         Amounts are in {{ currency }}, the currency of the
@@ -627,7 +662,7 @@ watch(
                             {{ line.description || 'Item' }}
                         </span>
                         <span class="text-sm tabular-nums sm:text-right">
-                            {{ formatCurrency(line.cents / 100, currency) }}
+                            {{ formatAmount(line.cents / 100, currency) }}
                         </span>
                         <div class="flex items-center gap-2">
                             <SearchableSelect
@@ -672,7 +707,7 @@ watch(
                         form.processing || invalidAmount || !form.account_id
                     "
                 >
-                    Create
+                    Add
                     {{ groups.length === 1 ? 'transaction' : 'transactions' }}
                 </Button>
             </ModalFooter>

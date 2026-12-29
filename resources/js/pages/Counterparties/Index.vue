@@ -16,6 +16,7 @@ import { assign, show, store } from '@/routes/counterparties';
 import type { CounterpartyBalance } from '@/types';
 import { Head, Link, router, useForm } from '@inertiajs/vue3';
 import { Plus, Users } from '@lucide/vue';
+import { ref } from 'vue';
 
 interface Suggestion {
     transaction_id: number;
@@ -39,20 +40,26 @@ const { formatDate } = useDate();
 
 const form = useForm({ name: '' });
 
-function addPerson() {
+const addPerson = () => {
     form.post(store.url(), {
         preserveScroll: true,
         onSuccess: () => form.reset(),
     });
-}
+};
 
-function link(suggestion: Suggestion) {
+const linking = ref(false);
+
+const link = (suggestion: Suggestion) => {
     router.post(
         assign.url(suggestion.counterparty_id),
         { transaction_id: suggestion.transaction_id },
-        { preserveScroll: true },
+        {
+            preserveScroll: true,
+            onStart: () => (linking.value = true),
+            onFinish: () => (linking.value = false),
+        },
     );
-}
+};
 </script>
 
 <template>
@@ -60,7 +67,7 @@ function link(suggestion: Suggestion) {
 
     <div class="space-y-8">
         <div>
-            <h1 class="text-3xl font-bold tracking-tight text-foreground">
+            <h1 class="text-3xl font-semibold tracking-tight text-foreground">
                 People
             </h1>
             <p class="mt-1 text-muted-foreground">
@@ -90,7 +97,7 @@ function link(suggestion: Suggestion) {
                         :disabled="form.processing || !form.name.trim()"
                     >
                         <Plus class="h-4 w-4" />
-                        Add
+                        Add person
                     </Button>
                 </form>
             </CardContent>
@@ -123,11 +130,19 @@ function link(suggestion: Suggestion) {
                     <Button
                         size="sm"
                         variant="outline"
+                        :disabled="linking"
                         @click="link(suggestion)"
                     >
                         Link to {{ suggestion.counterparty_name }}
                     </Button>
                 </div>
+                <p
+                    v-if="$page.props.errors.transaction_id"
+                    class="text-sm text-destructive"
+                    role="alert"
+                >
+                    {{ $page.props.errors.transaction_id }}
+                </p>
             </CardContent>
         </Card>
 

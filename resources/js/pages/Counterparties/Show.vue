@@ -52,6 +52,12 @@ interface Settlement {
     amount: number;
 }
 
+/** A settlement with the repayment and the advance it connects. */
+interface SettlementRow extends Settlement {
+    repayment: Repayment;
+    advance: Advance;
+}
+
 interface OverSettled {
     transaction_id: number;
     side: 'expense' | 'income';
@@ -110,11 +116,11 @@ const openAdvances = computed(() =>
     ),
 );
 
-const allocated = computed(() =>
+const allocatedCents = computed(() =>
     openAdvances.value.reduce(
         (sum, a) =>
             picked.value[a.id]
-                ? sum + (parseFloat(amounts.value[a.id]) || 0)
+                ? sum + Math.round(Number(amounts.value[a.id]) * 100)
                 : sum,
         0,
     ),
@@ -123,20 +129,20 @@ const allocated = computed(() =>
 const overAllocated = computed(
     () =>
         !!selectedIncome.value &&
-        Math.round(allocated.value * 100) >
+        allocatedCents.value >
             Math.round(selectedIncome.value.unallocated * 100),
 );
 
 const canSettle = computed(
     () =>
         !!selectedIncome.value &&
-        allocated.value > 0 &&
+        allocatedCents.value > 0 &&
         !overAllocated.value &&
         !form.processing,
 );
 
 // The suggestion fills the amounts: oldest advances first, as much as the income covers.
-function applySuggestion() {
+const applySuggestion = () => {
     picked.value = {};
     amounts.value = {};
 
@@ -148,16 +154,16 @@ function applySuggestion() {
         picked.value[item.expense_id] = true;
         amounts.value[item.expense_id] = item.amount;
     }
-}
+};
 
-// Follows the data: after settling, the next income that still has money left is picked.
+// Follows the data: after settling, the next income that still has money left is picked. A refused
+// settlement sends the same data again: what the owner typed stays.
 watch(
-    openRepayments,
-    (repayments) => {
-        if (
-            !repayments.some((r) => r.id.toString() === selectedIncomeId.value)
-        ) {
-            selectedIncomeId.value = repayments[0]?.id.toString() ?? '';
+    () => openRepayments.value.map((r) => `${r.id}:${r.unallocated}`).join(),
+    () => {
+        if (!selectedIncome.value) {
+            selectedIncomeId.value =
+                openRepayments.value[0]?.id.toString() ?? '';
         }
 
         applySuggestion();
@@ -167,7 +173,7 @@ watch(
 
 watch(selectedIncomeId, applySuggestion);
 
-function settle() {
+const settle = () => {
     if (!selectedIncome.value) {
         return;
     }
@@ -180,24 +186,34 @@ function settle() {
         .map((a) => ({ expense_id: a.id, amount: amounts.value[a.id] }));
 
     form.post(storeSettlement.url(), { preserveScroll: true });
-}
+};
 
-function removeSettlement(settlement: Settlement) {
-    router.delete(destroySettlement.url(settlement.id), {
-        preserveScroll: true,
-    });
-}
+const removing = ref(false);
 
-const advanceById = computed(
-    () => new Map(props.advances.map((a) => [a.id, a])),
-);
-const repaymentById = computed(
-    () => new Map(props.repayments.map((r) => [r.id, r])),
-);
+const removeSettlement = (settlement: SettlementRow) => {
+    if (
+        confirm(
+            `Remove this settlement of ${formatCurrency(settlement.amount, settlement.advance.currency)}? Both transactions stay.`,
+        )
+    ) {
+        router.delete(destroySettlement.url(settlement.id), {
+            preserveScroll: true,
+            onStart: () => (removing.value = true),
+            onFinish: () => (removing.value = false),
+        });
+    }
+};
 
-const settlementById = computed(
-    () => new Map(props.settlements.map((s) => [s.id, s])),
-);
+const settlementRows = computed<SettlementRow[]>(() => {
+    const repayments = new Map(props.repayments.map((r) => [r.id, r]));
+    const advances = new Map(props.advances.map((a) => [a.id, a]));
+
+    return props.settlements.map((settlement) => ({
+        ...settlement,
+        repayment: repayments.get(settlement.income_id)!,
+        advance: advances.get(settlement.expense_id)!,
+    }));
+});
 
 const formErrors = computed(() => Object.values(form.errors));
 </script>
@@ -209,14 +225,17 @@ const formErrors = computed(() => Object.values(form.errors));
         <div class="flex items-center gap-4">
             <Button
                 :as="Link"
-                :href="counterpartiesIndex().url"
+                :href="counterpartiesIndex.url()"
+                aria-label="Back to people"
                 variant="ghost"
                 size="icon"
             >
                 <ArrowLeft class="size-4" />
             </Button>
             <div>
-                <h1 class="text-2xl font-semibold tracking-tight">
+                <h1
+                    class="text-3xl font-semibold tracking-tight text-foreground"
+                >
                     {{ counterparty.name }}
                 </h1>
                 <p class="text-sm text-muted-foreground">
@@ -262,38 +281,27 @@ const formErrors = computed(() => Object.values(form.errors));
                         Remove one of these settlements:
                     </p>
                     <div
-                        v-for="id in item.settlement_ids"
-                        :key="id"
+                        v-for="settlement in settlementRows.filter((row) =>
+                            item.settlement_ids.includes(row.id),
+                        )"
+                        :key="settlement.id"
                         class="flex items-center justify-between gap-3 rounded-xl p-3 hover:bg-muted/50"
                     >
                         <p class="min-w-0 text-sm tabular-nums">
                             {{
-                                formatCurrency(
-                                    settlementById.get(id)?.amount ?? 0,
-                                    item.currency,
-                                )
+                                formatCurrency(settlement.amount, item.currency)
                             }}
                             from
-                            {{
-                                formatDate(
-                                    repaymentById.get(
-                                        settlementById.get(id)?.income_id ?? 0,
-                                    )?.date ?? '',
-                                )
-                            }}
+                            {{ formatDate(settlement.repayment.date) }}
                             towards
-                            {{
-                                advanceById.get(
-                                    settlementById.get(id)?.expense_id ?? 0,
-                                )?.description || 'an advance'
-                            }}
+                            {{ settlement.advance.description || 'an advance' }}
                         </p>
                         <Button
-                            v-if="settlementById.has(id)"
                             variant="ghost"
                             size="sm"
-                            class="text-destructive hover:text-destructive"
-                            @click="removeSettlement(settlementById.get(id)!)"
+                            class="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                            :disabled="removing"
+                            @click="removeSettlement(settlement)"
                         >
                             Remove
                         </Button>
@@ -402,7 +410,7 @@ const formErrors = computed(() => Object.values(form.errors));
                             Settling
                             {{
                                 formatCurrency(
-                                    allocated,
+                                    allocatedCents / 100,
                                     selectedIncome?.currency,
                                 )
                             }}
@@ -537,11 +545,17 @@ const formErrors = computed(() => Object.values(form.errors));
 
         <Card v-if="settlements.length > 0">
             <CardHeader>
-                <CardTitle>Settlements</CardTitle>
+                <CardTitle>
+                    {{
+                        settlements.length < 100
+                            ? 'Settlements'
+                            : 'Latest settlements'
+                    }}
+                </CardTitle>
             </CardHeader>
             <CardContent class="space-y-2">
                 <div
-                    v-for="settlement in settlements"
+                    v-for="settlement in settlementRows"
                     :key="settlement.id"
                     class="flex items-center justify-between gap-3 rounded-xl p-3 hover:bg-muted/50"
                 >
@@ -550,28 +564,20 @@ const formErrors = computed(() => Object.values(form.errors));
                             {{
                                 formatCurrency(
                                     settlement.amount,
-                                    advanceById.get(settlement.expense_id)
-                                        ?.currency,
+                                    settlement.advance.currency,
                                 )
                             }}
                         </span>
                         from
-                        {{
-                            formatDate(
-                                repaymentById.get(settlement.income_id)?.date ??
-                                    '',
-                            )
-                        }}
+                        {{ formatDate(settlement.repayment.date) }}
                         towards
-                        {{
-                            advanceById.get(settlement.expense_id)
-                                ?.description || 'an advance'
-                        }}
+                        {{ settlement.advance.description || 'an advance' }}
                     </p>
                     <Button
                         variant="ghost"
                         size="sm"
-                        class="text-destructive hover:text-destructive"
+                        class="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                        :disabled="removing"
                         @click="removeSettlement(settlement)"
                     >
                         Remove

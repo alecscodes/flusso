@@ -69,7 +69,7 @@ const colors = [
 
 <template>
     <Form
-        v-slot="{ processing }"
+        v-slot="{ errors, processing }"
         :id="formId"
         :action="action"
         :method="method"
@@ -78,12 +78,13 @@ const colors = [
     >
         <div class="space-y-4">
             <div class="space-y-2">
-                <Label for="name" required>Category Name</Label>
+                <Label for="name" required>Category name</Label>
                 <Input
                     id="name"
                     v-model="formData.name"
                     name="name"
-                    placeholder="e.g., Groceries, Salary"
+                    placeholder="e.g. Groceries, Salary"
+                    :error="errors.name"
                     required
                 />
             </div>
@@ -91,8 +92,9 @@ const colors = [
             <input type="hidden" name="type" :value="formData.type" />
 
             <div class="space-y-2">
-                <Label>Icon</Label>
+                <Label for="icon_search">Icon</Label>
                 <Input
+                    id="icon_search"
                     v-model="iconSearch"
                     type="search"
                     placeholder="Search icons..."
@@ -143,6 +145,9 @@ const colors = [
                     </p>
                 </div>
                 <input type="hidden" name="icon" :value="formData.icon" />
+                <p v-if="errors.icon" class="text-sm text-destructive">
+                    {{ errors.icon }}
+                </p>
             </div>
 
             <div class="space-y-2">
@@ -152,6 +157,8 @@ const colors = [
                         v-for="color in colors"
                         :key="color"
                         type="button"
+                        :aria-label="color"
+                        :aria-pressed="formData.color === color"
                         :class="[
                             'h-8 w-8 rounded-full border-2 transition-all',
                             formData.color === color
@@ -163,6 +170,8 @@ const colors = [
                     />
                     <button
                         type="button"
+                        aria-label="Pick custom color"
+                        :aria-pressed="!colors.includes(formData.color)"
                         :class="[
                             'h-8 w-8 rounded-full border-2 transition-all',
                             colors.includes(formData.color)
@@ -180,8 +189,12 @@ const colors = [
                     type="color"
                     class="sr-only"
                     aria-hidden="true"
+                    tabindex="-1"
                 />
                 <input type="hidden" name="color" :value="formData.color" />
+                <p v-if="errors.color" class="text-sm text-destructive">
+                    {{ errors.color }}
+                </p>
             </div>
 
             <div class="rounded-xl border border-border bg-muted/30 p-4">
@@ -205,7 +218,7 @@ const colors = [
                         class="h-4 w-4"
                     />
                     <span v-else class="h-4 w-4" aria-hidden="true" />
-                    {{ formData.name || 'Category Name' }}
+                    {{ formData.name || 'Category name' }}
                 </span>
             </div>
         </div>
@@ -215,7 +228,7 @@ const colors = [
                 Cancel
             </Button>
             <Button type="submit" :form="formId" :disabled="processing">
-                {{ isEditing ? 'Update Category' : 'Create Category' }}
+                {{ isEditing ? 'Save changes' : 'Add category' }}
             </Button>
         </ModalFooter>
     </Form>

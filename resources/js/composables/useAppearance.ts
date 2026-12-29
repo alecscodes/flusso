@@ -1,120 +1,45 @@
 import type { Appearance, ResolvedAppearance } from '@/types/ui';
-import type { ComputedRef, Ref } from 'vue';
-import { computed, onMounted, ref } from 'vue';
+import { usePreferredDark } from '@vueuse/core';
+import { computed, ref, watchEffect } from 'vue';
 
-export type { Appearance, ResolvedAppearance };
+const appearance = ref(
+    (localStorage.getItem('appearance') as Appearance | null) ?? 'system',
+);
+const systemIsDark = usePreferredDark();
 
-export type UseAppearanceReturn = {
-    appearance: Ref<Appearance>;
-    resolvedAppearance: ComputedRef<ResolvedAppearance>;
-    updateAppearance: (value: Appearance) => void;
-};
-
-function updateTheme(value: Appearance): void {
-    if (typeof window === 'undefined') {
-        return;
+const resolvedAppearance = computed<ResolvedAppearance>(() => {
+    if (appearance.value === 'system') {
+        return systemIsDark.value ? 'dark' : 'light';
     }
 
-    if (value === 'system') {
-        const mediaQueryList = window.matchMedia(
-            '(prefers-color-scheme: dark)',
-        );
-        const systemTheme = mediaQueryList.matches ? 'dark' : 'light';
+    return appearance.value;
+});
 
-        document.documentElement.classList.toggle(
-            'dark',
-            systemTheme === 'dark',
-        );
-    } else {
-        document.documentElement.classList.toggle('dark', value === 'dark');
-    }
-}
+const isDark = computed(() => resolvedAppearance.value === 'dark');
 
-const setCookie = (name: string, value: string, days = 365): void => {
-    if (typeof document === 'undefined') {
-        return;
-    }
-
-    const maxAge = days * 24 * 60 * 60;
-
-    document.cookie = `${name}=${value};path=/;max-age=${maxAge};SameSite=Lax`;
+const updateAppearance = (value: Appearance): void => {
+    appearance.value = value;
+    localStorage.setItem('appearance', value);
+    // The server reads the cookie to render the first paint in the right theme.
+    document.cookie = `appearance=${value};path=/;max-age=${365 * 24 * 60 * 60};SameSite=Lax`;
 };
 
-const mediaQuery = (): MediaQueryList | null => {
-    if (typeof window === 'undefined') {
-        return null;
-    }
+const toggleTheme = (): void =>
+    updateAppearance(isDark.value ? 'light' : 'dark');
 
-    return window.matchMedia('(prefers-color-scheme: dark)');
-};
-
-const getStoredAppearance = (): Appearance | null => {
-    if (typeof window === 'undefined') {
-        return null;
-    }
-
-    return localStorage.getItem('appearance') as Appearance | null;
-};
-
-const prefersDark = (): boolean => {
-    if (typeof window === 'undefined') {
-        return false;
-    }
-
-    return window.matchMedia('(prefers-color-scheme: dark)').matches;
-};
-
-const handleSystemThemeChange = (): void => {
-    const currentAppearance = getStoredAppearance();
-
-    updateTheme(currentAppearance || 'system');
-};
-
+/** Keeps the page in the chosen theme, also when the system switches its own. */
 export function initializeTheme(): void {
-    if (typeof window === 'undefined') {
-        return;
-    }
-
-    const savedAppearance = getStoredAppearance();
-    updateTheme(savedAppearance || 'system');
-
-    mediaQuery()?.addEventListener('change', handleSystemThemeChange);
+    watchEffect(() =>
+        document.documentElement.classList.toggle('dark', isDark.value),
+    );
 }
 
-const appearance = ref<Appearance>('system');
-
-export function useAppearance(): UseAppearanceReturn {
-    onMounted(() => {
-        const savedAppearance = localStorage.getItem(
-            'appearance',
-        ) as Appearance | null;
-
-        if (savedAppearance) {
-            appearance.value = savedAppearance;
-        }
-    });
-
-    const resolvedAppearance = computed<ResolvedAppearance>(() => {
-        if (appearance.value === 'system') {
-            return prefersDark() ? 'dark' : 'light';
-        }
-
-        return appearance.value;
-    });
-
-    function updateAppearance(value: Appearance): void {
-        appearance.value = value;
-
-        localStorage.setItem('appearance', value);
-
-        setCookie('appearance', value);
-
-        updateTheme(value);
-    }
-
+export function useAppearance() {
     return {
         appearance,
         resolvedAppearance,
+        isDark,
         updateAppearance,
+        toggleTheme,
     };
 }

@@ -7,8 +7,8 @@ import {
     SearchableSelect,
     Switch,
 } from '@/components/ui';
-import { useCurrency, useDate } from '@/composables';
-import { intervalLabel } from '@/lib/utils';
+import { useDate } from '@/composables';
+import { formatAmount, intervalLabel } from '@/lib/utils';
 import type { Account, Category, RecurringPayment } from '@/types';
 import { useForm } from '@inertiajs/vue3';
 import { computed, useId } from 'vue';
@@ -44,7 +44,6 @@ type Repeat = 'once' | 'repeat';
 type Ends = 'never' | 'date' | 'count';
 
 const { toInputFormat, formatDate } = useDate();
-const { formatCurrency } = useCurrency();
 const formId = useId();
 
 const rule = props.recurringPayment;
@@ -83,10 +82,14 @@ const accountOptions = computed(() =>
     })),
 );
 
+// An edited rule keeps its category even if that was deleted since.
 const categoryOptions = computed(() =>
-    props.categories.map((c) => ({
+    [
+        ...props.categories,
+        ...(rule?.category?.deleted_at ? [rule.category] : []),
+    ].map((c) => ({
         value: c.id.toString(),
-        label: c.type === 'income' ? `${c.name} (income)` : c.name,
+        label: `${c.name}${c.type === 'income' ? ' (income)' : ''}${c.deleted_at ? ' · deleted' : ''}`,
     })),
 );
 
@@ -106,7 +109,7 @@ const endOptions: Array<{ value: Ends; label: string }> = [
 const currency = computed(
     () =>
         props.accounts.find((a) => a.id.toString() === form.account_id)
-            ?.currency ?? 'EUR',
+            ?.currency,
 );
 
 const isOnce = computed(() => form.repeat === 'once');
@@ -115,7 +118,7 @@ const isOnce = computed(() => form.repeat === 'once');
  * Occurrence n: always counted from the start date, month ends clamp
  * (31 Jan + 1 month = 28 Feb), exactly like the server does.
  */
-function dateFor(n: number): Date {
+const dateFor = (n: number): Date => {
     const [year, month, day] = form.start_date.split('-').map(Number);
     const steps = n * (parseInt(form.interval_value) || 1);
 
@@ -132,38 +135,36 @@ function dateFor(n: number): Date {
     const lastDay = new Date(targetYear, targetMonth + 1, 0).getDate();
 
     return new Date(targetYear, targetMonth, Math.min(day, lastDay));
-}
+};
 
 const preview = computed(() => {
     if (!form.start_date) return null;
 
-    const amount = parseFloat(form.amount) || 0;
-    const money = formatCurrency(amount, currency.value);
+    const money = formatAmount(form.amount || 0, currency.value);
 
     if (isOnce.value) {
         return `1 × ${money} · on ${formatDate(dateFor(0))}`;
     }
 
-    if (form.ends === 'never') {
-        return `${money} ${intervalLabel(parseInt(form.interval_value) || 1, form.interval_type).toLowerCase()}, until you stop it`;
-    }
-
-    let count = 0;
-
     if (form.ends === 'count') {
-        count = parseInt(form.installments) || 0;
-    } else if (form.end_date) {
-        while (count < 600 && toInputFormat(dateFor(count)) <= form.end_date) {
-            count++;
-        }
+        const count = parseInt(form.installments) || 0;
+
+        return count > 0
+            ? `${count} × ${money} · last on ${formatDate(dateFor(count - 1))}`
+            : null;
     }
 
-    return count > 0
-        ? `${count} × ${money} · last on ${formatDate(dateFor(count - 1))}`
-        : null;
+    if (form.ends === 'date' && !form.end_date) return null;
+
+    const interval = intervalLabel(
+        parseInt(form.interval_value) || 1,
+        form.interval_type,
+    ).toLowerCase();
+
+    return `${money} ${interval}, until ${form.ends === 'date' ? formatDate(form.end_date) : 'you stop it'}`;
 });
 
-function submit() {
+const submit = () => {
     form.transform((data) => {
         const once = data.repeat === 'once';
 
@@ -187,7 +188,7 @@ function submit() {
         preserveScroll: true,
         onSuccess: () => emit('success'),
     });
-}
+};
 </script>
 
 <template>
@@ -198,12 +199,10 @@ function submit() {
                 <Input
                     id="name"
                     v-model="form.name"
-                    placeholder="e.g., Netflix, Rent, Insurance"
+                    placeholder="e.g. Netflix, Rent, Insurance"
                     required
+                    :error="form.errors.name"
                 />
-                <p v-if="form.errors.name" class="text-sm text-destructive">
-                    {{ form.errors.name }}
-                </p>
             </div>
 
             <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -216,13 +215,8 @@ function submit() {
                         search-placeholder="Search account..."
                         :options="accountOptions"
                         required
+                        :error="form.errors.account_id"
                     />
-                    <p
-                        v-if="form.errors.account_id"
-                        class="text-sm text-destructive"
-                    >
-                        {{ form.errors.account_id }}
-                    </p>
                 </div>
 
                 <div class="space-y-2">
@@ -234,13 +228,8 @@ function submit() {
                         search-placeholder="Search category..."
                         :options="categoryOptions"
                         required
+                        :error="form.errors.category_id"
                     />
-                    <p
-                        v-if="form.errors.category_id"
-                        class="text-sm text-destructive"
-                    >
-                        {{ form.errors.category_id }}
-                    </p>
                 </div>
             </div>
 
@@ -256,16 +245,14 @@ function submit() {
                         placeholder="0.00"
                         class="pr-16"
                         required
+                        :error="form.errors.amount"
                     />
                     <span
-                        class="absolute top-1/2 right-4 -translate-y-1/2 text-sm text-muted-foreground"
+                        class="absolute top-5.5 right-4 -translate-y-1/2 text-sm text-muted-foreground"
                     >
                         {{ currency }}
                     </span>
                 </div>
-                <p v-if="form.errors.amount" class="text-sm text-destructive">
-                    {{ form.errors.amount }}
-                </p>
             </div>
 
             <div class="space-y-2">
@@ -278,6 +265,7 @@ function submit() {
                         ] as const"
                         :key="option.value"
                         type="button"
+                        :aria-pressed="form.repeat === option.value"
                         :class="[
                             'rounded-xl border-2 px-4 py-2.5 text-sm font-medium transition-all',
                             form.repeat === option.value
@@ -328,13 +316,8 @@ function submit() {
                     v-model="form.start_date"
                     type="date"
                     required
+                    :error="form.errors.start_date"
                 />
-                <p
-                    v-if="form.errors.start_date"
-                    class="text-sm text-destructive"
-                >
-                    {{ form.errors.start_date }}
-                </p>
             </div>
 
             <div v-if="!isOnce" class="space-y-2">
@@ -344,6 +327,7 @@ function submit() {
                         v-for="option in endOptions"
                         :key="option.value"
                         type="button"
+                        :aria-pressed="form.ends === option.value"
                         :class="[
                             'rounded-xl border-2 px-2 py-2.5 text-xs font-medium transition-all sm:text-sm',
                             form.ends === option.value
@@ -399,7 +383,7 @@ function submit() {
                         until you turn it on again.
                     </p>
                 </div>
-                <Switch v-model="form.is_active" />
+                <Switch v-model="form.is_active" aria-label="Active" />
             </div>
 
             <p v-if="isEditing" class="text-sm text-muted-foreground">

@@ -29,6 +29,7 @@ defineProps<Props>();
                 :href="categoriesIndex().url"
                 variant="ghost"
                 size="icon"
+                aria-label="Back to categories"
             >
                 <ArrowLeft class="size-4" />
             </Button>

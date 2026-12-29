@@ -33,27 +33,27 @@ const props = defineProps<Props>();
 const { formatCurrency } = useCurrency();
 const { formatDate } = useDate();
 
-function periodUrl(date: string): string {
+const periodUrl = (date: string): string => {
     return insightsIndex({ query: { date } }).url;
-}
+};
 
-function percent(value: number | null): string {
+const percent = (value: number | null): string => {
     if (value === null) {
         return 'new';
     }
 
     return `${value > 0 ? '+' : ''}${value}%`;
-}
+};
 
-function changeClass(amount: number): string {
+const changeClass = (amount: number): string => {
     if (amount === 0) {
         return 'text-muted-foreground';
     }
 
     return amount > 0
-        ? 'text-rose-600 dark:text-rose-400'
-        : 'text-emerald-600 dark:text-emerald-400';
-}
+        ? 'text-rose-700 dark:text-rose-400'
+        : 'text-emerald-700 dark:text-emerald-400';
+};
 
 // A running period is compared with the same days of the one before it.
 const previousLabel = computed(() =>
@@ -72,11 +72,13 @@ const money = (amount: number, currency = props.insights.currency) =>
             class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"
         >
             <div>
-                <h1 class="text-3xl font-bold tracking-tight text-foreground">
+                <h1
+                    class="text-3xl font-semibold tracking-tight text-foreground"
+                >
                     Insights
                 </h1>
                 <p class="mt-1 text-muted-foreground">
-                    {{ formatDate(insights.period.start) }} -
+                    {{ formatDate(insights.period.start) }} to
                     {{ formatDate(insights.period.end) }}
                     <span v-if="insights.is_estimate">
                         · totals are an estimate at today's rates
@@ -84,21 +86,25 @@ const money = (amount: number, currency = props.insights.currency) =>
                 </p>
             </div>
             <div class="flex items-center gap-2">
-                <Link :href="periodUrl(insights.navigation.previous)">
-                    <Button variant="outline" size="sm">
-                        <ChevronLeft class="h-4 w-4" />
-                        Previous
-                    </Button>
-                </Link>
-                <Link
-                    v-if="insights.navigation.next"
-                    :href="periodUrl(insights.navigation.next)"
+                <Button
+                    :as="Link"
+                    :href="periodUrl(insights.navigation.previous)"
+                    variant="outline"
+                    size="sm"
                 >
-                    <Button variant="outline" size="sm">
-                        Next
-                        <ChevronRight class="h-4 w-4" />
-                    </Button>
-                </Link>
+                    <ChevronLeft class="h-4 w-4" />
+                    Previous
+                </Button>
+                <Button
+                    v-if="insights.navigation.next"
+                    :as="Link"
+                    :href="periodUrl(insights.navigation.next)"
+                    variant="outline"
+                    size="sm"
+                >
+                    Next
+                    <ChevronRight class="h-4 w-4" />
+                </Button>
             </div>
         </div>
 
@@ -136,20 +142,17 @@ const money = (amount: number, currency = props.insights.currency) =>
                 title="Income"
                 :value="money(insights.summary.income)"
                 :icon="ArrowDownLeft"
-                trend="up"
             />
             <StatCard
                 title="Expenses"
                 :value="money(insights.summary.expenses)"
-                :subtitle="`${insights.summary.transaction_count} transactions · ${previousLabel}: ${money(insights.previous_summary.expenses)}`"
+                :subtitle="`${money(insights.previous_summary.expenses)} ${previousLabel}`"
                 :icon="ArrowUpRight"
-                trend="down"
             />
             <StatCard
                 title="Net"
                 :value="money(insights.summary.net)"
                 :icon="TrendingUp"
-                :trend="insights.summary.net >= 0 ? 'up' : 'down'"
             />
         </div>
 
@@ -322,11 +325,12 @@ const money = (amount: number, currency = props.insights.currency) =>
                                     {{ payment.name }} ·
                                     {{ formatDate(payment.due_date) }}
                                 </span>
-                                <span>
-                                    {{
-                                        money(payment.amount, payment.currency)
-                                    }}
-                                </span>
+                                <AmountDisplay
+                                    :amount="payment.amount"
+                                    :currency="payment.currency"
+                                    :type="payment.type"
+                                    size="sm"
+                                />
                             </li>
                         </ul>
                     </div>
@@ -347,11 +351,12 @@ const money = (amount: number, currency = props.insights.currency) =>
                                     {{ payment.name }} ·
                                     {{ formatDate(payment.due_date) }}
                                 </span>
-                                <span>
-                                    {{
-                                        money(payment.amount, payment.currency)
-                                    }}
-                                </span>
+                                <AmountDisplay
+                                    :amount="payment.amount"
+                                    :currency="payment.currency"
+                                    :type="payment.type"
+                                    size="sm"
+                                />
                             </li>
                         </ul>
                     </div>
@@ -387,8 +392,8 @@ const money = (amount: number, currency = props.insights.currency) =>
                             <span
                                 :class="
                                     person.balance > 0
-                                        ? 'text-emerald-600 dark:text-emerald-400'
-                                        : 'text-rose-600 dark:text-rose-400'
+                                        ? 'text-amber-700 dark:text-amber-400'
+                                        : 'text-sky-700 dark:text-sky-400'
                                 "
                             >
                                 {{

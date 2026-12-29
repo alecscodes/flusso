@@ -6,7 +6,7 @@ import {
     CardHeader,
     CardTitle,
 } from '@/components/ui';
-import { useDate } from '@/composables';
+import { useCurrency, useDate } from '@/composables';
 import { read as readAlerts } from '@/routes/liquidity-alerts';
 import type { Liquidity } from '@/types';
 import { router } from '@inertiajs/vue3';
@@ -18,11 +18,12 @@ interface Props {
 
 defineProps<Props>();
 
+const { formatCurrency } = useCurrency();
 const { formatDate } = useDate();
 
-function markAlertsRead() {
+const markAlertsRead = () => {
     router.post(readAlerts().url, {}, { preserveScroll: true });
-}
+};
 </script>
 
 <template>
@@ -76,7 +77,12 @@ function markAlertsRead() {
                                     'text-destructive': payment.rate_missing,
                                 }"
                             >
-                                {{ payment.amount }} {{ payment.currency }}
+                                {{
+                                    formatCurrency(
+                                        payment.amount,
+                                        payment.currency,
+                                    )
+                                }}
                                 <template v-if="payment.rate_missing">
                                     (no rate)
                                 </template>

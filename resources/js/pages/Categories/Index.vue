@@ -34,33 +34,47 @@ const editingCategory = ref<Category | null>(null);
 const lastEditingCategory = useLastValue(editingCategory);
 const createType = ref<'income' | 'expense'>('expense');
 
-const incomeCategories = computed(() =>
-    props.categories.filter((c) => c.type === 'income'),
-);
-const expenseCategories = computed(() =>
-    props.categories.filter((c) => c.type === 'expense'),
-);
+const groups = computed(() => [
+    {
+        type: 'income' as const,
+        title: 'Income categories',
+        dot: 'bg-emerald-500',
+        icon: ArrowUp,
+        emptyTitle: 'No income categories',
+        emptyDescription: 'Add categories to organize your income',
+        categories: props.categories.filter((c) => c.type === 'income'),
+    },
+    {
+        type: 'expense' as const,
+        title: 'Expense categories',
+        dot: 'bg-rose-500',
+        icon: Tag,
+        emptyTitle: 'No expense categories',
+        emptyDescription: 'Add categories to organize your expenses',
+        categories: props.categories.filter((c) => c.type === 'expense'),
+    },
+]);
 
-function openCreateModal(type: 'income' | 'expense') {
+const openCreateModal = (type: 'income' | 'expense') => {
     createType.value = type;
     showCreateModal.value = true;
-}
+};
 
-function openEditModal(category: Category) {
+const openEditModal = (category: Category) => {
     editingCategory.value = category;
     showEditModal.value = true;
-}
+};
 
-function closeEditModal() {
+const closeEditModal = () => {
     showEditModal.value = false;
     editingCategory.value = null;
-}
+};
 
-function deleteCategory(category: Category) {
+const deleteCategory = (category: Category) => {
     if (confirm(`Are you sure you want to delete "${category.name}"?`)) {
         router.delete(destroyCategory.url(category));
     }
-}
+};
 </script>
 
 <template>
@@ -71,7 +85,9 @@ function deleteCategory(category: Category) {
             class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"
         >
             <div>
-                <h1 class="text-3xl font-bold tracking-tight text-foreground">
+                <h1
+                    class="text-3xl font-semibold tracking-tight text-foreground"
+                >
                     Categories
                 </h1>
                 <p class="mt-1 text-muted-foreground">
@@ -81,27 +97,27 @@ function deleteCategory(category: Category) {
         </div>
 
         <div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
-            <Card>
+            <Card v-for="group in groups" :key="group.type">
                 <CardHeader class="flex flex-row items-center justify-between">
                     <CardTitle class="flex items-center gap-2">
-                        <div class="h-3 w-3 rounded-full bg-emerald-500" />
-                        Income Categories
+                        <div :class="['h-3 w-3 rounded-full', group.dot]" />
+                        {{ group.title }}
                     </CardTitle>
-                    <Button size="sm" @click="openCreateModal('income')">
+                    <Button size="sm" @click="openCreateModal(group.type)">
                         <Plus class="h-4 w-4" />
                         Add
                     </Button>
                 </CardHeader>
                 <CardContent>
-                    <div v-if="incomeCategories.length > 0" class="space-y-2">
+                    <div v-if="group.categories.length > 0" class="space-y-2">
                         <div
-                            v-for="category in incomeCategories"
+                            v-for="category in group.categories"
                             :key="category.id"
                             class="group flex items-center justify-between rounded-xl p-3 transition-colors hover:bg-muted/50"
                         >
                             <CategoryBadge :category="category" size="md" />
                             <div
-                                class="flex gap-1 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100"
+                                class="flex gap-1 transition-opacity [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100"
                             >
                                 <Button
                                     variant="ghost"
@@ -113,7 +129,7 @@ function deleteCategory(category: Category) {
                                 <Button
                                     variant="ghost"
                                     size="sm"
-                                    class="text-destructive hover:text-destructive"
+                                    class="text-destructive hover:bg-destructive/10 hover:text-destructive"
                                     @click="deleteCategory(category)"
                                 >
                                     Delete
@@ -123,78 +139,18 @@ function deleteCategory(category: Category) {
                     </div>
                     <EmptyState
                         v-else
-                        title="No income categories"
-                        description="Add categories to organize your income"
-                        :icon="ArrowUp"
+                        :title="group.emptyTitle"
+                        :description="group.emptyDescription"
+                        :icon="group.icon"
                         class="py-8"
                     >
                         <template #action>
                             <Button
                                 size="sm"
-                                @click="openCreateModal('income')"
+                                @click="openCreateModal(group.type)"
                             >
                                 <Plus class="h-4 w-4" />
-                                Add Category
-                            </Button>
-                        </template>
-                    </EmptyState>
-                </CardContent>
-            </Card>
-
-            <Card>
-                <CardHeader class="flex flex-row items-center justify-between">
-                    <CardTitle class="flex items-center gap-2">
-                        <div class="h-3 w-3 rounded-full bg-rose-500" />
-                        Expense Categories
-                    </CardTitle>
-                    <Button size="sm" @click="openCreateModal('expense')">
-                        <Plus class="h-4 w-4" />
-                        Add
-                    </Button>
-                </CardHeader>
-                <CardContent>
-                    <div v-if="expenseCategories.length > 0" class="space-y-2">
-                        <div
-                            v-for="category in expenseCategories"
-                            :key="category.id"
-                            class="group flex items-center justify-between rounded-xl p-3 transition-colors hover:bg-muted/50"
-                        >
-                            <CategoryBadge :category="category" size="md" />
-                            <div
-                                class="flex gap-1 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100"
-                            >
-                                <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    @click="openEditModal(category)"
-                                >
-                                    Edit
-                                </Button>
-                                <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    class="text-destructive hover:text-destructive"
-                                    @click="deleteCategory(category)"
-                                >
-                                    Delete
-                                </Button>
-                            </div>
-                        </div>
-                    </div>
-                    <EmptyState
-                        v-else
-                        title="No expense categories"
-                        description="Add categories to organize your expenses"
-                        :icon="Tag"
-                        class="py-8"
-                    >
-                        <template #action>
-                            <Button
-                                size="sm"
-                                @click="openCreateModal('expense')"
-                            >
-                                <Plus class="h-4 w-4" />
-                                Add Category
+                                Add category
                             </Button>
                         </template>
                     </EmptyState>
@@ -204,7 +160,7 @@ function deleteCategory(category: Category) {
 
         <Modal
             :open="showCreateModal"
-            title="Create Category"
+            title="Add category"
             :description="`Add a new ${createType} category`"
             @close="showCreateModal = false"
         >
@@ -219,7 +175,7 @@ function deleteCategory(category: Category) {
 
         <Modal
             :open="showEditModal"
-            title="Edit Category"
+            title="Edit category"
             description="Update category details"
             @close="closeEditModal"
         >

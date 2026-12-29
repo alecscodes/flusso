@@ -3,7 +3,6 @@ import { useAppearance } from '@/composables';
 import { home } from '@/routes';
 import { Link } from '@inertiajs/vue3';
 import { CreditCard, Moon, Sun } from '@lucide/vue';
-import { computed } from 'vue';
 import { Toaster } from 'vue-sonner';
 
 defineProps<{
@@ -11,13 +10,7 @@ defineProps<{
     description?: string;
 }>();
 
-const { resolvedAppearance, updateAppearance } = useAppearance();
-
-const isDark = computed(() => resolvedAppearance.value === 'dark');
-
-function toggleTheme(): void {
-    updateAppearance(resolvedAppearance.value === 'dark' ? 'light' : 'dark');
-}
+const { resolvedAppearance, isDark, toggleTheme } = useAppearance();
 </script>
 
 <template>
@@ -29,9 +22,13 @@ function toggleTheme(): void {
                 >
                     <CreditCard class="h-5 w-5 text-white" />
                 </div>
-                <span class="text-xl font-bold text-foreground">Flusso</span>
+                <span class="text-xl font-semibold text-foreground"
+                    >Flusso</span
+                >
             </Link>
             <button
+                type="button"
+                aria-label="Toggle theme"
                 class="rounded-xl p-2.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                 @click="toggleTheme"
             >
@@ -43,7 +40,7 @@ function toggleTheme(): void {
             <div class="w-full max-w-md">
                 <div v-if="title" class="mb-8 text-center">
                     <h1
-                        class="text-3xl font-bold tracking-tight text-foreground"
+                        class="text-3xl font-semibold tracking-tight text-foreground"
                     >
                         {{ title }}
                     </h1>
@@ -70,6 +67,6 @@ function toggleTheme(): void {
                 reserved.
             </p>
         </footer>
-        <Toaster theme="system" position="top-right" />
+        <Toaster :theme="resolvedAppearance" position="top-right" />
     </div>
 </template>

@@ -17,9 +17,9 @@ const { formatDate } = useDate();
 
 const open = ref(false);
 
-function showAgain(item: DismissedSuggestion) {
+const showAgain = (item: DismissedSuggestion) => {
     router.delete(restore({ key: item.key }).url, { preserveScroll: true });
-}
+};
 </script>
 
 <template>

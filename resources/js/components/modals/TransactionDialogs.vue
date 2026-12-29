@@ -38,7 +38,7 @@ onBeforeUnmount(() => {
     <div class="hidden">
         <Modal
             :open="creating !== null"
-            title="Add Transaction"
+            title="Add transaction"
             description="Record an expense, an income or a transfer"
             size="lg"
             @close="creating = null"
@@ -58,7 +58,7 @@ onBeforeUnmount(() => {
 
         <Modal
             :open="!!editing"
-            title="Edit Transaction"
+            title="Edit transaction"
             description="Update transaction details"
             size="lg"
             @close="editing = null"

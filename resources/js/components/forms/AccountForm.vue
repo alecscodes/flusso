@@ -5,6 +5,7 @@ import {
     Label,
     ModalFooter,
     SearchableSelect,
+    Switch,
 } from '@/components/ui';
 import { useCurrency } from '@/composables';
 import type { Account } from '@/types';
@@ -52,7 +53,7 @@ const popularCurrencies = [
 
 const currencyOptions = computed(() => {
     const popular = popularCurrencies.map((c) => ({ value: c, label: c }));
-    const rest = supportedCurrencies.value
+    const rest = supportedCurrencies
         .filter((c) => !popularCurrencies.includes(c))
         .map((c) => ({ value: c, label: c }));
     return [...popular, ...rest];
@@ -61,7 +62,7 @@ const currencyOptions = computed(() => {
 
 <template>
     <Form
-        v-slot="{ processing }"
+        v-slot="{ errors, processing }"
         :id="formId"
         :action="action"
         :method="method"
@@ -70,12 +71,13 @@ const currencyOptions = computed(() => {
     >
         <div class="space-y-4">
             <div class="space-y-2">
-                <Label for="name" required>Account Name</Label>
+                <Label for="name" required>Account name</Label>
                 <Input
                     id="name"
                     v-model="formData.name"
                     name="name"
-                    placeholder="e.g., Main Checking, Savings"
+                    placeholder="e.g. Main checking, Savings"
+                    :error="errors.name"
                     required
                 />
             </div>
@@ -90,11 +92,12 @@ const currencyOptions = computed(() => {
                     placeholder="Select currency"
                     search-placeholder="Search currency..."
                     :options="currencyOptions"
+                    :error="errors.currency"
                 />
             </div>
 
             <div class="space-y-2">
-                <Label for="balance">Current Balance</Label>
+                <Label for="balance">Current balance</Label>
                 <Input
                     id="balance"
                     v-model="formData.balance"
@@ -103,6 +106,7 @@ const currencyOptions = computed(() => {
                     step="0.01"
                     placeholder="0.00"
                     :disabled="isEditing"
+                    :error="errors.balance"
                 />
                 <p v-if="isEditing" class="text-xs text-muted-foreground">
                     Balance is updated by transactions only.
@@ -110,29 +114,17 @@ const currencyOptions = computed(() => {
             </div>
 
             <div class="space-y-2">
-                <div class="flex items-center space-x-2">
-                    <input
-                        id="is_savings"
-                        v-model="formData.is_savings"
-                        name="is_savings"
-                        type="checkbox"
-                        class="h-4 w-4 rounded border-gray-300 text-primary focus:ring-primary"
-                    />
-                    <input
-                        type="hidden"
-                        name="is_savings"
-                        :value="formData.is_savings ? '1' : '0'"
-                    />
-                    <Label
-                        for="is_savings"
-                        class="text-sm leading-none font-medium peer-disabled:cursor-not-allowed peer-disabled:opacity-70"
-                    >
-                        Savings Account
-                    </Label>
+                <div class="flex items-center justify-between gap-3">
+                    <Label for="is_savings">Savings account</Label>
+                    <Switch id="is_savings" v-model="formData.is_savings" />
                 </div>
+                <input
+                    type="hidden"
+                    name="is_savings"
+                    :value="formData.is_savings ? '1' : '0'"
+                />
                 <p class="text-xs text-muted-foreground">
-                    Savings accounts will be excluded from available balance
-                    calculations
+                    Not counted in the available balance.
                 </p>
             </div>
 
@@ -144,7 +136,8 @@ const currencyOptions = computed(() => {
                     name="alert_threshold"
                     type="number"
                     step="0.01"
-                    placeholder="e.g., 100"
+                    placeholder="e.g. 100"
+                    :error="errors.alert_threshold"
                 />
                 <p class="text-xs text-muted-foreground">
                     Get a heads up when the balance is at or below this amount,
@@ -158,7 +151,7 @@ const currencyOptions = computed(() => {
                 Cancel
             </Button>
             <Button type="submit" :form="formId" :disabled="processing">
-                {{ isEditing ? 'Update Account' : 'Create Account' }}
+                {{ isEditing ? 'Save changes' : 'Add account' }}
             </Button>
         </ModalFooter>
     </Form>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { cn } from '@/lib/utils';
-import { computed, useAttrs } from 'vue';
+import { computed, useAttrs, useId } from 'vue';
 
 interface Props {
     modelValue?: string | number;
@@ -21,40 +21,54 @@ const emit = defineEmits<{
 defineOptions({ inheritAttrs: false });
 
 const attrs = useAttrs();
+const errorId = useId();
+
+// Without v-model only the default is bound: binding `value` would undo what was typed on every re-render.
+const inputAttrs = computed(() => ({
+    ...attrs,
+    ...(props.modelValue === undefined
+        ? { defaultValue: props.defaultValue }
+        : { value: props.modelValue }),
+}));
+
+const describedBy = computed(
+    () =>
+        [attrs['aria-describedby'], props.error && errorId]
+            .filter(Boolean)
+            .join(' ') || undefined,
+);
 
 const inputClasses = computed(() =>
     cn(
-        'flex h-11 w-full rounded-xl border bg-background px-4 py-2 text-base md:text-sm transition-all duration-200',
+        'flex h-11 w-full rounded-xl border bg-background px-4 py-2 text-base transition-all duration-200 md:text-sm',
         'placeholder:text-muted-foreground',
-        'focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary',
+        'focus:border-primary focus:ring-2 focus:ring-ring focus:outline-none',
         'disabled:cursor-not-allowed disabled:opacity-50',
         'file:border-0 file:bg-transparent file:text-sm file:font-medium',
         props.error
-            ? 'border-destructive focus:ring-destructive/20 focus:border-destructive'
-            : 'border-input hover:border-primary/50',
-        props.class
-    )
+            ? 'border-destructive focus:border-destructive focus:ring-destructive'
+            : 'border-input hover:border-primary',
+        props.class,
+    ),
 );
 
-function handleInput(event: Event) {
+const handleInput = (event: Event) => {
     const target = event.target as HTMLInputElement;
     emit('update:modelValue', target.value);
-}
+};
 </script>
 
 <template>
     <div class="w-full">
         <input
             :type="type"
-            :value="modelValue ?? defaultValue"
+            v-bind="inputAttrs"
             :class="inputClasses"
-            v-bind="attrs"
+            :aria-invalid="error !== undefined"
+            :aria-describedby="describedBy"
             @input="handleInput"
         />
-        <p
-            v-if="error"
-            class="mt-1.5 text-sm text-destructive"
-        >
+        <p v-if="error" :id="errorId" class="mt-1.5 text-sm text-destructive">
             {{ error }}
         </p>
     </div>

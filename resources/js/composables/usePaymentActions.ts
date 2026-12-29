@@ -2,14 +2,20 @@ import { destroy, markUnpaid, skip, unskip } from '@/routes/payments';
 import type { Payment } from '@/types';
 import { router } from '@inertiajs/vue3';
 import { ref } from 'vue';
+import { toast } from 'vue-sonner';
 
 // Shared on purpose: every payment card talks to the one <PaymentDialogs> on the page.
 const paying = ref<Payment | null>(null);
 const editing = ref<Payment | null>(null);
 
-const options = { preserveScroll: true };
+const options = {
+    preserveScroll: true,
+    // Paid or skipped meanwhile, e.g. in another tab: no form shows this one.
+    onError: (errors: Record<string, string>) =>
+        toast.error(Object.values(errors)[0]),
+};
 
-function paymentName(payment: Payment): string {
+export function paymentName(payment: Payment): string {
     return payment.description || payment.recurring_payment?.name || 'Payment';
 }
 
@@ -41,5 +47,3 @@ export function usePaymentActions() {
         },
     };
 }
-
-export { paymentName };

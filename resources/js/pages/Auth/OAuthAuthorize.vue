@@ -22,7 +22,7 @@ defineProps<{
 
 <template>
     <div>
-        <Head title="Authorize" />
+        <Head title="Connect an app" />
 
         <p class="text-center text-foreground">
             <strong>{{ clientName }}</strong> wants to connect to your Flusso

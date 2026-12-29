@@ -21,7 +21,7 @@ const { formatCurrency } = useCurrency();
         <div v-for="row in balances" :key="row.currency" class="space-y-0.5">
             <p
                 v-if="row.balance > 0"
-                class="text-base font-semibold text-amber-600 dark:text-amber-400"
+                class="text-base font-semibold text-amber-700 dark:text-amber-400"
             >
                 {{ name }} owes you
                 <span class="tabular-nums">{{
@@ -30,7 +30,7 @@ const { formatCurrency } = useCurrency();
             </p>
             <p
                 v-else-if="row.balance < 0"
-                class="text-base font-semibold text-sky-600 dark:text-sky-400"
+                class="text-base font-semibold text-sky-700 dark:text-sky-400"
             >
                 They overpaid: you owe {{ name }}
                 <span class="tabular-nums">{{
@@ -39,7 +39,7 @@ const { formatCurrency } = useCurrency();
             </p>
             <p
                 v-else
-                class="text-base font-semibold text-emerald-600 dark:text-emerald-400"
+                class="text-base font-semibold text-emerald-700 dark:text-emerald-400"
             >
                 All square in {{ row.currency }}
             </p>

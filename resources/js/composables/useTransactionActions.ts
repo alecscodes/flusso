@@ -7,6 +7,7 @@ import { ref } from 'vue';
 const creating = ref<Transaction['type'] | null>(null);
 const editing = ref<Transaction | null>(null);
 const viewing = ref<Transaction | null>(null);
+let removing = false;
 
 export function useTransactionActions() {
     return {
@@ -18,8 +19,15 @@ export function useTransactionActions() {
         edit: (transaction: Transaction) => (editing.value = transaction),
         view: (transaction: Transaction) => (viewing.value = transaction),
         remove: (transaction: Transaction) => {
-            if (confirm('Are you sure you want to delete this transaction?')) {
-                router.delete(destroy.url(transaction));
+            if (
+                !removing &&
+                confirm('Are you sure you want to delete this transaction?')
+            ) {
+                removing = true;
+                router.delete(destroy.url(transaction), {
+                    preserveScroll: true,
+                    onFinish: () => (removing = false),
+                });
             }
         },
     };

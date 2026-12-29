@@ -8,7 +8,9 @@ interface Props {
 
 const props = defineProps<Props>();
 
-const classes = computed(() => cn('flex flex-col space-y-1.5 p-6', props.class));
+const classes = computed(() =>
+    cn('flex flex-col space-y-1.5 p-6', props.class),
+);
 </script>
 
 <template>

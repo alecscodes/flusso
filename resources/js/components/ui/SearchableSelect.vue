@@ -41,6 +41,7 @@ const triggerRef = ref<HTMLButtonElement | null>(null);
 const panelRef = ref<HTMLElement | null>(null);
 const panelStyle = ref<Record<string, string>>({});
 const listboxId = useId();
+const errorId = useId();
 
 const selectedOption = computed(() =>
     props.options.find(
@@ -55,9 +56,7 @@ const displayLabel = computed(
 const filteredOptions = computed(() => {
     const q = searchQuery.value.trim().toLowerCase();
     if (!q) return props.options;
-    return props.options.filter((opt) =>
-        opt.label.toLowerCase().includes(q),
-    );
+    return props.options.filter((opt) => opt.label.toLowerCase().includes(q));
 });
 
 const optionId = (index: number) => `${listboxId}-${index}`;
@@ -68,12 +67,12 @@ const activeOptionId = computed(() =>
 
 const triggerClasses = computed(() =>
     cn(
-        'relative flex h-11 w-full appearance-none items-center justify-between rounded-xl border bg-background px-4 py-2 pr-10 text-base md:text-sm transition-all duration-200',
-        'focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary',
+        'relative flex h-11 w-full appearance-none items-center justify-between rounded-xl border bg-background px-4 py-2 pr-10 text-base transition-all duration-200 md:text-sm',
+        'focus:border-primary focus:ring-2 focus:ring-ring focus:outline-none',
         'disabled:cursor-not-allowed disabled:opacity-50',
         props.error
-            ? 'border-destructive focus:ring-destructive/20 focus:border-destructive'
-            : 'border-input hover:border-primary/50',
+            ? 'border-destructive focus:border-destructive focus:ring-destructive'
+            : 'border-input hover:border-primary',
         props.class,
     ),
 );
@@ -84,7 +83,7 @@ const triggerClasses = computed(() =>
  * Fixed coordinates are relative to the layout viewport; the visible part of it
  * is the visual viewport, which shrinks when the mobile keyboard is up.
  */
-function positionPanel() {
+const positionPanel = () => {
     const rect = triggerRef.value?.getBoundingClientRect();
     if (!rect) return;
 
@@ -106,7 +105,7 @@ function positionPanel() {
               }
             : { top: `${rect.bottom + 4}px` }),
     };
-}
+};
 
 watch(open, (isOpen) => {
     if (isOpen) {
@@ -120,7 +119,9 @@ watch(open, (isOpen) => {
         positionPanel();
         // A focused search field would raise the keyboard on touch devices: there the user taps it when needed.
         if (!isCoarsePointer()) {
-            nextTick(() => searchInputRef.value?.focus({ preventScroll: true }));
+            nextTick(() =>
+                searchInputRef.value?.focus({ preventScroll: true }),
+            );
         }
     }
 });
@@ -159,33 +160,33 @@ onClickOutside(
 );
 
 /** Closes the panel; focus goes back to the trigger so the keyboard (and a parent dialog's Escape) keeps working. */
-function closeDropdown() {
+const closeDropdown = () => {
     open.value = false;
     triggerRef.value?.focus({ preventScroll: true });
-}
+};
 
-function selectOption(option: SearchableSelectOption) {
+const selectOption = (option: SearchableSelectOption) => {
     emit('update:modelValue', option.value);
     closeDropdown();
-}
+};
 
-function moveActive(step: number) {
+const moveActive = (step: number) => {
     const count = filteredOptions.value.length;
     if (count > 0) {
         activeIndex.value = (activeIndex.value + step + count) % count;
     }
-}
+};
 
-function selectActive() {
+const selectActive = () => {
     const option = filteredOptions.value[activeIndex.value];
     if (option) selectOption(option);
-}
+};
 
-function handleTriggerClick(event: MouseEvent) {
+const handleTriggerClick = (event: MouseEvent) => {
     if (props.disabled) return;
     event.stopPropagation();
     open.value = !open.value;
-}
+};
 </script>
 
 <template>
@@ -194,22 +195,28 @@ function handleTriggerClick(event: MouseEvent) {
             :id="id"
             ref="triggerRef"
             type="button"
+            role="combobox"
             :class="triggerClasses"
             :disabled="disabled"
             :aria-expanded="open"
             :aria-required="required || undefined"
             :aria-label="ariaLabel"
+            :aria-controls="open ? listboxId : undefined"
+            :aria-invalid="error !== undefined"
+            :aria-describedby="error ? errorId : undefined"
             aria-haspopup="listbox"
             @click="handleTriggerClick"
         >
             <span
                 class="truncate"
-                :class="selectedOption ? 'text-foreground' : 'text-muted-foreground'"
+                :class="
+                    selectedOption ? 'text-foreground' : 'text-muted-foreground'
+                "
             >
                 {{ displayLabel }}
             </span>
             <ChevronDown
-                class="pointer-events-none absolute top-1/2 right-3 h-4 w-4 -translate-y-1/2 shrink-0 text-muted-foreground"
+                class="pointer-events-none absolute top-1/2 right-3 h-4 w-4 shrink-0 -translate-y-1/2 text-muted-foreground"
             />
         </button>
         <Teleport to="body">
@@ -217,7 +224,7 @@ function handleTriggerClick(event: MouseEvent) {
                 v-if="open"
                 ref="panelRef"
                 :style="panelStyle"
-                class="fixed z-[60] flex flex-col rounded-xl border border-border bg-card p-1 shadow-lg animate-in fade-in-0 zoom-in-95 duration-150"
+                class="fixed z-[60] flex animate-in flex-col rounded-xl border border-border bg-card p-1 shadow-lg duration-150 fade-in-0 zoom-in-95"
             >
                 <div class="shrink-0 border-b border-border px-2 pb-2">
                     <input
@@ -231,7 +238,7 @@ function handleTriggerClick(event: MouseEvent) {
                         :aria-activedescendant="activeOptionId"
                         :placeholder="searchPlaceholder"
                         :aria-label="searchPlaceholder"
-                        class="flex h-9 w-full rounded-lg border border-input bg-background px-3 py-1.5 text-base placeholder:text-muted-foreground focus:ring-2 focus:ring-primary/20 focus:outline-none md:text-sm"
+                        class="flex h-9 w-full rounded-lg border border-input bg-background px-3 py-1.5 text-base placeholder:text-muted-foreground focus:ring-2 focus:ring-ring focus:outline-none md:text-sm"
                         @keydown.escape.stop="closeDropdown"
                         @keydown.down.prevent="moveActive(1)"
                         @keydown.up.prevent="moveActive(-1)"
@@ -289,10 +296,7 @@ function handleTriggerClick(event: MouseEvent) {
             :tabindex="required ? -1 : undefined"
             @focus="triggerRef?.focus()"
         />
-        <p
-            v-if="error"
-            class="mt-1.5 text-sm text-destructive"
-        >
+        <p v-if="error" :id="errorId" class="mt-1.5 text-sm text-destructive">
             {{ error }}
         </p>
     </div>
