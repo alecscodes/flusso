@@ -148,6 +148,8 @@ class ClaudeCode
             'HOME' => $this->home(),
             'DISABLE_AUTOUPDATER' => '1',
             'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC' => '1',
+            // Otherwise "@/some/path" in the text of a statement attaches that file of this server.
+            'CLAUDE_CODE_DISABLE_ATTACHMENTS' => '1',
         ];
     }
 }

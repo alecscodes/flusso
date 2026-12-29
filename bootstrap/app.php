@@ -60,8 +60,9 @@ return Application::configure(basePath: dirname(__DIR__))
                 return response('Access denied', 403);
             }
 
-            // Any website can make its visitors' browsers ask for an address here: not their doing.
-            if ($request->header('Sec-Fetch-Site') === 'cross-site') {
+            // Only browsers send this header, and any website, mail or chat can make its readers' browser open an
+            // address here. The value says little: behind the service worker of this app it is always "same-origin".
+            if ($request->hasHeader('Sec-Fetch-Site')) {
                 return null;
             }
 

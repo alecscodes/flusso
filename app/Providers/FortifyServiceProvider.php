@@ -13,12 +13,15 @@ use Illuminate\Auth\Notifications\ResetPassword;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
+use Laravel\Fortify\Contracts\FailedPasswordResetLinkRequestResponse;
 use Laravel\Fortify\Features;
 use Laravel\Fortify\Fortify;
+use Laravel\Fortify\Http\Responses\SuccessfulPasswordResetLinkRequestResponse;
 
 class FortifyServiceProvider extends ServiceProvider
 {
@@ -32,6 +35,9 @@ class FortifyServiceProvider extends ServiceProvider
 
         // Never the Host header of the request: whoever asks for the mail chooses that one.
         ResetPassword::createUrlUsing(fn (User $user, string $token): string => rtrim((string) config('app.url'), '/').route('password.reset', ['token' => $token, 'email' => $user->email], absolute: false));
+
+        // The same answer for an unknown address, so nobody can find out which one the owner signs in with.
+        $this->app->bind(FailedPasswordResetLinkRequestResponse::class, fn () => new SuccessfulPasswordResetLinkRequestResponse(Password::RESET_LINK_SENT));
 
         $this->configureViews();
         $this->configureRateLimiting();
@@ -82,7 +88,12 @@ class FortifyServiceProvider extends ServiceProvider
      */
     private function configureRateLimiting(): void
     {
-        RateLimiter::for('two-factor', fn (Request $request) => Limit::perMinute(5)->by($request->session()->get('login.id')));
+        RateLimiter::for('two-factor', function (Request $request): array {
+            $userId = $request->session()->get('login.id');
+
+            // The hour stops somebody who has the password from trying codes for weeks.
+            return [Limit::perMinute(5)->by("minute:{$userId}"), Limit::perHour(20)->by("hour:{$userId}")];
+        });
 
         RateLimiter::for('login', function (Request $request) {
             // This runs before the validation, so anything can be in the field.

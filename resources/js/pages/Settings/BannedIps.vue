@@ -69,9 +69,10 @@ const setCloudflare = (enabled: boolean): void => {
                         This site is behind Cloudflare
                     </p>
                     <p class="text-sm text-muted-foreground">
-                        Turn it off if you do not use Cloudflare: otherwise a
-                        visitor could pretend to have another IP address and
-                        avoid a ban, or get somebody else banned.
+                        When on, Flusso reads the visitor's IP address from
+                        Cloudflare's headers, but only when Cloudflare itself
+                        sent the request. Turn it off if you do not use
+                        Cloudflare.
                     </p>
                 </div>
                 <Switch

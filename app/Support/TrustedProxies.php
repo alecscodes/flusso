@@ -89,12 +89,18 @@ class TrustedProxies
     }
 
     /**
-     * Whether this request really came through Cloudflare, directly or through a proxy that can be believed.
+     * Whether this request really came through Cloudflare. Its own headers prove nothing, because any visitor
+     * can send them: the address that connected to the outermost proxy of this site has to be Cloudflare's.
      */
     public static function cameThroughCloudflare(Request $request): bool
     {
-        $peer = $request->server('REMOTE_ADDR');
+        $address = $request->server('REMOTE_ADDR');
+        $forwardedFor = array_map(trim(...), explode(',', (string) $request->server('HTTP_X_FORWARDED_FOR')));
 
-        return $request->server('HTTP_CF_RAY') !== null && (self::contains($peer) || self::isCloudflare($peer));
+        while (self::contains($address) && ! self::isCloudflare($address)) {
+            $address = array_pop($forwardedFor);
+        }
+
+        return self::isCloudflare($address);
     }
 }

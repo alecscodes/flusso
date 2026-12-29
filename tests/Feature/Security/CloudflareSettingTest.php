@@ -10,6 +10,8 @@ use Inertia\Testing\AssertableInertia as Assert;
 
 use function Pest\Laravel\actingAs;
 
+/** What Cloudflare sends through a local proxy; with another address in X-Forwarded-For it is a forgery. */
+const THROUGH_CLOUDFLARE = ['CF-Connecting-IP' => '8.8.4.4', 'CF-Ray' => 'x', 'X-Forwarded-For' => '172.64.0.1'];
 const FORGED_CLOUDFLARE = ['CF-Connecting-IP' => '8.8.4.4', 'CF-Ray' => 'x', 'X-Forwarded-For' => '9.9.9.9'];
 
 beforeEach(function () {
@@ -18,14 +20,26 @@ beforeEach(function () {
     Route::get('/_ban', fn (Request $request) => app(IpBanService::class)->ban($request, 'test'));
 });
 
-test('without Cloudflare its headers do not change who the visitor is', function () {
-    $this->withServerVariables(['REMOTE_ADDR' => '10.0.1.5'])->withHeaders(FORGED_CLOUDFLARE);
-    $this->get('/_client-ip')->assertSeeText('8.8.4.4');
+test('forged Cloudflare headers do not change who the visitor is, whatever the setting says', function (bool $behindCloudflare, array $forged) {
+    TrustedProxies::setBehindCloudflare($behindCloudflare);
+    $this->withServerVariables(['REMOTE_ADDR' => '10.0.1.5'])->withHeaders([...FORGED_CLOUDFLARE, ...$forged]);
 
-    TrustedProxies::setBehindCloudflare(false);
     $this->get('/_client-ip')->assertSeeText('9.9.9.9');
     $this->get('/_ban');
     expect(DB::table('banned_ips')->pluck('ip')->all())->toBe(['9.9.9.9']);
+})->with([true, false])->with([
+    'plain' => [[]],
+    'with a Cloudflare address first' => [['X-Forwarded-For' => '172.64.0.1, 9.9.9.9']],
+    'with an IPv6 address' => [['CF-Connecting-IPv6' => '2001:4860:4860::8888']],
+    'through a second proxy' => [['X-Forwarded-For' => '172.64.0.1, 9.9.9.9, 10.0.1.6']],
+]);
+
+test('a visitor who comes through Cloudflare is known by the address it reports', function () {
+    $this->withServerVariables(['REMOTE_ADDR' => '10.0.1.5'])->withHeaders([...THROUGH_CLOUDFLARE, 'CF-Connecting-IPv6' => '2001:4860:4860::8888']);
+
+    $this->get('/_client-ip')->assertSeeText('8.8.4.4');
+    $this->get('/_ban');
+    expect(DB::table('banned_ips')->pluck('ip')->all())->toBe(['8.8.4.4']);
 });
 
 test('without Cloudflare its addresses are not trusted proxies', function () {
@@ -49,7 +63,7 @@ test('the owner turns it off and on, and sees how they came in', function () {
 });
 
 test('it cannot be turned off while visiting through Cloudflare', function () {
-    actingAs($this->owner)->withServerVariables(['REMOTE_ADDR' => '10.0.1.5'])->withHeaders(FORGED_CLOUDFLARE)
+    actingAs($this->owner)->withServerVariables(['REMOTE_ADDR' => '10.0.1.5'])->withHeaders(THROUGH_CLOUDFLARE)
         ->patch(route('settings.banned-ips.cloudflare'), ['enabled' => false])->assertInertiaFlash('toast.type', 'error');
 
     expect(TrustedProxies::behindCloudflare())->toBeTrue();

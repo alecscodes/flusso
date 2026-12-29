@@ -29,53 +29,43 @@ class IpBanService
     public const array CONNECTOR_PATHS = [...self::JSON_PATHS, 'oauth/authorize', 'oauth/token/refresh', '.well-known/oauth-*', '.well-known/openid-configuration'];
 
     /**
-     * Determine if one of the visitor's addresses is banned.
+     * Determine if the visitor's address is banned.
      */
     public function isBanned(Request $request): bool
     {
-        return array_any(
-            $this->getAllRealClientIps($request),
-            fn (string $ip): bool => Cache::remember("banned_ip_{$ip}", self::CACHE_TTL, fn () => DB::table('banned_ips')->where('ip', $ip)->exists()),
-        );
+        $ip = $this->publicIp($request);
+
+        return $ip !== null
+            && Cache::remember("banned_ip_{$ip}", self::CACHE_TTL, fn () => DB::table('banned_ips')->where('ip', $ip)->exists());
     }
 
     /**
-     * Ban every address of the visitor.
+     * Ban the visitor's address.
      */
     public function ban(Request $request, string $reason): void
     {
+        $ip = $this->publicIp($request);
+
         // One Cloudflare address carries thousands of visitors. It only shows up here when the site is
         // behind Cloudflare and the setting says it is not.
-        $allIps = array_values(array_filter(
-            $this->getAllRealClientIps($request),
-            fn (string $ip): bool => ! TrustedProxies::isCloudflare($ip),
-        ));
-
-        if ($allIps === []) {
+        if ($ip === null || TrustedProxies::isCloudflare($ip)) {
             return;
         }
 
-        $now = now();
-
-        DB::table('banned_ips')->insertOrIgnore(
-            array_map(fn (string $ip): array => ['ip' => $ip, 'reason' => $reason, 'created_at' => $now, 'updated_at' => $now], $allIps)
-        );
-
-        foreach ($allIps as $ip) {
-            Cache::forget("banned_ip_{$ip}");
-        }
+        DB::table('banned_ips')->insertOrIgnore(['ip' => $ip, 'reason' => $reason, 'created_at' => now(), 'updated_at' => now()]);
+        Cache::forget("banned_ip_{$ip}");
 
         // Banning a proxy locks everybody out: say how to tell the app about it.
-        if ($request->server('HTTP_X_FORWARDED_FOR') !== null && in_array((string) $request->server('REMOTE_ADDR'), $allIps, true)) {
+        if ($request->server('HTTP_X_FORWARDED_FOR') !== null && $request->server('REMOTE_ADDR') === $ip) {
             Log::warning('The banned IP sent forwarded headers. If it is your own reverse proxy, add it to TRUSTED_PROXIES and unban it.', [
                 'category' => 'security',
-                'ip' => $request->server('REMOTE_ADDR'),
+                'ip' => $ip,
             ]);
         }
 
         Log::warning('IP banned', [
             'category' => 'security',
-            'ips' => $allIps,
+            'ip' => $ip,
             'reason' => $reason,
             'path' => $request->path(),
         ]);
@@ -88,7 +78,7 @@ class IpBanService
      */
     public function recordFailedLogin(Request $request): bool
     {
-        $ip = $this->getAllRealClientIps($request)[0] ?? null;
+        $ip = $this->publicIp($request);
 
         if ($ip === null) {
             return false;
@@ -120,9 +110,7 @@ class IpBanService
      */
     public function forgetFailedLogins(Request $request): void
     {
-        foreach ($this->getAllRealClientIps($request) as $ip) {
-            Cache::forget("failed_login_{$ip}");
-        }
+        Cache::forget("failed_login_{$this->publicIp($request)}");
     }
 
     /**
@@ -187,42 +175,10 @@ class IpBanService
     }
 
     /**
-     * Get the visitor's own addresses, from the headers their connection may be believed about.
-     *
-     * @return list<string>
+     * Get the public address of the visitor, or null when there is none to ban.
      */
-    private function getAllRealClientIps(Request $request): array
+    private function publicIp(Request $request): ?string
     {
-        $peer = $request->server('REMOTE_ADDR');
-
-        // Connected directly, not through a known proxy: every header is the visitor's own claim.
-        if (filled($peer) && ! TrustedProxies::contains($peer)) {
-            return $this->extractPublicIps($peer);
-        }
-
-        $cameThroughCloudflare = filled($request->server('HTTP_CF_RAY')) || filled($request->server('HTTP_CF_VISITOR'));
-
-        // Without CF-Connecting-IP the other headers cannot be trusted either.
-        if ($cameThroughCloudflare && TrustedProxies::behindCloudflare()) {
-            return array_values(array_unique([
-                ...$this->extractPublicIps($request->server('HTTP_CF_CONNECTING_IPV6')),
-                ...$this->extractPublicIps($request->server('HTTP_CF_CONNECTING_IP')),
-            ]));
-        }
-
-        return $this->extractPublicIps($request->ip());
-    }
-
-    /**
-     * Get the valid public addresses of a comma-separated header, in their order.
-     *
-     * @return list<string>
-     */
-    private function extractPublicIps(?string $source): array
-    {
-        return array_values(array_filter(
-            array_map(trim(...), explode(',', (string) $source)),
-            fn (string $ip): bool => filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false,
-        ));
+        return filter_var($request->ip(), FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) ?: null;
     }
 }

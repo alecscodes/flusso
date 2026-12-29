@@ -124,9 +124,9 @@ Flusso automatically bans IPs for suspicious activity:
 **Automatic bans triggered by:**
 
 - 2 failed login attempts within an hour, without a successful login in between
-- Accessing non-existent routes (e.g. `/wp-admin`), unless another website made the browser do it
+- Accessing non-existent routes (e.g. `/wp-admin`) with a program; a wrong address opened in a browser bans nobody
 - Finds the visitor's IP from the proxy headers (Cloudflare, `X-Forwarded-For`), which are only believed when the request comes from a private network, Cloudflare or an IP in `TRUSTED_PROXIES`
-- Not using Cloudflare? Turn off **This site is behind Cloudflare** in **Settings → Banned IPs**, otherwise visitors could fake their address
+- Cloudflare's headers only count when Cloudflare itself sent the request. Not using it? Turn off **This site is behind Cloudflare** in **Settings → Banned IPs**
 - With Cloudflare in front, let the server's firewall accept ports 80/443 only from Cloudflare
 
 Bans expire after 90 days (`ip:unban --expired` runs daily).

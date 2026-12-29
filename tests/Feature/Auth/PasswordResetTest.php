@@ -89,3 +89,19 @@ test('the mailed link goes to the address of the app, whatever host the request 
         return true;
     });
 });
+
+test('an unknown address gets the same answer as a known one, and no mail', function () {
+    Notification::fake();
+    User::factory()->create(['email' => 'me@example.test']);
+    $ask = fn (string $email) => $this->from(route('password.request'))->post(route('password.email'), ['email' => $email])
+        ->assertRedirect(route('password.request'))
+        ->assertSessionHasNoErrors()
+        ->assertSessionHas('status', 'We have emailed your password reset link.');
+
+    $ask('me@example.test');
+    $ask('stranger@example.test');
+    // Asking again within a minute is refused inside, which would give a known address away too.
+    $ask('me@example.test');
+
+    Notification::assertSentTimes(ResetPassword::class, 1);
+});

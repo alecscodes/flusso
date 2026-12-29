@@ -68,16 +68,11 @@ test('service bans IP after 2 failed login attempts', function () {
 });
 
 test('service detects real client IP from Cloudflare', function () {
-    $request = Request::create('/test', 'GET');
-    $request->server->set('HTTP_CF_CONNECTING_IP', '203.0.113.1');
-    $request->server->set('HTTP_CF_RAY', 'test-ray-id');
-    $request->headers->set('X-Forwarded-For', '198.51.100.1, 198.51.100.2');
+    $this->withServerVariables(['REMOTE_ADDR' => '172.18.0.2'])
+        ->withHeaders(['CF-Connecting-IP' => '203.0.113.1', 'CF-Ray' => 'test-ray-id', 'X-Forwarded-For' => '198.51.100.1, 172.64.0.1'])
+        ->get('/wordpress')->assertForbidden();
 
-    $service = app(IpBanService::class);
-    $service->ban($request, 'Test ban');
-
-    expect(DB::table('banned_ips')->where('ip', '203.0.113.1')->exists())->toBeTrue();
-    expect(DB::table('banned_ips')->where('ip', '198.51.100.1')->exists())->toBeFalse();
+    expect(DB::table('banned_ips')->pluck('ip')->all())->toBe(['203.0.113.1']);
 });
 
 test('failed login event triggers IP ban after 2 attempts and returns 403', function () {
@@ -264,15 +259,15 @@ test('asset paths do not trigger IP bans', function () {
     expect(DB::table('banned_ips')->where('ip', '203.0.113.60')->exists())->toBeFalse();
 });
 
-test('a 404 that another website caused bans nobody, one from the visitor themselves does', function (string $path) {
+test('a wrong address opened in a browser bans nobody, one asked for by a program does', function (string $path, string $site) {
     $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.61']);
 
-    $this->get($path, ['Sec-Fetch-Site' => 'cross-site'])->assertStatus($path === '/wordpress' ? 404 : 403);
+    $this->get($path, ['Sec-Fetch-Site' => $site])->assertStatus($path === '/wordpress' ? 404 : 403);
     expect(DB::table('banned_ips')->count())->toBe(0);
 
-    $this->get($path, ['Sec-Fetch-Site' => 'none'])->assertForbidden();
+    $this->flushHeaders()->get($path)->assertForbidden();
     expect(DB::table('banned_ips')->pluck('ip')->all())->toBe(['203.0.113.61']);
-})->with(['/wordpress', '/storage/x.jpg']);
+})->with(['/wordpress', '/storage/x.jpg'])->with(['cross-site', 'none', 'same-origin']);
 
 test('the address password managers open to change a password bans nobody', function () {
     $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.61']);
