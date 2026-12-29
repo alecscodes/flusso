@@ -7,8 +7,11 @@ use App\Enums\TransactionType;
 use App\Models\Account;
 use App\Models\Payment;
 use App\Models\RecurringPayment;
+use App\Models\Statement;
 use App\Models\StatementLine;
 use App\Models\Transaction;
+use App\Services\Statements\StatementMatcher;
+use Illuminate\Database\Eloquent\Builder;
 use RuntimeException;
 
 /**
@@ -17,6 +20,11 @@ use RuntimeException;
  */
 class TransactionObserver
 {
+    /**
+     * Create a new transaction observer instance.
+     */
+    public function __construct(private StatementMatcher $matcher) {}
+
     /**
      * Clear the fields that the type cannot have and complete the amount received of a transfer.
      */
@@ -69,7 +77,7 @@ class TransactionObserver
 
     /**
      * Only a change to what the ledger sums needs the balances redone, and on the accounts it used to touch as well.
-     * A statement line matched to the transaction as it was is open again; an imported one keeps the owner's decision.
+     * A statement line matched to the transaction as it was is matched anew; an imported one keeps the owner's decision.
      */
     public function updated(Transaction $transaction): void
     {
@@ -81,7 +89,12 @@ class TransactionObserver
         }
 
         if ($transaction->wasChanged(['account_id', 'to_account_id', 'type', 'amount', 'to_amount', 'date'])) {
+            $statements = Statement::whereHas('lines', fn (Builder $lines) => $lines
+                ->where('matched_transaction_id', $transaction->id)
+                ->where('match_status', StatementLineStatus::Matched))->get();
+
             $this->reopenLines($transaction, [StatementLineStatus::Matched]);
+            $statements->each(fn (Statement $statement) => $this->matcher->match($statement));
         }
     }
 

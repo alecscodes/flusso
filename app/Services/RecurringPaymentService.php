@@ -127,7 +127,8 @@ class RecurringPaymentService
 
             $rule->save();
 
-            $this->sync($rule);
+            // The one date of a rule that runs once may be a past one; other rules only get dates from today on.
+            $this->sync($rule, backfill: $rule->installments === 1);
 
             return $rule;
         });
@@ -136,7 +137,7 @@ class RecurringPaymentService
     /**
      * Make room for a changed schedule: the untouched upcoming occurrences go, the ones that
      * stay (paid, skipped, past-due or edited by hand) are numbered without gaps, so that each
-     * counts as one instalment, and the first new date from today on takes the number after them.
+     * counts as one instalment, and the first new date that is still to come takes the number after them.
      */
     private function reschedule(RecurringPayment $rule): void
     {
@@ -145,16 +146,38 @@ class RecurringPaymentService
         $rule->payments()->pending()->where('is_overridden', false)->where('due_date', '>=', $today)->delete();
 
         $kept = $rule->payments()->orderBy('occurrence')->get();
+        $datesToSkip = $this->datesAlreadyCovered($rule, $kept);
         $kept->each(fn (Payment $payment, int $position) => $payment->update(['occurrence' => $position]));
 
         $rule->first_occurrence = 0;
-        $pastDates = 0;
 
-        while ($rule->dateFor($pastDates)->toDateString() < $today) {
-            $pastDates++;
+        while ($rule->installments !== 1 && $rule->dateFor($datesToSkip)->toDateString() < $today) {
+            $datesToSkip++;
         }
 
-        $rule->first_occurrence = $kept->count() - $pastDates;
+        $rule->first_occurrence = $kept->count() - $datesToSkip;
+    }
+
+    /**
+     * How many dates of the changed schedule the payments that stay already stand for. When the start
+     * moves later by less than one interval, or earlier, every date only shifts: April's rent, paid on the 5th, is not
+     * due again on the 20th. Any other change starts a new schedule.
+     *
+     * @param  Collection<int, Payment>  $kept
+     */
+    private function datesAlreadyCovered(RecurringPayment $rule, Collection $kept): int
+    {
+        $previous = (new RecurringPayment)->setRawAttributes($rule->getRawOriginal());
+        $first = $previous->first_occurrence;
+
+        if ($rule->isDirty(['interval_type', 'interval_value'])
+            || $rule->start_date >= $previous->dateFor($first + 1)) {
+            return 0;
+        }
+
+        $last = $kept->reject(fn (Payment $payment) => $payment->isPending() && $payment->due_date->toDateString() >= now()->toDateString())->max('occurrence');
+
+        return $last === null ? 0 : max(0, $last - $first + 1);
     }
 
     /**

@@ -219,6 +219,19 @@ test('an exact match wins over a rounded one', function () {
         ->and($line->refresh()->matched_transaction_id)->toBe($exact->id);
 });
 
+test('a line still matched after its transaction is edited stays matched, and one that lost it finds another', function (string $date, bool $keeps) {
+    [$user, $account, $statement] = statementSetup();
+    $edited = statementTransaction($account, '2024-03-11', 20);
+    $line = statementLine($statement, -20);
+    expect(statementMatch($statement))->toBe(['matched' => 1, 'unmatched' => 0]);
+    $other = statementTransaction($account, '2024-03-12', 20);
+
+    test()->actingAs($user)->put(route('transactions.update', $edited), ['type' => 'expense', 'account_id' => $account->id, 'amount' => '20.00', 'date' => $date])->assertSessionHasNoErrors();
+
+    expect($line->refresh()->match_status)->toBe(StatementLineStatus::Matched)
+        ->and($line->matched_transaction_id)->toBe($keeps ? $edited->id : $other->id);
+})->with(['still fits' => ['2024-03-10', true], 'no longer fits' => ['2024-05-10', false]]);
+
 test('editing a transaction opens the line it matched again, unless the change does not matter to it', function (array $change, bool $opens) {
     [$user, $account, $statement] = statementSetup();
     $other = Account::factory()->create(['user_id' => $user->id, 'currency' => 'EUR']);

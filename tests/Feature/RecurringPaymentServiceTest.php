@@ -504,9 +504,21 @@ test('a changed schedule replaces the upcoming payments and leaves the history a
         ['start_date' => '2026-01-05'], 4, ['start_date' => '2026-05-20'], 15,
         ['0 2026-01-05 paid', '1 2026-02-05 paid', '2 2026-03-05 paid', '3 2026-04-05 paid', '4 2026-05-20 due', '5 2026-06-20 due'],
     ],
-    'another day, start in the past' => [
-        ['start_date' => '2026-01-05'], 4, ['start_date' => '2026-01-20'], 16,
-        ['0 2026-01-05 paid', '1 2026-02-05 paid', '2 2026-03-05 paid', '3 2026-04-05 paid', '4 2026-04-20 due', '5 2026-05-20 due'],
+    'another day, this month already paid' => [
+        ['start_date' => '2026-01-05'], 4, ['start_date' => '2026-01-20'], 15,
+        ['0 2026-01-05 paid', '1 2026-02-05 paid', '2 2026-03-05 paid', '3 2026-04-05 paid', '4 2026-05-20 due', '5 2026-06-20 due'],
+    ],
+    'another day, paid ahead' => [
+        ['start_date' => '2026-03-05'], 3, ['start_date' => '2026-03-20'], 13,
+        ['0 2026-03-05 paid', '1 2026-04-05 paid', '2 2026-05-05 paid', '3 2026-06-20 due', '4 2026-07-20 due'],
+    ],
+    'another day, this month not paid yet' => [
+        ['start_date' => '2026-01-18'], 3, ['start_date' => '2026-01-25'], 15,
+        ['0 2026-01-18 paid', '1 2026-02-18 paid', '2 2026-03-18 paid', '3 2026-04-25 due', '4 2026-05-25 due'],
+    ],
+    'a single payment, corrected to a past date' => [
+        ['start_date' => '2026-04-20', 'installments' => 1], 0, ['start_date' => '2026-04-10'], 1,
+        ['0 2026-04-10 due'],
     ],
     'weekly to monthly, two past due' => [
         ['start_date' => '2026-03-19', 'interval_type' => 'weeks'], 2, ['interval_type' => 'months'], 16,
