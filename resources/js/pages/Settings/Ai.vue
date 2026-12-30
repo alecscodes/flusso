@@ -2,8 +2,15 @@
 import AiController from '@/actions/App/Http/Controllers/Settings/AiController';
 import ChatGptPlan from '@/components/settings/ChatGptPlan.vue';
 import ClaudeCode from '@/components/settings/ClaudeCode.vue';
-import { Button, Checkbox, Input, Label } from '@/components/ui';
-import type { ChatGptModel, ChatGptStatus } from '@/types';
+import {
+    Button,
+    Checkbox,
+    Input,
+    Label,
+    SearchableSelect,
+} from '@/components/ui';
+import { useAiModels } from '@/composables';
+import type { ChatGptStatus } from '@/types';
 import { Form, Head } from '@inertiajs/vue3';
 import { computed, reactive, ref, watch } from 'vue';
 
@@ -23,7 +30,6 @@ interface Props {
     usage: { requests: number; input_tokens: number; output_tokens: number };
     chatgpt: ChatGptStatus;
     claudeCode: { installed: boolean; home: string; limit_reached: boolean };
-    chatgptModels?: ChatGptModel[];
     drivers: string[];
     features: string[];
 }
@@ -58,6 +64,7 @@ const vision = ref(props.config.vision);
 const driver = ref(props.config.driver);
 const url = ref(props.config.url ?? '');
 const model = ref(props.config.model ?? '');
+const apiKey = ref('');
 const monthlyLimit = ref<string | number>(props.config.monthly_limit ?? '');
 const clearApiKey = ref(false);
 const features = reactive<Record<string, boolean>>({
@@ -78,46 +85,67 @@ const usesClaudeCode = computed(() => driver.value === 'claude-code');
 const usesOwnLogin = computed(() => usesChatGpt.value || usesClaudeCode.value);
 const isLocal = computed(() => driver.value === 'ollama');
 
-// A saved URL belongs to one provider: never carry it over to another one.
-watch(driver, (value) => {
-    // Back to the saved provider: show what is saved for it.
-    if (value === props.config.driver) {
-        url.value = props.config.url ?? '';
-        model.value = props.config.model ?? '';
-        vision.value = props.config.vision;
+// --- Models -------------------------------------------------------------------
 
-        return;
-    }
+const {
+    models,
+    problem: modelsProblem,
+    loading: modelsLoading,
+    load,
+} = useAiModels(() => ({
+    driver: driver.value,
+    url: url.value,
+    api_key: apiKey.value,
+}));
+const isTypingModel = ref(false);
 
-    url.value = '';
+const modelOptions = computed(() => {
+    const options = models.value.map((item) => ({
+        value: item.slug,
+        label: item.name,
+    }));
 
-    // The smallest model is enough here and uses the least of a subscription.
-    if (value === 'claude-code') {
-        model.value = 'haiku';
-        vision.value = true;
-    }
+    // A model saved before stays selectable when the provider no longer lists it.
+    return model.value === '' ||
+        options.some((option) => option.value === model.value)
+        ? options
+        : [
+              { value: model.value, label: `${model.value} (not listed)` },
+              ...options,
+          ];
 });
 
-// A model of another provider means nothing to the ChatGPT plan: take the first it offers.
-watch([usesChatGpt, () => props.chatgptModels], ([isChatGpt, models]) => {
-    if (!isChatGpt || !models?.length) {
-        return;
-    }
+const chooseModel = (value: string | number) => {
+    model.value = String(value);
 
-    if (!models.some((item) => item.slug === model.value)) {
-        model.value = models[0].slug;
-        vision.value = models[0].vision;
-    }
-});
+    // What a listed model can do is often known, so nobody has to tick it.
+    const canSee = models.value.find((item) => item.slug === value)?.vision;
+    vision.value = canSee ?? vision.value;
+};
 
-// What the chosen ChatGPT model can do is known, so nobody has to tick it.
-const onModelInput = (value: string | number) => {
-    const known = props.chatgptModels?.find((item) => item.slug === value);
+const loadModels = async () => {
+    await load();
 
-    if (usesChatGpt.value && known) {
-        vision.value = known.vision;
+    // The first of a subscription is a good one to start with; elsewhere the price is the owner's choice.
+    if (usesOwnLogin.value && model.value === '' && models.value.length > 0) {
+        chooseModel(models.value[0].slug);
     }
 };
+
+// A saved URL, key or model belongs to one provider: never carry it over to another one.
+watch(driver, (value) => {
+    const isSaved = value === props.config.driver;
+
+    url.value = isSaved ? (props.config.url ?? '') : '';
+    model.value = isSaved ? (props.config.model ?? '') : '';
+    vision.value = isSaved && props.config.vision;
+    apiKey.value = '';
+    isTypingModel.value = false;
+});
+
+watch([driver, () => props.chatgpt.connected], loadModels, {
+    immediate: true,
+});
 
 watch(
     () => props.config,
@@ -128,6 +156,7 @@ watch(
         monthlyLimit.value = config.monthly_limit ?? '';
         vision.value = config.vision;
         driver.value = config.driver;
+        apiKey.value = '';
         clearApiKey.value = false;
         Object.assign(features, config.features);
     },
@@ -173,7 +202,6 @@ const urlHints: Record<string, string> = {
         <Form
             v-bind="AiController.update.form()"
             :options="{ preserveScroll: true }"
-            :reset-on-success="['api_key']"
             class="space-y-6"
             v-slot="{ errors, processing, recentlySuccessful }"
         >
@@ -238,52 +266,12 @@ const urlHints: Record<string, string> = {
                 :in-use="config.driver === 'chatgpt' && config.enabled"
             />
 
-            <div class="space-y-2">
-                <Label for="model">Model</Label>
-                <Input
-                    id="model"
-                    name="model"
-                    v-model="model"
-                    :error="errors.model"
-                    :list="usesChatGpt ? 'chatgpt-models' : undefined"
-                    :placeholder="
-                        usesChatGpt
-                            ? 'Filled in once ChatGPT is connected'
-                            : 'e.g. qwen3:4b, gpt-5-mini, claude-haiku-5-5'
-                    "
-                    autocomplete="off"
-                    @update:model-value="onModelInput"
-                />
-                <p v-if="usesClaudeCode" class="text-xs text-muted-foreground">
-                    haiku, sonnet or opus. haiku is enough for Flusso and uses
-                    the least of your subscription.
-                </p>
-                <template v-if="usesChatGpt && chatgpt.connected">
-                    <p
-                        v-if="chatgptModels === undefined"
-                        class="h-4 w-48 animate-pulse rounded bg-muted"
-                    />
-                    <p v-else class="text-xs text-muted-foreground">
-                        {{
-                            chatgptModels.length
-                                ? `Your plan offers: ${chatgptModels.map((item) => item.slug).join(', ')}. The smaller ones use less of it.`
-                                : 'The models of your plan could not be listed.'
-                        }}
-                    </p>
-                    <datalist id="chatgpt-models">
-                        <option
-                            v-for="item in chatgptModels ?? []"
-                            :key="item.slug"
-                            :value="item.slug"
-                        >
-                            {{ item.name }}
-                        </option>
-                    </datalist>
-                </template>
-            </div>
-
             <div v-if="!usesOwnLogin" class="space-y-2">
-                <Label for="url">Base URL (optional)</Label>
+                <Label for="url">
+                    Base URL{{
+                        driver === 'openai-compatible' ? '' : ' (optional)'
+                    }}
+                </Label>
                 <Input
                     id="url"
                     name="url"
@@ -295,6 +283,7 @@ const urlHints: Record<string, string> = {
                         'Leave empty for the provider default'
                     "
                     autocomplete="off"
+                    @change="loadModels"
                 />
             </div>
 
@@ -304,6 +293,7 @@ const urlHints: Record<string, string> = {
                     id="api_key"
                     name="api_key"
                     type="password"
+                    v-model="apiKey"
                     :error="errors.api_key"
                     :placeholder="
                         keyStillApplies
@@ -312,7 +302,8 @@ const urlHints: Record<string, string> = {
                               ? 'Enter the key of this provider (the stored one is removed)'
                               : 'Not needed for local models'
                     "
-                    autocomplete="off"
+                    autocomplete="new-password"
+                    @change="loadModels"
                 />
                 <div v-if="config.has_api_key" class="flex items-center gap-2">
                     <Checkbox id="clear_api_key" v-model="clearApiKey" />
@@ -322,6 +313,59 @@ const urlHints: Record<string, string> = {
                 </div>
                 <p class="text-xs text-muted-foreground">
                     Stored encrypted, never shown again.
+                </p>
+            </div>
+
+            <div class="space-y-2">
+                <Label for="model">Model</Label>
+                <SearchableSelect
+                    v-if="models.length > 0 && !isTypingModel"
+                    id="model"
+                    name="model"
+                    :model-value="model"
+                    :options="modelOptions"
+                    placeholder="Choose a model"
+                    search-placeholder="Search models..."
+                    :error="errors.model"
+                    @update:model-value="chooseModel"
+                />
+                <Input
+                    v-else
+                    id="model"
+                    name="model"
+                    v-model="model"
+                    :error="errors.model"
+                    placeholder="The exact name at the provider"
+                    autocomplete="off"
+                />
+                <p class="text-xs text-muted-foreground" role="status">
+                    <template v-if="modelsLoading">
+                        Asking the provider for its models…
+                    </template>
+                    <template v-else-if="models.length > 0">
+                        A small, cheap model is enough for Flusso.
+                        <button
+                            type="button"
+                            class="font-medium text-primary hover:underline"
+                            @click="isTypingModel = !isTypingModel"
+                        >
+                            {{
+                                isTypingModel
+                                    ? 'Choose from the list'
+                                    : 'Type a name instead'
+                            }}
+                        </button>
+                    </template>
+                    <template v-else>
+                        {{ modelsProblem ?? 'No models to choose from yet.' }}
+                        <button
+                            type="button"
+                            class="font-medium text-primary hover:underline"
+                            @click="loadModels"
+                        >
+                            Try again
+                        </button>
+                    </template>
                 </p>
             </div>
 
@@ -416,7 +460,7 @@ const urlHints: Record<string, string> = {
             v-bind="AiController.test.form()"
             :options="{
                 preserveScroll: true,
-                except: ['config', 'chatgptModels'],
+                except: ['config'],
             }"
             v-slot="{ processing }"
         >

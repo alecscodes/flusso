@@ -1,3 +1,4 @@
+export { useAiModels } from '@/composables/useAiModels';
 export { useAppearance } from '@/composables/useAppearance';
 export { useCurrency } from '@/composables/useCurrency';
 export { useDate } from '@/composables/useDate';

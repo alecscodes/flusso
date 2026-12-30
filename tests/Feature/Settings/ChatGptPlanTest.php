@@ -173,8 +173,10 @@ test('pasting the address connects the plan and starts using its first model', f
     $response->assertInertia(fn (Assert $page) => $page
         ->where('chatgpt.connected', true)
         ->where('chatgpt.email', 'me@example.test')
-        ->where('chatgpt.sign_in_url', null)
-        ->loadDeferredProps(fn (Assert $page) => $page->has('chatgptModels', 2)));
+        ->where('chatgpt.sign_in_url', null));
+
+    actingAs($this->owner)->postJson(route('settings.ai.models'), ['driver' => 'chatgpt'])
+        ->assertOk()->assertJsonCount(2, 'models')->assertJsonPath('models.0', ['slug' => 'gpt-small', 'name' => 'GPT Small', 'vision' => true]);
 
     expect($response->getContent())->not->toContain('access-1')->not->toContain('refresh-1');
 });

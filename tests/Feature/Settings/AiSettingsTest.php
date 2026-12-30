@@ -5,8 +5,10 @@ use App\Models\Setting;
 use App\Models\User;
 use App\Services\Ai\AiManager;
 use App\Services\Ai\AiSettings;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Inertia\Testing\AssertableInertia as Assert;
 
 use function Pest\Laravel\actingAs;
@@ -146,7 +148,7 @@ test('testing the connection says whether the model answered', function (int $st
         ->assertInertiaFlash('toast.message', $message);
 })->with([
     'it does' => [200, 'success', 'The model answered.'],
-    'it does not' => [500, 'error', 'The model did not answer. Check the URL, the key and the model name.'],
+    'it does not' => [500, 'error', 'The provider answered 500: Internal Server Error'],
 ]);
 
 test('a stored key never follows a change of provider or URL', function (array $change, ?string $kept) {
@@ -186,3 +188,129 @@ test('the key of the environment is only used with the provider itself, never wi
     $manager->prompt(new ConnectionCheckAgent, 'Ping');
     Http::assertSent(fn (Request $request) => $request->hasHeader('Authorization', 'Bearer gateway-key'));
 });
+
+test('the models come from the provider, without the ones that do something else', function (array $form, string $url, array $header, array $answer, array $models) {
+    Http::fake([$url => Http::response($answer)]);
+
+    actingAs($this->owner)->postJson(route('settings.ai.models'), $form)
+        ->assertOk()
+        ->assertExactJson(['models' => $models, 'problem' => null]);
+
+    Http::assertSent(fn (Request $request) => $request->url() === $url && ($header === [] ? ! $request->hasHeader('Authorization') : $request->hasHeader(...$header)));
+})->with([
+    'Mistral says what a model can do' => [
+        ['driver' => 'mistral', 'api_key' => 'key-1'], 'https://api.mistral.ai/v1/models', ['Authorization', 'Bearer key-1'],
+        ['data' => [
+            ['id' => 'mistral-small', 'capabilities' => ['completion_chat' => true, 'vision' => true]],
+            ['id' => 'codestral', 'capabilities' => ['completion_chat' => true, 'vision' => false]],
+            ['id' => 'codestral', 'capabilities' => ['completion_chat' => true, 'vision' => false]],
+            ['id' => 'mistral-other', 'capabilities' => ['completion_chat' => false, 'vision' => false]],
+        ]],
+        [['slug' => 'codestral', 'name' => 'codestral', 'vision' => false], ['slug' => 'mistral-small', 'name' => 'mistral-small', 'vision' => true]],
+    ],
+    'OpenRouter lists them without a key' => [
+        ['driver' => 'openrouter'], 'https://openrouter.ai/api/v1/models', [],
+        ['data' => [
+            ['id' => 'maker/sees', 'supported_parameters' => ['structured_outputs'], 'architecture' => ['input_modalities' => ['text', 'image'], 'output_modalities' => ['text']]],
+            ['id' => 'maker/draws', 'supported_parameters' => ['structured_outputs'], 'architecture' => ['input_modalities' => ['text'], 'output_modalities' => ['image']]],
+            ['id' => 'maker/free-text', 'supported_parameters' => ['temperature'], 'architecture' => ['input_modalities' => ['text'], 'output_modalities' => ['text']]],
+        ]],
+        [['slug' => 'maker/sees', 'name' => 'maker/sees', 'vision' => true]],
+    ],
+    'another server, with the full address of a request pasted' => [
+        ['driver' => 'openai-compatible', 'url' => 'https://gateway.example/v1/chat/completions', 'api_key' => 'key-1'], 'https://gateway.example/v1/models', ['Authorization', 'Bearer key-1'],
+        ['data' => [['id' => 'chat-2'], ['id' => 'chat-10'], ['id' => 'text-embedding-3'], ['id' => 'whisper-1'], ['no' => 'id'], 'text']],
+        [['slug' => 'chat-2', 'name' => 'chat-2', 'vision' => null], ['slug' => 'chat-10', 'name' => 'chat-10', 'vision' => null]],
+    ],
+    'Anthropic' => [
+        ['driver' => 'anthropic', 'api_key' => 'key-1'], 'https://api.anthropic.com/v1/models?limit=1000', ['x-api-key', 'key-1'],
+        ['data' => [['type' => 'model', 'id' => 'claude-small', 'display_name' => 'Claude Small']]],
+        [['slug' => 'claude-small', 'name' => 'claude-small', 'vision' => null]],
+    ],
+    'Gemini' => [
+        ['driver' => 'gemini', 'api_key' => 'key-1'], 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000', ['x-goog-api-key', 'key-1'],
+        ['models' => [['name' => 'models/gemini-small', 'supportedGenerationMethods' => ['generateContent']], ['name' => 'models/gemini-answers', 'supportedGenerationMethods' => ['predict']]]],
+        [['slug' => 'gemini-small', 'name' => 'gemini-small', 'vision' => null]],
+    ],
+    'Ollama' => [
+        ['driver' => 'ollama', 'url' => 'http://ollama:11434'], 'http://ollama:11434/api/tags', [],
+        ['models' => [['name' => 'qwen3:4b', 'model' => 'qwen3:4b']]],
+        [['slug' => 'qwen3:4b', 'name' => 'qwen3:4b', 'vision' => null]],
+    ],
+]);
+
+test('Claude Code has its own names for the models', function () {
+    actingAs($this->owner)->postJson(route('settings.ai.models'), ['driver' => 'claude-code'])
+        ->assertOk()->assertJsonPath('models.0.slug', 'haiku')->assertJsonCount(3, 'models');
+});
+
+test('the models are listed with the stored key, but only at the server it was entered for', function () {
+    app(AiSettings::class)->save(aiPayload(['driver' => 'openai-compatible', 'url' => 'https://one.example/v1', 'api_key' => 'secret-one']));
+    Http::fake(['*' => Http::response(['data' => []])]);
+
+    foreach (['https://one.example/v1', 'https://two.example/v1'] as $url) {
+        actingAs($this->owner)->postJson(route('settings.ai.models'), ['driver' => 'openai-compatible', 'url' => $url])->assertOk();
+    }
+
+    Http::assertSent(fn (Request $request) => $request->url() === 'https://one.example/v1/models' && $request->hasHeader('Authorization', 'Bearer secret-one'));
+    Http::assertSent(fn (Request $request) => $request->url() === 'https://two.example/v1/models' && ! $request->hasHeader('Authorization'));
+});
+
+test('a list that needs a key or a URL asks for it and sends nothing', function (string $driver, string $problem) {
+    actingAs($this->owner)->postJson(route('settings.ai.models'), ['driver' => $driver])
+        ->assertOk()->assertExactJson(['models' => [], 'problem' => $problem]);
+
+    Http::assertNothingSent();
+})->with([
+    ['mistral', 'Enter the API key to see the models.'],
+    ['openai-compatible', 'Enter the base URL to see the models.'],
+]);
+
+test('only the owner lists the models', function () {
+    actingAs($this->member)->postJson(route('settings.ai.models'), ['driver' => 'openrouter'])->assertForbidden();
+
+    Http::assertNothingSent();
+});
+
+test('the reason of the provider is shown, never the key, and only the status is logged', function (int $status, array $answer, string $problem) {
+    app(AiSettings::class)->save(aiPayload(['driver' => 'mistral', 'url' => '', 'api_key' => 'secret-one']));
+    Http::fake(['api.mistral.ai/*' => Http::response($answer, $status)]);
+    Log::spy();
+
+    actingAs($this->owner)->post(route('settings.ai.test'))->assertInertiaFlash('toast.message', $problem);
+    actingAs($this->owner)->postJson(route('settings.ai.models'), ['driver' => 'mistral'])->assertJsonPath('problem', $problem);
+
+    Log::shouldHaveReceived('warning')->once()->with('AI request failed.', Mockery::on(fn (array $context) => $context['status'] === $status
+        && array_keys($context) === ['agent', 'exception', 'status']));
+})->with([
+    'a wrong key' => [401, ['detail' => 'Invalid API Key'], 'The provider answered 401: Invalid API Key'],
+    'a key in the message' => [401, ['error' => ['message' => 'Wrong key: secret-one']], 'The provider answered 401: Wrong key: …'],
+    'no credit' => [402, ['error' => 'Add credits'], 'The provider answered 402: Add credits'],
+    'an unknown model' => [400, ['object' => 'error', 'message' => 'Invalid model: x'], 'The provider answered 400: Invalid model: x'],
+    'a field that is wrong' => [422, ['detail' => [['msg' => 'Field required']]], 'The provider answered 422: Field required'],
+    'too many requests' => [429, ['message' => 'Rate limit exceeded'], 'The provider answered 429: Rate limit exceeded'],
+    'no words' => [404, [], 'The provider answered 404: Not Found'],
+]);
+
+test('a server that cannot be reached is said to be so', function (string $error, string $problem) {
+    app(AiSettings::class)->save(aiPayload());
+    Http::fake(fn () => throw new ConnectionException($error));
+
+    actingAs($this->owner)->post(route('settings.ai.test'))->assertInertiaFlash('toast.message', $problem);
+})->with([
+    ['cURL error 7: Failed to connect to ollama port 11434', 'The provider could not be reached. Check the URL, and that this server can open it.'],
+    ['cURL error 28: Operation timed out after 60001 milliseconds', 'The provider took too long to answer.'],
+]);
+
+test('the end of a request address is taken off the base URL, also of one saved before', function (string $typed, string $saved) {
+    actingAs($this->owner)->patch(route('settings.ai.update'), aiPayload(['driver' => 'openai-compatible', 'url' => $typed]))->assertSessionHasNoErrors();
+    expect(app(AiSettings::class)->all()['url'])->toBe($saved);
+
+    Setting::set(AiSettings::KEY, json_encode(['driver' => 'openai-compatible', 'url' => $typed]));
+    expect((new AiSettings)->all()['url'])->toBe($saved);
+})->with([
+    ['https://openrouter.ai/api/v1/chat/completions', 'https://openrouter.ai/api/v1'],
+    ['https://gateway.example/v1/models/', 'https://gateway.example/v1'],
+    ['http://localhost:11434/api/chat', 'http://localhost:11434'],
+    ['https://gateway.example/models/v1/', 'https://gateway.example/models/v1'],
+]);

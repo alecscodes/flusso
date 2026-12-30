@@ -75,7 +75,7 @@ class AiManager
             if (! $this->isClaudeCodeAvailableTo(Auth::user())) {
                 return false;
             }
-        } elseif (! in_array($config['driver'], self::KEYLESS_DRIVERS, true) && $this->apiKey($config) === null) {
+        } elseif (! in_array($config['driver'], self::KEYLESS_DRIVERS, true) && $this->settings->usableKey($config) === null) {
             return false;
         }
 
@@ -115,7 +115,7 @@ class AiManager
         return Ai::build([
             ...$base,
             'driver' => $config['driver'],
-            'key' => $this->apiKey($config) ?? '',
+            'key' => $this->settings->usableKey($config) ?? '',
             ...($config['url'] !== null ? ['url' => $config['url']] : []),
             'models' => ['text' => ['default' => $config['model']]],
         ]);
@@ -150,33 +150,6 @@ class AiManager
         ]);
 
         return $provider->useTextGateway(new ChatGptPlanGateway(app(Dispatcher::class)));
-    }
-
-    /**
-     * The key saved in the settings, else the one the deployment sets for the provider in its
-     * environment. That one belongs to the URL of the environment (or the provider's own): it never
-     * goes to another URL. Only "openai-compatible" has no URL of its own, so there it follows the saved one.
-     *
-     * @param  array{driver: string, url: string|null, api_key: string|null, ...}  $config
-     */
-    private function apiKey(array $config): ?string
-    {
-        if ($config['api_key'] !== null) {
-            return $config['api_key'];
-        }
-
-        $ownUrl = config("ai.providers.{$config['driver']}.url");
-        $hasOwnUrl = is_string($ownUrl) && $ownUrl !== '';
-        $isOwnUrl = $config['url'] === null
-            || ($hasOwnUrl ? rtrim($config['url'], '/') === rtrim($ownUrl, '/') : $config['driver'] === 'openai-compatible');
-
-        if (! $isOwnUrl) {
-            return null;
-        }
-
-        $fromConfig = config("ai.providers.{$config['driver']}.key");
-
-        return is_string($fromConfig) && $fromConfig !== '' ? $fromConfig : null;
     }
 
     /**
@@ -227,11 +200,14 @@ class AiManager
 
             return null;
         } catch (Throwable $exception) {
-            // Only the class: the message can carry the request URL (and a key in it) or an echo of the prompt.
+            // Never the message: it can carry the request URL (and a key in it) or an echo of the prompt.
             Log::warning('AI request failed.', [
                 'agent' => $agent::class,
                 'exception' => $exception::class,
+                'status' => ProviderFailure::status($exception),
             ]);
+
+            $this->problem = ProviderFailure::describe($exception, $this->settings->usableKey($this->settings->all()));
 
             return null;
         }

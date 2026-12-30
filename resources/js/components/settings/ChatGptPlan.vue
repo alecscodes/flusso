@@ -12,7 +12,7 @@ const error = ref<string>();
 const busy = ref<'start' | 'finish' | 'disconnect'>();
 
 // Without `only`, the saved settings replace what is typed in the rest of the form.
-const onlyChatGpt = { only: ['chatgpt', 'chatgptModels'] };
+const onlyChatGpt = { only: ['chatgpt'] };
 
 const visit = (action: NonNullable<typeof busy.value>) => ({
     preserveScroll: true,

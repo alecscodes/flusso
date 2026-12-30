@@ -40,6 +40,7 @@ Route::middleware('auth')->group(function () {
 
         Route::get('settings/ai', [AiController::class, 'edit'])->name('settings.ai.edit');
         Route::patch('settings/ai', [AiController::class, 'update'])->name('settings.ai.update');
+        Route::post('settings/ai/models', [AiController::class, 'models'])->middleware('throttle:30,1,ai-models')->name('settings.ai.models');
         Route::post('settings/ai/test', [AiController::class, 'test'])->middleware('throttle:6,1,ai-test')->name('settings.ai.test');
         Route::post('settings/ai/chatgpt', [ChatGptController::class, 'store'])->middleware('throttle:10,1,chatgpt')->name('settings.ai.chatgpt.store');
         Route::patch('settings/ai/chatgpt', [ChatGptController::class, 'update'])->middleware('throttle:10,1,chatgpt')->name('settings.ai.chatgpt.update');
