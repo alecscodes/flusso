@@ -3,14 +3,13 @@ import { AccountCard } from '@/components/data-display';
 import { AccountForm } from '@/components/forms';
 import { Button, EmptyState, Modal } from '@/components/ui';
 import { useCurrency, useLastValue } from '@/composables';
+import { archiveAccount } from '@/lib/accounts';
 import {
-    show as accountShow,
     store as accountStore,
     update as accountUpdate,
-    destroy as destroyAccount,
 } from '@/routes/accounts';
 import type { Account } from '@/types';
-import { Head, router } from '@inertiajs/vue3';
+import { Head } from '@inertiajs/vue3';
 import { Plus, Wallet } from '@lucide/vue';
 import { ref } from 'vue';
 
@@ -32,25 +31,15 @@ const editingAccount = ref<Account | null>(null);
 // A closing dialog keeps its content until it has faded out.
 const lastEditingAccount = useLastValue(editingAccount);
 
-function openEditModal(account: Account) {
+const openEditModal = (account: Account) => {
     editingAccount.value = account;
     showEditModal.value = true;
-}
+};
 
-function closeEditModal() {
+const closeEditModal = () => {
     showEditModal.value = false;
     editingAccount.value = null;
-}
-
-function deleteAccount(account: Account) {
-    if (
-        confirm(
-            `Archive "${account.name}"? Its history stays, but it disappears from your accounts and its planned payments stop.`,
-        )
-    ) {
-        router.delete(destroyAccount.url(account));
-    }
-}
+};
 </script>
 
 <template>
@@ -61,7 +50,9 @@ function deleteAccount(account: Account) {
             class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"
         >
             <div>
-                <h1 class="text-3xl font-bold tracking-tight text-foreground">
+                <h1
+                    class="text-3xl font-semibold tracking-tight text-foreground"
+                >
                     Accounts
                 </h1>
                 <p class="mt-1 text-muted-foreground">
@@ -70,7 +61,7 @@ function deleteAccount(account: Account) {
             </div>
             <Button @click="showCreateModal = true">
                 <Plus class="h-4 w-4" />
-                Add Account
+                Add account
             </Button>
         </div>
 
@@ -79,10 +70,10 @@ function deleteAccount(account: Account) {
                 class="rounded-2xl border border-border bg-gradient-to-r from-primary/5 to-accent/5 p-6"
             >
                 <p class="text-sm font-medium text-muted-foreground">
-                    Available Balance
+                    Available balance
                 </p>
                 <p
-                    class="mt-1 text-4xl font-bold tracking-tight text-foreground"
+                    class="mt-1 text-4xl font-semibold tracking-tight text-foreground"
                 >
                     {{ formatCurrency(availableBalance, primaryCurrency) }}
                 </p>
@@ -100,10 +91,10 @@ function deleteAccount(account: Account) {
             <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div class="rounded-xl border border-border bg-muted/30 p-4">
                     <p class="text-sm font-medium text-muted-foreground">
-                        Total Balance (including savings)
+                        Total balance (including savings)
                     </p>
                     <p
-                        class="mt-1 text-2xl font-bold tracking-tight text-foreground"
+                        class="mt-1 text-2xl font-semibold tracking-tight text-foreground"
                     >
                         {{ formatCurrency(totalBalance, primaryCurrency) }}
                     </p>
@@ -116,14 +107,14 @@ function deleteAccount(account: Account) {
                     <p
                         class="text-sm font-medium text-green-700 dark:text-green-300"
                     >
-                        Savings Balance
+                        Savings balance
                     </p>
                     <p
-                        class="mt-1 text-2xl font-bold tracking-tight text-green-700 dark:text-green-300"
+                        class="mt-1 text-2xl font-semibold tracking-tight text-green-700 dark:text-green-300"
                     >
                         {{ formatCurrency(savingsBalance, primaryCurrency) }}
                     </p>
-                    <p class="mt-1 text-xs text-green-600 dark:text-green-400">
+                    <p class="mt-1 text-xs text-green-700 dark:text-green-400">
                         Across
                         {{ accounts.filter((a) => a.is_savings).length }}
                         savings account{{
@@ -145,8 +136,7 @@ function deleteAccount(account: Account) {
                 :key="account.id"
                 :account="account"
                 @edit="openEditModal"
-                @delete="deleteAccount"
-                @click="router.visit(accountShow.url(account))"
+                @delete="archiveAccount"
             />
         </div>
 
@@ -159,14 +149,14 @@ function deleteAccount(account: Account) {
             <template #action>
                 <Button @click="showCreateModal = true">
                     <Plus class="h-4 w-4" />
-                    Add Your First Account
+                    Add your first account
                 </Button>
             </template>
         </EmptyState>
 
         <Modal
             :open="showCreateModal"
-            title="Create Account"
+            title="Add account"
             description="Add a new bank account, wallet, or credit card"
             @close="showCreateModal = false"
         >
@@ -180,7 +170,7 @@ function deleteAccount(account: Account) {
 
         <Modal
             :open="showEditModal"
-            title="Edit Account"
+            title="Edit account"
             description="Update your account details"
             @close="closeEditModal"
         >

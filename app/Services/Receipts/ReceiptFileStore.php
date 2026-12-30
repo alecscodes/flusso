@@ -17,6 +17,8 @@ class ReceiptFileStore
 {
     public const TOKEN_PATTERN = '/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|png|webp)$/';
 
+    private const FOLDER = 'receipt-uploads';
+
     private const STALE_AFTER_HOURS = 24;
 
     /**
@@ -24,8 +26,6 @@ class ReceiptFileStore
      */
     public function stash(User $user, UploadedFile $file): string
     {
-        $this->pruneStale($user);
-
         $extension = match ($file->getMimeType()) {
             'image/png' => 'png',
             'image/webp' => 'webp',
@@ -54,11 +54,17 @@ class ReceiptFileStore
         return Storage::disk('local')->exists($path) ? $path : null;
     }
 
+    /**
+     * The full path of a stored file, for the programs that read it from outside the disk.
+     */
     public function absolutePath(string $path): string
     {
         return Storage::disk('local')->path($path);
     }
 
+    /**
+     * Delete a scan that will not be confirmed.
+     */
     public function discard(User $user, string $token): void
     {
         $path = $this->path($user, $token);
@@ -68,28 +74,34 @@ class ReceiptFileStore
         }
     }
 
+    /**
+     * Delete every scan of a user.
+     */
     public function discardAll(User $user): void
     {
         Storage::disk('local')->deleteDirectory($this->folder($user));
     }
 
-    private function folder(User $user): string
-    {
-        return 'receipt-uploads/'.$user->id;
-    }
-
     /**
-     * Scans nobody confirmed are not kept for long.
+     * Delete the scans nobody confirmed within a day.
      */
-    private function pruneStale(User $user): void
+    public function pruneStale(): void
     {
         $disk = Storage::disk('local');
         $limit = now()->subHours(self::STALE_AFTER_HOURS)->getTimestamp();
 
-        foreach ($disk->files($this->folder($user)) as $path) {
+        foreach ($disk->allFiles(self::FOLDER) as $path) {
             if ($disk->lastModified($path) < $limit) {
                 $disk->delete($path);
             }
         }
+    }
+
+    /**
+     * The folder a user's scans wait in.
+     */
+    private function folder(User $user): string
+    {
+        return self::FOLDER.'/'.$user->id;
     }
 }

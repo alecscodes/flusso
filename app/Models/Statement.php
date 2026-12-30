@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 
 /**
@@ -41,11 +42,15 @@ class Statement extends Model
         'parser',
         'lines_truncated',
         'text_truncated',
+        'skipped_rows',
         'date_order_assumed',
         'parse_status',
         'parsed_at',
     ];
 
+    /**
+     * Get the attributes that should be cast.
+     */
     protected function casts(): array
     {
         return [
@@ -54,38 +59,57 @@ class Statement extends Model
             'size' => 'integer',
             'lines_truncated' => 'boolean',
             'text_truncated' => 'boolean',
+            'skipped_rows' => 'integer',
             'date_order_assumed' => 'boolean',
             'parse_status' => StatementParseStatus::class,
             'parsed_at' => 'datetime',
         ];
     }
 
+    /**
+     * Register the model's events.
+     */
     protected static function booted(): void
     {
-        static::deleting(function (Statement $statement) {
-            Storage::disk('local')->delete($statement->path);
-            app(StatementSearchIndex::class)->forget($statement);
-        });
+        static::deleting(fn (Statement $statement) => app(StatementSearchIndex::class)->forget($statement));
+
+        // The file goes last: it cannot be brought back if the deletion fails.
+        static::deleted(fn (Statement $statement) => DB::afterCommit(fn () => Storage::disk('local')->delete($statement->path)));
     }
 
-    /** @return BelongsTo<User, $this> */
+    /**
+     * The owner of the statement.
+     *
+     * @return BelongsTo<User, $this>
+     */
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
     }
 
-    /** @return BelongsTo<Account, $this> */
+    /**
+     * The account the statement belongs to, archived or not.
+     *
+     * @return BelongsTo<Account, $this>
+     */
     public function account(): BelongsTo
     {
         return $this->belongsTo(Account::class)->withTrashed();
     }
 
-    /** @return HasMany<StatementLine, $this> */
+    /**
+     * The lines read from the file.
+     *
+     * @return HasMany<StatementLine, $this>
+     */
     public function lines(): HasMany
     {
         return $this->hasMany(StatementLine::class);
     }
 
+    /**
+     * Whether the file is a PDF (a CSV otherwise).
+     */
     public function isPdf(): bool
     {
         return $this->mime_type === 'application/pdf';

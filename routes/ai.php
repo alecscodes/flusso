@@ -10,4 +10,4 @@ use Laravel\Passport\Http\Middleware\CheckToken;
 Mcp::oauthRoutes();
 collect(Route::getRoutes()->getRoutes())->first(fn ($route) => $route->getName() === 'mcp.oauth.register')?->middleware('throttle:oauth-register');
 
-Mcp::web('/mcp', FlussoServer::class)->middleware(['auth:api', CheckToken::using('mcp:use'), 'throttle:120,1']);
+Mcp::web('/mcp', FlussoServer::class)->middleware(['auth:api', CheckToken::using('mcp:use'), 'throttle:120,1,mcp']);

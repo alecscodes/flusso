@@ -12,12 +12,17 @@ use Illuminate\Validation\Rule;
  */
 class MarkPaymentPaidRequest extends FormRequest
 {
+    /**
+     * Determine if the user is authorized to make this request.
+     */
     public function authorize(): bool
     {
         return $this->user()->can('update', $this->route('payment'));
     }
 
     /**
+     * Get the validation rules that apply to the request.
+     *
      * @return array<string, mixed>
      */
     public function rules(): array
@@ -39,11 +44,14 @@ class MarkPaymentPaidRequest extends FormRequest
 
         return [
             'amount' => [Rule::requiredIf($needsAmount), 'nullable', 'numeric', 'min:0.01', 'max:9999999999.99', 'decimal:0,2'],
-            'date' => ['nullable', 'date_format:Y-m-d'],
+            'date' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:1900-01-01', 'before_or_equal:2100-12-31'],
             'account_id' => ['nullable', 'integer', $user->ownedAccountRule()],
         ];
     }
 
+    /**
+     * Get the error messages for the defined validation rules.
+     */
     public function messages(): array
     {
         return [

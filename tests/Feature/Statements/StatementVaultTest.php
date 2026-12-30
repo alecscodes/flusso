@@ -1,20 +1,26 @@
 <?php
 
 use App\Enums\StatementLineStatus;
+use App\Enums\StatementParseStatus;
 use App\Enums\StatementReadOutcome;
 use App\Models\Account;
 use App\Models\Statement;
 use App\Models\StatementLine;
 use App\Models\User;
 use App\Services\Statements\CsvReader;
-use App\Services\Statements\PdfTextExtractor;
+use App\Services\Statements\StatementMatcher;
+use App\Services\Statements\StatementSearchIndex;
 use App\Services\Statements\StatementService;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Process\PendingProcess;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Storage;
+use Mockery\MockInterface;
 
 use function Pest\Laravel\actingAs;
 
-function statementsCsvFile(string $name = 'march.csv', ?string $content = null): UploadedFile
+function statementCsvFile(string $name = 'march.csv', ?string $content = null): UploadedFile
 {
     return UploadedFile::fake()->createWithContent($name, $content ?? implode("\n", [
         'Date,Description,Amount',
@@ -23,43 +29,9 @@ function statementsCsvFile(string $name = 'march.csv', ?string $content = null):
     ]));
 }
 
-function statementsPdfFile(string $name = 'april.pdf'): UploadedFile
+function statementPdfFile(string $name = 'april.pdf'): UploadedFile
 {
     return UploadedFile::fake()->createWithContent($name, '%PDF-1.4 fake statement');
-}
-
-/**
- * Replaces pdftotext, which tests never run, with fixed text.
- */
-function statementsFakePdfText(?string $text): void
-{
-    app()->instance(PdfTextExtractor::class, new class($text) extends PdfTextExtractor
-    {
-        public function __construct(private ?string $text) {}
-
-        public function extract(string $path): ?string
-        {
-            return $this->text;
-        }
-    });
-}
-
-/**
- * A statement of the user with a real file in the fake private disk.
- *
- * @param  array<string, mixed>  $attributes
- */
-function statementsStoredFor(User $user, array $attributes = []): Statement
-{
-    $path = 'statements/'.$user->id.'/'.fake()->uuid().'.csv';
-    Storage::disk('local')->put($path, "Date,Description,Amount\n2024-03-02,Coffee,-3.50\n");
-
-    return Statement::factory()->create([
-        'user_id' => $user->id,
-        'path' => $path,
-        'original_filename' => 'march.csv',
-        ...$attributes,
-    ]);
 }
 
 beforeEach(fn () => Storage::fake('local'));
@@ -76,7 +48,7 @@ test('guests are sent to the login page', function () {
 test('uploading a CSV keeps the file under a generated name, reads its lines and opens the statement', function () {
     $user = User::factory()->create();
 
-    $response = actingAs($user)->post(route('statements.store'), ['files' => [statementsCsvFile()]]);
+    $response = actingAs($user)->post(route('statements.store'), ['files' => [statementCsvFile()]]);
 
     $statement = $user->statements()->firstOrFail();
 
@@ -102,7 +74,7 @@ test('typed details win over detected ones', function () {
     $account = Account::factory()->create(['user_id' => $user->id]);
 
     actingAs($user)->post(route('statements.store'), [
-        'files' => [statementsCsvFile()],
+        'files' => [statementCsvFile()],
         'institution' => 'Old Bank',
         'account_label' => 'Closed savings',
         'account_id' => $account->id,
@@ -120,10 +92,10 @@ test('typed details win over detected ones', function () {
 });
 
 test('a PDF is read through the extractor and is still kept when no line can be parsed', function () {
-    statementsFakePdfText("Gentile cliente,\nla informiamo che le condizioni sono cambiate. Codice fiscale RSSMRA80A01H501U");
+    statementFakePdfText("Gentile cliente,\nla informiamo che le condizioni sono cambiate. Codice fiscale RSSMRA80A01H501U");
     $user = User::factory()->create();
 
-    actingAs($user)->post(route('statements.store'), ['files' => [statementsPdfFile()]])->assertSessionHasNoErrors();
+    actingAs($user)->post(route('statements.store'), ['files' => [statementPdfFile()]])->assertSessionHasNoErrors();
 
     $statement = $user->statements()->firstOrFail();
 
@@ -136,25 +108,27 @@ test('a PDF is read through the extractor and is still kept when no line can be 
     Storage::disk('local')->assertExists($statement->path);
 });
 
-test('a PDF whose text cannot be extracted is still stored', function () {
-    statementsFakePdfText(null);
+test('a PDF whose text cannot be extracted is still stored, marked as unreadable', function () {
+    statementFakePdfText(null);
     $user = User::factory()->create();
 
-    actingAs($user)->post(route('statements.store'), ['files' => [statementsPdfFile()]])->assertSessionHasNoErrors();
+    actingAs($user)->post(route('statements.store'), ['files' => [statementPdfFile()]])->assertSessionHasNoErrors();
 
     $statement = $user->statements()->firstOrFail();
 
     expect($statement->extracted_text)->toBeNull()
-        ->and($statement->parsed_at)->not->toBeNull();
+        ->and($statement->parse_status)->toBe(StatementParseStatus::Failed);
+
+    Storage::disk('local')->assertExists($statement->path);
 });
 
 test('uploading the same file again says it is already in the vault and stores nothing', function () {
     $user = User::factory()->create();
 
-    actingAs($user)->post(route('statements.store'), ['files' => [statementsCsvFile('march.csv')]]);
+    actingAs($user)->post(route('statements.store'), ['files' => [statementCsvFile('march.csv')]]);
 
     actingAs($user)
-        ->post(route('statements.store'), ['files' => [statementsCsvFile('copy-of-march.csv')]])
+        ->post(route('statements.store'), ['files' => [statementCsvFile('copy-of-march.csv')]])
         ->assertSessionHasErrors(['files' => 'This file is already in your vault.']);
 
     expect($user->statements()->count())->toBe(1)
@@ -164,12 +138,12 @@ test('uploading the same file again says it is already in the vault and stores n
 test('several files at once skip the duplicates and keep the new ones', function () {
     $user = User::factory()->create();
 
-    actingAs($user)->post(route('statements.store'), ['files' => [statementsCsvFile('march.csv')]]);
+    actingAs($user)->post(route('statements.store'), ['files' => [statementCsvFile('march.csv')]]);
 
     actingAs($user)
         ->post(route('statements.store'), ['files' => [
-            statementsCsvFile('march-again.csv'),
-            statementsCsvFile('feb.csv', "Date,Description,Amount\n2024-02-02,Bakery,-2.00\n"),
+            statementCsvFile('march-again.csv'),
+            statementCsvFile('feb.csv', "Date,Description,Amount\n2024-02-02,Bakery,-2.00\n"),
         ]])
         ->assertRedirect(route('statements.index'))
         ->assertSessionHasNoErrors();
@@ -181,8 +155,8 @@ test('the same file can be kept by two different users', function () {
     $first = User::factory()->create();
     $second = User::factory()->create();
 
-    actingAs($first)->post(route('statements.store'), ['files' => [statementsCsvFile()]]);
-    actingAs($second)->post(route('statements.store'), ['files' => [statementsCsvFile()]])->assertSessionHasNoErrors();
+    actingAs($first)->post(route('statements.store'), ['files' => [statementCsvFile()]]);
+    actingAs($second)->post(route('statements.store'), ['files' => [statementCsvFile()]])->assertSessionHasNoErrors();
 
     expect(Statement::query()->count())->toBe(2);
 });
@@ -217,13 +191,13 @@ test('at least one file is required and the account must be the user\'s own', fu
     $foreign = Account::factory()->create();
 
     actingAs($user)->post(route('statements.store'), [])->assertSessionHasErrors('files');
-    actingAs($user)->post(route('statements.store'), ['files' => [statementsCsvFile()], 'account_id' => $foreign->id])->assertSessionHasErrors('account_id');
+    actingAs($user)->post(route('statements.store'), ['files' => [statementCsvFile()], 'account_id' => $foreign->id])->assertSessionHasErrors('account_id');
 });
 
 test('the index lists only the user\'s own statements', function () {
     $user = User::factory()->create();
-    $own = statementsStoredFor($user);
-    statementsStoredFor(User::factory()->create());
+    $own = statementStoredFor($user);
+    statementStoredFor(User::factory()->create());
 
     actingAs($user)->get(route('statements.index'))
         ->assertSuccessful()
@@ -236,7 +210,7 @@ test('the index lists only the user\'s own statements', function () {
 
 test('the show page lists the lines with their match status and counts', function () {
     $user = User::factory()->create();
-    $statement = statementsStoredFor($user);
+    $statement = statementStoredFor($user);
     StatementLine::factory()->create(['statement_id' => $statement->id, 'description' => 'Coffee', 'match_status' => StatementLineStatus::Matched]);
     StatementLine::factory()->count(2)->create(['statement_id' => $statement->id, 'match_status' => StatementLineStatus::Unmatched]);
 
@@ -255,7 +229,7 @@ test('the show page lists the lines with their match status and counts', functio
 
 test('the original file downloads only for its owner', function () {
     $owner = User::factory()->create();
-    $statement = statementsStoredFor($owner);
+    $statement = statementStoredFor($owner);
 
     actingAs($owner)->get(route('statements.download', $statement))
         ->assertSuccessful()
@@ -266,7 +240,7 @@ test('the original file downloads only for its owner', function () {
 
 test('a missing file is a 404, not an error', function () {
     $owner = User::factory()->create();
-    $statement = statementsStoredFor($owner);
+    $statement = statementStoredFor($owner);
     Storage::disk('local')->delete($statement->path);
 
     actingAs($owner)->get(route('statements.download', $statement))->assertNotFound();
@@ -274,7 +248,7 @@ test('a missing file is a 404, not an error', function () {
 
 test('other users cannot see, change, read again or delete a statement', function () {
     $owner = User::factory()->create();
-    $statement = statementsStoredFor($owner);
+    $statement = statementStoredFor($owner);
     $intruder = User::factory()->create();
 
     actingAs($intruder)->get(route('statements.show', $statement))->assertForbidden();
@@ -288,7 +262,7 @@ test('other users cannot see, change, read again or delete a statement', functio
 
 test('the owner can edit the details', function () {
     $user = User::factory()->create();
-    $statement = statementsStoredFor($user);
+    $statement = statementStoredFor($user);
     $account = Account::factory()->create(['user_id' => $user->id]);
 
     actingAs($user)->patch(route('statements.update', $statement), [
@@ -312,13 +286,14 @@ test('the owner can edit the details', function () {
 test('deleting a statement removes the file, its lines and its search rows', function () {
     $user = User::factory()->create();
 
-    actingAs($user)->post(route('statements.store'), ['files' => [statementsCsvFile()]]);
+    actingAs($user)->post(route('statements.store'), ['files' => [statementCsvFile()]]);
     $statement = $user->statements()->firstOrFail();
 
     actingAs($user)->delete(route('statements.destroy', $statement))->assertRedirect(route('statements.index'));
 
     expect(Statement::query()->count())->toBe(0)
-        ->and(StatementLine::query()->count())->toBe(0);
+        ->and(StatementLine::query()->count())->toBe(0)
+        ->and(DB::table('statement_search')->where('statement_id', $statement->id)->count())->toBe(0);
 
     Storage::disk('local')->assertMissing($statement->path);
 });
@@ -326,7 +301,7 @@ test('deleting a statement removes the file, its lines and its search rows', fun
 test('reading a statement again replaces its lines, unless some were already decided', function () {
     $user = User::factory()->create();
 
-    actingAs($user)->post(route('statements.store'), ['files' => [statementsCsvFile()]]);
+    actingAs($user)->post(route('statements.store'), ['files' => [statementCsvFile()]]);
     $statement = $user->statements()->firstOrFail();
     $statement->lines()->first()->update(['description' => 'edited by hand']);
 
@@ -366,7 +341,195 @@ test('a CSV with more rows than can be read is flagged, and its full text is sti
 test('a normal statement is not flagged', function () {
     $user = User::factory()->create();
 
-    actingAs($user)->post(route('statements.store'), ['files' => [statementsCsvFile()]]);
+    actingAs($user)->post(route('statements.store'), ['files' => [statementCsvFile()]]);
 
     expect($user->statements()->firstOrFail()->lines_truncated)->toBeFalse();
+});
+
+test('a page of the vault past the last one shows the last page', function () {
+    $user = User::factory()->create();
+    Statement::factory()->count(26)->create(['user_id' => $user->id]);
+
+    actingAs($user)->get(route('statements.index', ['page' => 2]))
+        ->assertSuccessful()
+        ->assertInertia(fn ($page) => $page->has('statements.data', 1));
+
+    actingAs($user)->get(route('statements.index', ['page' => 3]))
+        ->assertRedirect(route('statements.index', ['page' => 2]));
+});
+
+test('ignoring the only line of the last page shows the page before it, with the same status', function () {
+    $user = User::factory()->create();
+    $statement = Statement::factory()->create(['user_id' => $user->id]);
+    StatementLine::factory()->count(100)->create(['statement_id' => $statement->id, 'posted_on' => '2024-03-01']);
+    $last = StatementLine::factory()->create(['statement_id' => $statement->id, 'posted_on' => '2024-03-02']);
+    $lastPage = route('statements.show', ['statement' => $statement, 'status' => 'unmatched', 'page' => 2]);
+
+    actingAs($user)
+        ->from($lastPage)
+        ->post(route('statements.ignore-line', ['statement' => $statement, 'line' => $last]))
+        ->assertRedirect($lastPage);
+
+    expect($last->fresh()->match_status)->toBe(StatementLineStatus::Ignored);
+
+    actingAs($user)->get($lastPage)
+        ->assertRedirect(route('statements.show', ['statement' => $statement, 'status' => 'unmatched', 'page' => 1]));
+});
+
+test('a delete that fails keeps the file, the lines and the search rows', function () {
+    $user = User::factory()->create();
+
+    actingAs($user)->post(route('statements.store'), ['files' => [statementCsvFile()]]);
+    $statement = $user->statements()->firstOrFail();
+    DB::statement("create trigger refuse_delete before delete on statements begin select raise(abort, 'locked'); end");
+
+    actingAs($user)->delete(route('statements.destroy', $statement))->assertServerError();
+
+    expect($statement->lines()->count())->toBe(2)
+        ->and(DB::table('statement_search')->where('statement_id', $statement->id)->count())->toBe(3);
+
+    Storage::disk('local')->assertExists($statement->path);
+});
+
+test('a statement shows as unreadable until its file is read', function () {
+    $user = User::factory()->create();
+    $whileReading = null;
+
+    Process::fake(function () use (&$whileReading) {
+        $whileReading = Statement::query()->firstOrFail()->parse_status;
+
+        return Process::result();
+    });
+
+    actingAs($user)->post(route('statements.store'), ['files' => [statementPdfFile()]]);
+
+    expect($whileReading)->toBe(StatementParseStatus::Failed)
+        ->and($user->statements()->firstOrFail()->parse_status)->toBe(StatementParseStatus::Done);
+});
+
+test('a read that fails after the lines were saved saves none of them', function () {
+    $user = User::factory()->create();
+    $this->partialMock(StatementSearchIndex::class, fn (MockInterface $mock) => $mock->shouldReceive('index')->andThrow(new RuntimeException('index is broken')));
+
+    actingAs($user)->post(route('statements.store'), ['files' => [statementCsvFile()]])->assertSessionHasNoErrors();
+
+    $statement = $user->statements()->firstOrFail();
+
+    expect($statement->parse_status)->toBe(StatementParseStatus::Failed)
+        ->and($statement->lines()->count())->toBe(0);
+});
+
+test('a file that cannot be read again keeps its text, lines and search rows', function () {
+    $user = User::factory()->create();
+
+    actingAs($user)->post(route('statements.store'), ['files' => [statementCsvFile()]]);
+    $statement = $user->statements()->firstOrFail();
+    Storage::disk('local')->delete($statement->path);
+
+    actingAs($user)->post(route('statements.reparse', $statement))
+        ->assertRedirect()
+        ->assertSessionHas('inertia.flash_data.toast.message', 'This file could not be read. It is kept; you can try again.');
+
+    expect($statement->refresh()->parse_status)->toBe(StatementParseStatus::Failed)
+        ->and($statement->extracted_text)->toContain('Coffee Shop')
+        ->and($statement->lines()->count())->toBe(2)
+        ->and(DB::table('statement_search')->where('statement_id', $statement->id)->count())->toBe(3);
+});
+
+test('a letter whose text cannot be extracted again keeps the text it had', function () {
+    $user = User::factory()->create();
+    $letter = Statement::factory()->create(['user_id' => $user->id, 'mime_type' => 'application/pdf', 'extracted_text' => 'Gentile cliente']);
+    Process::fake(['*' => Process::result(errorOutput: 'Incorrect password', exitCode: 1)]);
+
+    actingAs($user)->post(route('statements.reparse', $letter))->assertRedirect();
+
+    expect($letter->refresh()->extracted_text)->toBe('Gentile cliente')
+        ->and($letter->parse_status)->toBe(StatementParseStatus::Failed);
+});
+
+test('the text of a PDF comes from pdftotext, and no more of it than is kept', function () {
+    $user = User::factory()->create();
+    $output = null;
+    Process::fake(function (PendingProcess $process) use (&$output) {
+        $output = array_last((array) $process->command);
+        file_put_contents($output, "15/03/2024 COOP    -2,00\n".str_repeat("è\n", 2_000_000));
+
+        return Process::result();
+    });
+
+    actingAs($user)->post(route('statements.store'), ['files' => [statementPdfFile()]])->assertSessionHasNoErrors();
+
+    $statement = $user->statements()->firstOrFail();
+
+    expect(strlen((string) $statement->extracted_text))->toBeGreaterThan(4_999_990)->toBeLessThanOrEqual(5_000_000)
+        ->and($statement->text_truncated)->toBeTrue()
+        ->and($statement->lines()->count())->toBe(1)
+        ->and(file_exists($output))->toBeFalse();
+});
+
+test('a PDF that unpacks to a huge text does not fill the memory', function () {
+    $user = User::factory()->create();
+    Process::fake(function (PendingProcess $process) {
+        $output = fopen(array_last((array) $process->command), 'w');
+        fwrite($output, "15/03/2024 COOP    -2,00\n");
+        ftruncate($output, 300 * 1024 * 1024);
+        fclose($output);
+
+        return Process::result();
+    });
+    memory_reset_peak_usage();
+    $before = memory_get_usage();
+
+    actingAs($user)->post(route('statements.store'), ['files' => [statementPdfFile()]])->assertSessionHasNoErrors();
+
+    $statement = $user->statements()->firstOrFail();
+
+    expect(memory_get_peak_usage() - $before)->toBeLessThan(64 * 1024 * 1024)
+        ->and($statement->text_truncated)->toBeTrue()
+        ->and($statement->lines()->count())->toBe(1);
+});
+
+test('reading again moves a period that was read from the lines, and keeps one that was typed', function () {
+    $user = User::factory()->create();
+    $read = statementStoredFor($user, ['period_start' => '2024-03-04', 'period_end' => '2024-03-04']);
+    $typed = statementStoredFor($user, ['period_start' => '2024-03-01', 'period_end' => '2024-03-20']);
+
+    foreach ([$read, $typed] as $statement) {
+        statementLine($statement, -1, ['posted_on' => '2024-03-04']);
+        Storage::disk('local')->put($statement->path, "Date,Description,Amount\n2024-03-02,Coffee,-3.50\n2024-03-31,Tea,-1.00\n");
+        actingAs($user)->post(route('statements.reparse', $statement));
+    }
+
+    expect($read->refresh()->period_start->toDateString())->toBe('2024-03-02')
+        ->and($read->period_end->toDateString())->toBe('2024-03-31')
+        ->and($typed->refresh()->period_start->toDateString())->toBe('2024-03-01')
+        ->and($typed->period_end->toDateString())->toBe('2024-03-20');
+});
+
+test('changing the account is undone when the lines cannot be matched again', function () {
+    [$user, $account, $statement] = statementSetup();
+    $other = Account::factory()->create(['user_id' => $user->id]);
+    $transaction = statementTransaction($account, '2024-03-10', 5);
+    $line = statementLine($statement, -5, ['match_status' => StatementLineStatus::Matched, 'matched_transaction_id' => $transaction->id]);
+    $this->partialMock(StatementMatcher::class, fn (MockInterface $mock) => $mock->shouldReceive('match')->andThrow(new RuntimeException('database is locked')));
+
+    actingAs($user)->patch(route('statements.update', $statement), ['account_id' => $other->id])->assertServerError();
+
+    expect($statement->refresh()->account_id)->toBe($account->id)
+        ->and($line->refresh()->matched_transaction_id)->toBe($transaction->id);
+});
+
+test('uploads and reads share one limit of twenty a minute', function () {
+    $user = User::factory()->create();
+    $statement = statementStoredFor($user);
+
+    foreach (range(1, 19) as $attempt) {
+        actingAs($user)->post(route('statements.reparse', $statement))->assertRedirect();
+    }
+
+    actingAs($user)->post(route('statements.store'), ['files' => [statementCsvFile()]])->assertRedirect();
+    actingAs($user)->post(route('statements.store'), ['files' => [statementCsvFile('feb.csv', "Date,Description,Amount\n2024-02-02,Bakery,-2.00\n")]])->assertTooManyRequests();
+    actingAs($user)->post(route('statements.reparse', $statement))->assertTooManyRequests();
+
+    expect($user->statements()->count())->toBe(2);
 });

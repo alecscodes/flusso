@@ -1,19 +1,16 @@
 <script setup lang="ts">
 import ProfileController from '@/actions/App/Http/Controllers/Settings/ProfileController';
 import { Button, Input, Label } from '@/components/ui';
-import { Form, Head, usePage } from '@inertiajs/vue3';
-
-const page = usePage();
-const user = page.props.auth.user!;
+import { Form, Head } from '@inertiajs/vue3';
 </script>
 
 <template>
-    <Head title="Profile Settings" />
+    <Head title="Profile" />
 
     <div class="space-y-8">
         <div>
             <h2 class="text-xl font-semibold text-foreground">
-                Profile Information
+                Profile information
             </h2>
             <p class="mt-1 text-sm text-muted-foreground">
                 Update your account's profile information and email address.
@@ -33,7 +30,7 @@ const user = page.props.auth.user!;
                     name="name"
                     type="text"
                     autocomplete="name"
-                    :default-value="user.name"
+                    :default-value="$page.props.auth.user!.name"
                     :error="errors.name"
                     required
                 />
@@ -46,7 +43,7 @@ const user = page.props.auth.user!;
                     name="email"
                     type="email"
                     autocomplete="email"
-                    :default-value="user.email"
+                    :default-value="$page.props.auth.user!.email"
                     :error="errors.email"
                     required
                 />
@@ -55,18 +52,19 @@ const user = page.props.auth.user!;
             <div class="flex items-center justify-end gap-4">
                 <p
                     v-show="recentlySuccessful"
+                    role="status"
                     class="text-sm text-muted-foreground"
                 >
                     Saved.
                 </p>
                 <Button type="submit" :loading="processing">
-                    Save Changes
+                    Save changes
                 </Button>
             </div>
         </Form>
 
         <div class="border-t border-border pt-8">
-            <h2 class="text-xl font-semibold text-destructive">Danger Zone</h2>
+            <h2 class="text-xl font-semibold text-destructive">Danger zone</h2>
             <p class="mt-1 text-sm text-muted-foreground">
                 Once you delete your account, all of your data will be
                 permanently removed.
@@ -79,7 +77,7 @@ const user = page.props.auth.user!;
             >
                 <div class="space-y-2">
                     <Label for="delete-password" required
-                        >Confirm Password</Label
+                        >Confirm password</Label
                     >
                     <Input
                         id="delete-password"
@@ -96,7 +94,7 @@ const user = page.props.auth.user!;
                     variant="destructive"
                     :loading="processing"
                 >
-                    Delete Account
+                    Delete account
                 </Button>
             </Form>
         </div>

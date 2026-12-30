@@ -1,34 +1,17 @@
 <?php
 
 use App\Ai\Agents\CategorySuggestionAgent;
-use App\Enums\AiFeature;
 use App\Enums\TransactionType;
 use App\Models\Account;
 use App\Models\Category;
 use App\Models\Transaction;
 use App\Models\User;
-use App\Services\Ai\AiSettings;
 use App\Services\CategorySuggestionService;
 use App\Support\DescriptionMatcher;
 use Laravel\Ai\Prompts\AgentPrompt;
 
 use function Pest\Laravel\actingAs;
 use function Pest\Laravel\getJson;
-
-/**
- * @param  array<string, bool>  $features
- */
-function suggestionsEnableAi(array $features = []): void
-{
-    app(AiSettings::class)->save([
-        'enabled' => true,
-        'driver' => 'ollama',
-        'url' => 'http://ollama.test:11434',
-        'model' => 'qwen3:4b',
-        'vision' => false,
-        'features' => [...collect(AiFeature::cases())->mapWithKeys(fn (AiFeature $feature) => [$feature->value => true])->all(), ...$features],
-    ]);
-}
 
 function suggestionsCategory(User $user, string $name, string $type = 'expense'): Category
 {
@@ -160,7 +143,7 @@ test('only the most recent 500 categorised transactions are compared', function 
 });
 
 test('the model is asked only without a history match and its answer is checked against the real categories', function () {
-    suggestionsEnableAi();
+    enableAi();
     $user = User::factory()->create();
     $other = User::factory()->create();
     $groceries = suggestionsCategory($user, 'Groceries');
@@ -199,10 +182,10 @@ test('the model is not asked when history already answers or the feature is off'
     suggestionsBook($user, $groceries, 'Lidl');
     CategorySuggestionAgent::fake([['category_id' => $groceries->id, 'reason' => 'x']]);
 
-    suggestionsEnableAi();
+    enableAi();
     expect(suggestionsFor($user, 'Lidl')['source'])->toBe('history');
 
-    suggestionsEnableAi(['categorize' => false]);
+    enableAi(['categorize' => false]);
     expect(suggestionsFor($user, 'Something new'))->toBeNull();
 
     CategorySuggestionAgent::assertNeverPrompted();
@@ -223,13 +206,13 @@ test('the suggestion endpoint answers with the suggestion or null', function () 
     suggestionsBook($user, $groceries, 'Lidl');
 
     actingAs($user)
-        ->getJson(route('transactions.suggestCategory', ['description' => 'lidl', 'type' => 'expense']))
+        ->getJson(route('transactions.suggest-category', ['description' => 'lidl', 'type' => 'expense']))
         ->assertSuccessful()
         ->assertJsonPath('suggestion.category_id', $groceries->id)
         ->assertJsonPath('suggestion.source', 'history');
 
     actingAs($user)
-        ->getJson(route('transactions.suggestCategory', ['description' => 'dentist', 'type' => 'expense']))
+        ->getJson(route('transactions.suggest-category', ['description' => 'dentist', 'type' => 'expense']))
         ->assertSuccessful()
         ->assertJsonPath('suggestion', null);
 });
@@ -237,9 +220,9 @@ test('the suggestion endpoint answers with the suggestion or null', function () 
 test('the suggestion endpoint validates its input', function () {
     $user = User::factory()->create();
 
-    actingAs($user)->getJson(route('transactions.suggestCategory'))->assertJsonValidationErrors(['description', 'type']);
-    actingAs($user)->getJson(route('transactions.suggestCategory', ['description' => 'x', 'type' => 'transfer']))->assertJsonValidationErrors(['type']);
-    actingAs($user)->getJson(route('transactions.suggestCategory', ['description' => str_repeat('a', 201), 'type' => 'expense']))->assertJsonValidationErrors(['description']);
+    actingAs($user)->getJson(route('transactions.suggest-category'))->assertJsonValidationErrors(['description', 'type']);
+    actingAs($user)->getJson(route('transactions.suggest-category', ['description' => 'x', 'type' => 'transfer']))->assertJsonValidationErrors(['type']);
+    actingAs($user)->getJson(route('transactions.suggest-category', ['description' => str_repeat('a', 201), 'type' => 'expense']))->assertJsonValidationErrors(['description']);
 });
 
 test('suggestions never use another users history', function () {
@@ -248,11 +231,22 @@ test('suggestions never use another users history', function () {
     suggestionsBook($other, suggestionsCategory($other, 'Their food'), 'Lidl', 3);
 
     actingAs($user)
-        ->getJson(route('transactions.suggestCategory', ['description' => 'lidl', 'type' => 'expense']))
+        ->getJson(route('transactions.suggest-category', ['description' => 'lidl', 'type' => 'expense']))
         ->assertSuccessful()
         ->assertJsonPath('suggestion', null);
 });
 
 test('guests cannot ask for a suggestion', function () {
-    getJson(route('transactions.suggestCategory', ['description' => 'lidl', 'type' => 'expense']))->assertUnauthorized();
+    getJson(route('transactions.suggest-category', ['description' => 'lidl', 'type' => 'expense']))->assertUnauthorized();
+});
+
+test('a reason that is not text is replaced, not an error', function () {
+    enableAi();
+    $user = User::factory()->create();
+    $health = suggestionsCategory($user, 'Health');
+    CategorySuggestionAgent::fake([['category_id' => $health->id, 'reason' => ['not', 'text']]]);
+
+    actingAs($user)
+        ->getJson(route('transactions.suggest-category', ['description' => 'dentist', 'type' => 'expense']))
+        ->assertExactJson(['suggestion' => ['category_id' => $health->id, 'source' => 'ai', 'reason' => 'Suggested by AI']]);
 });

@@ -11,7 +11,6 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
-use Throwable;
 
 /**
  * Books what the owner confirmed from a scanned receipt: one expense per entry,
@@ -20,6 +19,9 @@ use Throwable;
  */
 class ReceiptTransactionCreator
 {
+    /**
+     * Create a new receipt transaction creator instance.
+     */
     public function __construct(
         private readonly TransactionService $transactions,
         private readonly FileUploadService $files,
@@ -27,44 +29,40 @@ class ReceiptTransactionCreator
     ) {}
 
     /**
+     * Book the confirmed entries and use up the scan, so it cannot be confirmed twice.
+     *
      * @param  array{account_id: int, date: string, token: string, transactions: list<array{amount: numeric, category_id?: int|null, description?: string|null}>}  $data
      * @return Collection<int, Transaction>
      */
     public function create(User $user, array $data): Collection
     {
-        $source = $this->store->path($user, $data['token']);
+        return DB::transaction(function () use ($user, $data) {
+            $disk = Storage::disk('local');
+            $source = $this->store->path($user, $data['token']);
+            $claimed = dirname((string) $source).'/claimed-'.$data['token'];
 
-        if ($source === null) {
-            throw ValidationException::withMessages(['token' => 'The receipt is no longer available. Scan it again.']);
-        }
+            // Renamed before anything is booked: a second confirmation of the same scan finds nothing.
+            if ($source === null || ! $disk->move($source, $claimed)) {
+                throw ValidationException::withMessages(['token' => 'The receipt is no longer available. Scan it again.']);
+            }
 
-        $copies = [];
+            DB::afterRollBack(fn () => $disk->move($claimed, $source));
+            DB::afterCommit(fn () => $disk->delete($claimed));
 
-        try {
-            $created = DB::transaction(function () use ($user, $data, $source, &$copies) {
-                return collect($data['transactions'])->map(function (array $entry) use ($user, $data, $source, &$copies) {
-                    $transaction = $this->transactions->createTransaction($user, [
-                        'account_id' => $data['account_id'],
-                        'type' => TransactionType::Expense,
-                        'amount' => $entry['amount'],
-                        'date' => $data['date'],
-                        'description' => $entry['description'] ?? null,
-                        'category_id' => $entry['category_id'] ?? null,
-                    ]);
+            return collect($data['transactions'])->map(function (array $entry) use ($user, $data, $claimed) {
+                $transaction = $this->transactions->createTransaction($user, [
+                    'account_id' => $data['account_id'],
+                    'type' => TransactionType::Expense,
+                    'amount' => $entry['amount'],
+                    'date' => $data['date'],
+                    'description' => $entry['description'] ?? null,
+                    'category_id' => $entry['category_id'] ?? null,
+                ]);
 
-                    $copies[] = $this->files->attachStoredCopy($transaction, $source, 'receipt.'.pathinfo($source, PATHINFO_EXTENSION))->path;
+                $this->files->attachStoredCopy($transaction, $claimed, 'receipt.'.pathinfo($claimed, PATHINFO_EXTENSION));
 
-                    return $transaction->load('files');
-                });
+                return $transaction;
             });
-        } catch (Throwable $exception) {
-            Storage::disk('local')->delete($copies);
-
-            throw $exception;
-        }
-
-        $this->store->discard($user, $data['token']);
-
-        return $created;
+        });
     }
 }

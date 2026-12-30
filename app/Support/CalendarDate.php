@@ -10,6 +10,9 @@ use Carbon\CarbonImmutable;
  */
 class CalendarDate extends CarbonImmutable
 {
+    /**
+     * Serialize only the day, e.g. "2026-04-15".
+     */
     public function toJSON(): string
     {
         return $this->toDateString();

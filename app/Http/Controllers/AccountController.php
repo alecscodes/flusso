@@ -16,11 +16,17 @@ use Inertia\Response;
 
 class AccountController extends Controller
 {
+    /**
+     * Create a new account controller instance.
+     */
     public function __construct(
         private AccountService $accountService,
         private CategoryService $categoryService
     ) {}
 
+    /**
+     * Show the accounts with their totals.
+     */
     public function index(Request $request): Response
     {
         $this->authorize('viewAny', Account::class);
@@ -30,15 +36,21 @@ class AccountController extends Controller
         return Inertia::render('Accounts/Index', $accountSummary);
     }
 
+    /**
+     * Open a new account.
+     */
     public function store(AccountStoreRequest $request): RedirectResponse
     {
         $this->accountService->createAccount($request->user(), $request->validated());
 
-        FlashToast::success('Account created successfully.');
+        FlashToast::success('Account created.');
 
         return redirect()->route('accounts.index');
     }
 
+    /**
+     * Show an account with its latest transactions.
+     */
     public function show(Account $account, Request $request): Response
     {
         $this->authorize('view', $account);
@@ -57,22 +69,28 @@ class AccountController extends Controller
         ]);
     }
 
+    /**
+     * Change an account.
+     */
     public function update(AccountUpdateRequest $request, Account $account): RedirectResponse
     {
         $this->accountService->updateAccount($account, $request->validated());
 
-        FlashToast::success('Account updated successfully.');
+        FlashToast::success('Account updated.');
 
         return redirect()->route('accounts.index');
     }
 
+    /**
+     * Archive an account; its history stays.
+     */
     public function destroy(Account $account): RedirectResponse
     {
         $this->authorize('delete', $account);
 
         $this->accountService->deleteAccount($account);
 
-        FlashToast::success('Account deleted successfully.');
+        FlashToast::success('Account archived.');
 
         return redirect()->route('accounts.index');
     }

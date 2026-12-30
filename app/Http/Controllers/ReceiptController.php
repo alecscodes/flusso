@@ -16,6 +16,9 @@ use Illuminate\Validation\ValidationException;
 
 class ReceiptController extends Controller
 {
+    /**
+     * Create a new receipt controller instance.
+     */
     public function __construct(
         private ReceiptScanner $scanner,
         private ReceiptFileStore $files,
@@ -40,7 +43,6 @@ class ReceiptController extends Controller
                 $user,
                 $this->files->absolutePath((string) $path),
                 $request->scanMode(),
-                $request->amountMode(),
             );
         } catch (ReceiptScanException $exception) {
             $this->files->discard($user, $token);
@@ -51,6 +53,9 @@ class ReceiptController extends Controller
         return response()->json([...$proposal, 'token' => $token]);
     }
 
+    /**
+     * Book the expenses the owner confirmed for a scanned receipt.
+     */
     public function store(ReceiptStoreRequest $request): RedirectResponse
     {
         $created = $this->creator->create($request->user(), $request->validated());

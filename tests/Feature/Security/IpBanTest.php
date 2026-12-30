@@ -6,6 +6,7 @@ use App\Services\IpBanService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
@@ -67,16 +68,11 @@ test('service bans IP after 2 failed login attempts', function () {
 });
 
 test('service detects real client IP from Cloudflare', function () {
-    $request = Request::create('/test', 'GET');
-    $request->server->set('HTTP_CF_CONNECTING_IP', '203.0.113.1');
-    $request->server->set('HTTP_CF_RAY', 'test-ray-id');
-    $request->headers->set('X-Forwarded-For', '198.51.100.1, 198.51.100.2');
+    $this->withServerVariables(['REMOTE_ADDR' => '172.18.0.2'])
+        ->withHeaders(['CF-Connecting-IP' => '203.0.113.1', 'CF-Ray' => 'test-ray-id', 'X-Forwarded-For' => '198.51.100.1, 172.64.0.1'])
+        ->get('/wordpress')->assertForbidden();
 
-    $service = app(IpBanService::class);
-    $service->ban($request, 'Test ban');
-
-    expect(DB::table('banned_ips')->where('ip', '203.0.113.1')->exists())->toBeTrue();
-    expect(DB::table('banned_ips')->where('ip', '198.51.100.1')->exists())->toBeFalse();
+    expect(DB::table('banned_ips')->pluck('ip')->all())->toBe(['203.0.113.1']);
 });
 
 test('failed login event triggers IP ban after 2 attempts and returns 403', function () {
@@ -137,17 +133,12 @@ test('banned IPs cannot access any routes', function () {
     $response->assertForbidden();
 });
 
-test('service bans real client IP from request', function () {
-    $request = Request::create('/test', 'GET');
-    $request->server->set('HTTP_CF_CONNECTING_IP', '203.0.113.1');
-    $request->server->set('HTTP_CF_RAY', 'test-ray-id');
-    $request->headers->set('X-Forwarded-For', '198.51.100.1, 203.0.113.1');
+test('a visitor who puts their own IP first in X-Forwarded-For cannot get another one banned', function () {
+    $this->withServerVariables(['REMOTE_ADDR' => '172.18.0.2', 'HTTP_X_FORWARDED_FOR' => '9.9.9.9, 8.8.8.8, 9.9.9.9']);
 
-    $service = app(IpBanService::class);
-    $service->ban($request, 'Test ban');
+    $this->get('/wordpress')->assertForbidden();
 
-    expect(DB::table('banned_ips')->where('ip', '203.0.113.1')->exists())->toBeTrue();
-    expect(DB::table('banned_ips')->where('ip', '198.51.100.1')->exists())->toBeFalse();
+    expect(DB::table('banned_ips')->pluck('ip')->all())->toBe(['9.9.9.9']);
 });
 
 test('service caches banned IP checks', function () {
@@ -268,12 +259,56 @@ test('asset paths do not trigger IP bans', function () {
     expect(DB::table('banned_ips')->where('ip', '203.0.113.60')->exists())->toBeFalse();
 });
 
-test('non-asset 404s still trigger IP bans and return 403', function () {
+test('a wrong address opened in a browser bans nobody, one asked for by a program does', function (string $path, string $site) {
     $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.61']);
 
-    $response = $this->get('/wordpress');
-    $response->assertForbidden();
-    expect(DB::table('banned_ips')->where('ip', '203.0.113.61')->exists())->toBeTrue();
+    $this->get($path, ['Sec-Fetch-Site' => $site])->assertStatus($path === '/wordpress' ? 404 : 403);
+    expect(DB::table('banned_ips')->count())->toBe(0);
+
+    $this->flushHeaders()->get($path)->assertForbidden();
+    expect(DB::table('banned_ips')->pluck('ip')->all())->toBe(['203.0.113.61']);
+})->with(['/wordpress', '/storage/x.jpg'])->with(['cross-site', 'none', 'same-origin']);
+
+test('the address password managers open to change a password bans nobody', function () {
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.61']);
+
+    $this->get('/.well-known/change-password')->assertNotFound();
+
+    expect(DB::table('banned_ips')->count())->toBe(0);
+});
+
+test('a successful login forgets the failed one before it', function () {
+    $user = User::factory()->withoutTwoFactor()->create();
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.100']);
+    $login = fn (string $password) => $this->post(route('login.store'), ['email' => $user->email, 'password' => $password]);
+
+    $login('wrong-password')->assertSessionHasErrors('email');
+    $login('password')->assertRedirect(route('dashboard'));
+    $this->post(route('logout'));
+    $login('wrong-password')->assertSessionHasErrors('email');
+    expect(DB::table('banned_ips')->count())->toBe(0);
+
+    $login('wrong-password')->assertForbidden();
+    expect(DB::table('banned_ips')->pluck('ip')->all())->toBe(['203.0.113.100']);
+});
+
+test('what was typed as the email never reaches the log', function () {
+    Log::spy();
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.100']);
+
+    $this->post(route('login.store'), ['email' => 'my-password', 'password' => 'x']);
+    $this->post(route('login.store'), ['email' => 'my-password', 'password' => 'x'])->assertForbidden();
+
+    Log::shouldHaveReceived('warning')->times(3);
+    Log::shouldNotHaveReceived('warning', fn (string $message, array $context) => str_contains(json_encode([$message, $context]), 'my-password'));
+    Log::shouldNotHaveReceived('alert');
+});
+
+test('a crash is reported as a crash even when the ban list cannot be read', function () {
+    Route::get('/_crash', fn () => throw new RuntimeException('boom'));
+    $this->mock(IpBanService::class)->shouldNotReceive('isBanned');
+
+    $this->get('/_crash')->assertServerError();
 });
 
 test('storage paths trigger IP bans when file does not exist and return 403', function () {
@@ -348,11 +383,11 @@ test('a visitor connecting directly cannot name another IP', function (string $h
 })->with(['HTTP_X_REAL_IP', 'HTTP_X_FORWARDED_FOR', 'HTTP_CF_CONNECTING_IP']);
 
 test('behind a private proxy only the address the proxy added is banned', function () {
-    $request = Request::create('/test', 'GET');
-    $request->server->set('REMOTE_ADDR', '172.18.0.2');
-    $request->server->set('HTTP_X_FORWARDED_FOR', '8.8.8.8, 9.9.9.9');
-
-    app(IpBanService::class)->ban($request, 'Test ban');
+    $this->withServerVariables([
+        'REMOTE_ADDR' => '172.18.0.2',
+        'HTTP_X_FORWARDED_FOR' => '8.8.8.8, 9.9.9.9',
+        'HTTP_X_REAL_IP' => '8.8.4.4',
+    ])->get('/wordpress')->assertForbidden();
 
     expect(DB::table('banned_ips')->pluck('ip')->all())->toBe(['9.9.9.9']);
 });

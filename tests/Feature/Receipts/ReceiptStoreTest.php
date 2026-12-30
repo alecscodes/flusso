@@ -9,8 +9,12 @@ use App\Models\User;
 use App\Services\Ai\AiSettings;
 use App\Services\FileUploadService;
 use App\Services\Receipts\ReceiptFileStore;
+use App\Services\Receipts\ReceiptTransactionCreator;
+use Illuminate\Console\Scheduling\Event;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 
 use function Pest\Laravel\actingAs;
 use function Pest\Laravel\post;
@@ -230,6 +234,59 @@ test('a receipt that was already used cannot be used again', function () {
     expect(Transaction::count())->toBe(1);
 });
 
+test('a second confirmation that arrives while the first is being booked finds nothing', function () {
+    $user = User::factory()->create();
+    $account = Account::factory()->create(['user_id' => $user->id, 'balance' => 1000]);
+    $payload = receiptsPayload($user, $account);
+    $errors = [];
+
+    Transaction::creating(function () use ($user, $payload, &$errors) {
+        if ($errors === []) {
+            $errors = ['none'];
+
+            try {
+                app(ReceiptTransactionCreator::class)->create($user, $payload);
+            } catch (ValidationException $exception) {
+                $errors = $exception->errors();
+            }
+        }
+    });
+
+    actingAs($user)->post(route('receipts.store'), $payload)->assertSessionHasNoErrors();
+
+    expect($errors)->toBe(['token' => ['The receipt is no longer available. Scan it again.']])
+        ->and(Transaction::count())->toBe(1)
+        ->and($account->refresh()->balance)->toBe('986.30')
+        ->and(Storage::disk('local')->allFiles('receipt-uploads'))->toBeEmpty();
+});
+
+test('when the second attachment fails nothing is booked, no copy is left and the receipt can be confirmed again', function () {
+    $user = User::factory()->create();
+    $account = Account::factory()->create(['user_id' => $user->id, 'balance' => 1000]);
+    $entry = ['category_id' => null, 'amount' => '5', 'description' => null];
+    $payload = receiptsPayload($user, $account, ['transactions' => [$entry, $entry]]);
+    $attempts = 0;
+
+    TransactionFile::creating(function () use (&$attempts) {
+        $attempts++;
+
+        throw_if($attempts === 2, RuntimeException::class, 'The second copy fails.');
+    });
+
+    actingAs($user)->post(route('receipts.store'), $payload)->assertServerError();
+
+    expect(Transaction::count())->toBe(0)
+        ->and($account->refresh()->balance)->toBe('1000.00')
+        ->and(Storage::disk('local')->allFiles())->toBe(["receipt-uploads/{$user->id}/{$payload['token']}"]);
+
+    actingAs($user)->post(route('receipts.store'), $payload)->assertSessionHasNoErrors();
+
+    expect(Transaction::count())->toBe(2)
+        ->and($account->refresh()->balance)->toBe('990.00')
+        ->and(Storage::disk('local')->allFiles('transaction-files'))->toHaveCount(2)
+        ->and(Storage::disk('local')->allFiles('receipt-uploads'))->toBeEmpty();
+});
+
 test('at least one and at most sixty entries are taken', function () {
     $user = User::factory()->create();
     $account = Account::factory()->create(['user_id' => $user->id]);
@@ -247,19 +304,22 @@ test('guests cannot confirm a receipt', function () {
     post(route('receipts.store'), [])->assertRedirect(route('login'));
 });
 
-test('stale uploads of the user are removed when a new receipt is scanned', function () {
+test('the daily clean-up removes scans of every user that nobody confirmed within a day', function () {
     $user = User::factory()->create();
     $other = User::factory()->create();
-    Storage::disk('local')->put("receipt-uploads/{$user->id}/old.png", 'x');
-    Storage::disk('local')->put("receipt-uploads/{$other->id}/old.png", 'x');
-    touch(Storage::disk('local')->path("receipt-uploads/{$user->id}/old.png"), now()->subDays(2)->getTimestamp());
-    touch(Storage::disk('local')->path("receipt-uploads/{$other->id}/old.png"), now()->subDays(2)->getTimestamp());
+    $disk = Storage::disk('local');
+
+    foreach (["receipt-uploads/{$user->id}/old.png", "receipt-uploads/{$other->id}/claimed-old.png", 'transaction-files/old.png'] as $path) {
+        $disk->put($path, 'x');
+        touch($disk->path($path), now()->subHours(25)->getTimestamp());
+    }
 
     $token = receiptsStashFor($user);
+    $event = collect(app(Schedule::class)->events())->first(fn (Event $event) => $event->description === 'prune unconfirmed receipts');
+    $event->run(app());
 
-    Storage::disk('local')->assertMissing("receipt-uploads/{$user->id}/old.png");
-    Storage::disk('local')->assertExists("receipt-uploads/{$user->id}/{$token}");
-    Storage::disk('local')->assertExists("receipt-uploads/{$other->id}/old.png");
+    expect($event->expression)->toBe('0 0 * * *')
+        ->and($disk->allFiles())->toEqualCanonicalizing(["receipt-uploads/{$user->id}/{$token}", 'transaction-files/old.png']);
 });
 
 test('the transactions page tells the dialog whether receipt scanning is available', function () {

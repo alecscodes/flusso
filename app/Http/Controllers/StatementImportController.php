@@ -4,8 +4,6 @@ namespace App\Http\Controllers;
 
 use App\Enums\StatementLineStatus;
 use App\Http\Requests\StatementImportRequest;
-use App\Http\Requests\StatementLineSignRequest;
-use App\Http\Requests\StatementSignsRequest;
 use App\Models\Statement;
 use App\Models\StatementLine;
 use App\Services\Statements\StatementImporter;
@@ -28,11 +26,17 @@ class StatementImportController extends Controller
         'matched_transaction_id' => null,
     ];
 
+    /**
+     * Create a new statement import controller instance.
+     */
     public function __construct(
         private readonly StatementImporter $importer,
         private readonly StatementMatcher $matcher,
     ) {}
 
+    /**
+     * Import the chosen lines, or all the unmatched ones, as transactions of the account.
+     */
     public function store(StatementImportRequest $request, Statement $statement): RedirectResponse
     {
         $user = $request->user();
@@ -58,9 +62,12 @@ class StatementImportController extends Controller
         return redirect()->back(fallback: route('statements.show', $statement));
     }
 
+    /**
+     * Set an unmatched line aside, so that it is never offered for import.
+     */
     public function ignore(Statement $statement, StatementLine $line): RedirectResponse
     {
-        $this->authorizeLine($statement, $line);
+        $this->authorize('update', $statement);
 
         if ($this->moveLine($line, StatementLineStatus::Unmatched, StatementLineStatus::Ignored)) {
             FlashToast::success('Line ignored.');
@@ -76,7 +83,7 @@ class StatementImportController extends Controller
      */
     public function restore(Statement $statement, StatementLine $line): RedirectResponse
     {
-        $this->authorizeLine($statement, $line);
+        $this->authorize('update', $statement);
 
         if ($this->moveLine($line, StatementLineStatus::Ignored, StatementLineStatus::Unmatched)) {
             $this->matcher->match($statement);
@@ -93,12 +100,13 @@ class StatementImportController extends Controller
      * One conditional update, only while the line is not imported or ignored; the matches are
      * worked out again because the direction of a line decides which transfers it can match.
      */
-    public function flipSign(StatementLineSignRequest $request, Statement $statement, StatementLine $line): RedirectResponse
+    public function flipSign(Statement $statement, StatementLine $line): RedirectResponse
     {
+        $this->authorize('update', $statement);
+
         $flipped = StatementLine::query()
             ->whereKey($line->id)
-            ->where('user_id', $request->user()->id)
-            ->whereIn('match_status', [StatementLineStatus::Unmatched->value, StatementLineStatus::Matched->value])
+            ->whereIn('match_status', StatementLineStatus::OPEN)
             ->where('amount', '!=', 0)
             ->update(self::FLIPPED + ['amount' => DB::raw('-amount')]);
 
@@ -115,18 +123,18 @@ class StatementImportController extends Controller
     /**
      * The owner checked a line whose sign was uncertain and it is right as read.
      */
-    public function confirmSign(StatementLineSignRequest $request, Statement $statement, StatementLine $line): RedirectResponse
+    public function confirmSign(Statement $statement, StatementLine $line): RedirectResponse
     {
-        $confirmed = StatementLine::query()
-            ->whereKey($line->id)
-            ->where('user_id', $request->user()->id)
-            ->where('sign_uncertain', true)
-            ->whereIn('match_status', [StatementLineStatus::Unmatched->value, StatementLineStatus::Matched->value])
-            ->update(['sign_uncertain' => false, 'sign_reviewed' => true]);
+        $this->authorize('update', $statement);
 
-        $confirmed === 1
-            ? FlashToast::success('Sign confirmed.')
-            : FlashToast::error('Only a line with an uncertain sign that is not imported or ignored can be confirmed.');
+        $confirmed = $this->uncertainLines($statement)->whereKey($line->id)->update(['sign_uncertain' => false, 'sign_reviewed' => true]);
+
+        if ($confirmed === 1) {
+            $this->matcher->match($statement);
+            FlashToast::success('Sign confirmed.');
+        } else {
+            FlashToast::error('Only a line with an uncertain sign that is not imported or ignored can be confirmed.');
+        }
 
         return redirect()->back(fallback: route('statements.show', $statement));
     }
@@ -134,9 +142,13 @@ class StatementImportController extends Controller
     /**
      * The owner checked every line with an uncertain sign and they are right as read.
      */
-    public function confirmAllSigns(StatementSignsRequest $request, Statement $statement): RedirectResponse
+    public function confirmAllSigns(Statement $statement): RedirectResponse
     {
+        $this->authorize('update', $statement);
+
         $confirmed = $this->uncertainLines($statement)->update(['sign_uncertain' => false, 'sign_reviewed' => true]);
+
+        $this->matcher->match($statement);
 
         FlashToast::success($confirmed === 1 ? '1 sign confirmed.' : "{$confirmed} signs confirmed.");
 
@@ -147,8 +159,10 @@ class StatementImportController extends Controller
      * Every line with an uncertain sign is the other way round (for a statement that prints
      * all amounts unsigned and they are all money out). One conditional update, then matching again.
      */
-    public function flipAllSigns(StatementSignsRequest $request, Statement $statement): RedirectResponse
+    public function flipAllSigns(Statement $statement): RedirectResponse
     {
+        $this->authorize('update', $statement);
+
         $flipped = $this->uncertainLines($statement)
             ->where('amount', '!=', 0)
             ->update(self::FLIPPED + ['amount' => DB::raw('-amount')]);
@@ -169,9 +183,8 @@ class StatementImportController extends Controller
     {
         return StatementLine::query()
             ->where('statement_id', $statement->id)
-            ->where('user_id', $statement->user_id)
             ->where('sign_uncertain', true)
-            ->whereIn('match_status', [StatementLineStatus::Unmatched->value, StatementLineStatus::Matched->value]);
+            ->whereIn('match_status', StatementLineStatus::OPEN);
     }
 
     /**
@@ -185,14 +198,9 @@ class StatementImportController extends Controller
             ->update(['match_status' => $to->value]) === 1;
     }
 
-    private function authorizeLine(Statement $statement, StatementLine $line): void
-    {
-        $this->authorize('update', $statement);
-
-        abort_unless($line->statement_id === $statement->id, 404);
-    }
-
     /**
+     * What the owner is told about an import.
+     *
      * @param  array{imported: int, already_in_app: int, refused: list<array{line_id: int, reason: string}>, remaining: int}  $result
      */
     private function summary(array $result): string

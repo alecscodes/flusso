@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Button } from '@/components/ui';
-import { useCurrency } from '@/composables';
+import { useDate } from '@/composables';
+import { formatAmount } from '@/lib/utils';
 import type { Account, Category } from '@/types';
 import type { QuickEntry } from '@/types/suggestions';
 import { Sparkles } from '@lucide/vue';
@@ -10,18 +11,18 @@ const props = defineProps<{
     entries: QuickEntry[];
     accounts: Account[];
     categories: Category[];
-    /** Index of the entry being saved right now. */
-    savingIndex: number | null;
+    /** A save is running: no entry can be added or edited meanwhile. */
+    saving: boolean;
 }>();
 
 const emit = defineEmits<{
-    load: [index: number];
-    save: [index: number];
+    load: [entry: QuickEntry];
+    save: [entry: QuickEntry];
 }>();
 
-const { formatCurrency } = useCurrency();
+const { formatDate } = useDate();
 // An entry is only saved on the second tap, so a stray tap never books anything.
-const confirming = ref<number | null>(null);
+const confirming = ref<QuickEntry | null>(null);
 
 const rows = computed(() =>
     props.entries.map((entry, index) => {
@@ -36,30 +37,29 @@ const rows = computed(() =>
             account,
             category,
             label: entry.description || 'No description',
-            amount: formatCurrency(
+            amount: formatAmount(
                 entry.amount,
-                account?.currency ?? entry.currency ?? 'EUR',
+                account?.currency ?? entry.currency,
             ),
-            canSave: !!account,
         };
     }),
 );
 
-function save(index: number) {
-    if (confirming.value !== index) {
-        confirming.value = index;
+const save = (entry: QuickEntry) => {
+    if (confirming.value !== entry) {
+        confirming.value = entry;
 
         return;
     }
 
     confirming.value = null;
-    emit('save', index);
-}
+    emit('save', entry);
+};
 
-function load(index: number) {
+const load = (entry: QuickEntry) => {
     confirming.value = null;
-    emit('load', index);
-}
+    emit('load', entry);
+};
 </script>
 
 <template>
@@ -77,8 +77,8 @@ function load(index: number) {
                     :class="[
                         'shrink-0 font-semibold',
                         row.entry.type === 'income'
-                            ? 'text-emerald-600'
-                            : 'text-rose-600',
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : 'text-rose-700 dark:text-rose-400',
                     ]"
                 >
                     {{ row.entry.type === 'income' ? '+' : '-'
@@ -99,27 +99,26 @@ function load(index: number) {
                     />
                     {{ row.category.name }}
                 </span>
-                <span>{{ row.entry.date }}</span>
+                <span>{{ formatDate(row.entry.date) }}</span>
             </p>
             <div class="mt-2 flex flex-wrap justify-end gap-2">
                 <Button
                     type="button"
                     variant="outline"
                     size="sm"
-                    @click="load(row.index)"
+                    :disabled="saving"
+                    @click="load(row.entry)"
                 >
                     Edit in form
                 </Button>
                 <Button
                     type="button"
                     size="sm"
-                    :disabled="!row.canSave || savingIndex !== null"
-                    :title="row.canSave ? undefined : 'Choose an account first'"
-                    @click="save(row.index)"
+                    :disabled="!row.account || saving"
+                    :title="row.account ? undefined : 'Choose an account first'"
+                    @click="save(row.entry)"
                 >
-                    {{
-                        confirming === row.index ? 'Tap again to save' : 'Save'
-                    }}
+                    {{ confirming === row.entry ? 'Tap again to add' : 'Add' }}
                 </Button>
             </div>
         </li>

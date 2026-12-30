@@ -15,4 +15,7 @@ enum StatementReadOutcome: string
 
     /** The owner imported, ignored or checked a line, so nothing was touched. */
     case Refused = 'refused';
+
+    /** Reading the file broke off, so nothing was touched. */
+    case Failed = 'failed';
 }

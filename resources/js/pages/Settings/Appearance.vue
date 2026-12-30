@@ -28,7 +28,7 @@ const themes = [
 </script>
 
 <template>
-    <Head title="Appearance Settings" />
+    <Head title="Appearance" />
 
     <div class="space-y-8">
         <div>
@@ -45,6 +45,7 @@ const themes = [
                     v-for="option in themes"
                     :key="option.value"
                     type="button"
+                    :aria-pressed="appearance === option.value"
                     :class="[
                         'flex flex-col items-center gap-3 rounded-2xl border-2 p-6 transition-all',
                         appearance === option.value

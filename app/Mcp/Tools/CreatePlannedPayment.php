@@ -14,6 +14,9 @@ use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 #[IsDestructive(false)]
 class CreatePlannedPayment extends PlannedPaymentTool
 {
+    /**
+     * Handle the tool request.
+     */
     public function handle(Request $request): Response
     {
         $user = $this->user($request);
@@ -27,9 +30,12 @@ class CreatePlannedPayment extends PlannedPaymentTool
 
         $rule = $this->plannedPayments->createRecurringPayment($user, $this->validatedInput($user, $input));
 
-        return $this->json($this->present($rule));
+        return Response::json($this->present($rule));
     }
 
+    /**
+     * Get the tool's input schema.
+     */
     public function schema(JsonSchema $schema): array
     {
         $fields = $this->fields($schema);

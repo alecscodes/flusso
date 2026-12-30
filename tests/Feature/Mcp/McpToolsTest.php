@@ -91,7 +91,9 @@ test('create_transaction returns validation errors as tool errors', function (ar
 })->with([
     'no amount' => [fn () => ['type' => 'expense', 'account_id' => test()->eur->id], 'amount field is required'],
     'income category on an expense' => [fn () => ['type' => 'expense', 'account_id' => test()->eur->id, 'amount' => 5, 'category_id' => test()->salary->id], 'category id is invalid'],
-    'transfer to the same account' => [fn () => ['type' => 'transfer', 'account_id' => test()->eur->id, 'to_account_id' => test()->eur->id, 'amount' => 5], 'must be different'],
+    'transfer to the same account' => [fn () => ['type' => 'transfer', 'account_id' => test()->eur->id, 'to_account_id' => test()->eur->id, 'amount' => 5], 'Cannot transfer to the same account.'],
+    'transfer to the same account, its id once as text' => [fn () => ['type' => 'transfer', 'account_id' => test()->eur->id, 'to_account_id' => (string) test()->eur->id, 'amount' => 5], 'Cannot transfer to the same account.'],
+    'a year with two digits' => [fn () => ['type' => 'expense', 'account_id' => test()->eur->id, 'amount' => 5, 'date' => '0026-05-10'], 'date field must be a date after or equal to 1900-01-01'],
 ]);
 
 test('another user\'s accounts, categories and ids are rejected', function () {
@@ -288,7 +290,7 @@ test('planned payments can be created once or repeating, updated, paused, resume
     mcp(Tools\CreatePlannedPayment::class, ['name' => 'Rent', 'account_id' => $this->eur->id, 'category_id' => $this->food->id, 'amount' => 500, 'repeat' => 'months', 'start_date' => '2026-05-31', 'installments' => 3])
         ->assertOk()->assertSee('"repeat":"every 1 months"');
     mcp(Tools\CreatePlannedPayment::class, ['name' => 'No repeat', 'account_id' => $this->eur->id, 'category_id' => $this->food->id, 'amount' => 5, 'start_date' => '2026-05-31'])->assertHasErrors(['repeat']);
-    mcp(Tools\CreatePlannedPayment::class, ['name' => 'Both', 'account_id' => $this->eur->id, 'category_id' => $this->food->id, 'amount' => 5, 'repeat' => 'months', 'start_date' => '2026-05-31', 'installments' => 2, 'end_date' => '2026-12-31'])->assertHasErrors(['prohibits installments']);
+    mcp(Tools\CreatePlannedPayment::class, ['name' => 'Both', 'account_id' => $this->eur->id, 'category_id' => $this->food->id, 'amount' => 5, 'repeat' => 'months', 'start_date' => '2026-05-31', 'installments' => 2, 'end_date' => '2026-12-31'])->assertHasErrors(['Choose either an end date or a number of payments, not both.']);
 
     $rent = RecurringPayment::where('name', 'Rent')->first();
 
@@ -416,4 +418,109 @@ test('without a date a transaction is booked on the owner\'s day, not the UTC on
     $this->travelTo(CarbonImmutable::parse('2026-05-10 23:30:00', 'UTC'));
 
     mcp(Tools\CreateTransaction::class, ['type' => 'expense', 'account_id' => $this->eur->id, 'amount' => 5])->assertOk()->assertSee('"date":"2026-05-11"');
+});
+
+test('moving a payment or a planned payment to an account in another currency needs the amount again', function () {
+    $rule = plannedPayment($this->user, ['installments' => 2, 'start_date' => '2026-05-20', 'amount' => 500], $this->eur);
+    $payment = $rule->payments()->where('occurrence', 0)->first();
+
+    mcp(Tools\UpdatePayment::class, ['id' => $payment->id, 'account_id' => $this->ron->id])->assertHasErrors(['amount field is required']);
+    mcp(Tools\UpdatePlannedPayment::class, ['id' => $rule->id, 'account_id' => $this->ron->id])->assertHasErrors(['amount field is required']);
+
+    expect($payment->fresh())->currency->toBe('EUR')->amount->toBe('500.00')->is_overridden->toBeFalse()
+        ->and($rule->fresh())->currency->toBe('EUR')->account_id->toBe($this->eur->id);
+
+    mcp(Tools\UpdatePayment::class, ['id' => $payment->id, 'account_id' => $this->ron->id, 'amount' => 2500])->assertOk();
+    mcp(Tools\UpdatePlannedPayment::class, ['id' => $rule->id, 'account_id' => $this->ron->id, 'amount' => 2600])->assertOk();
+
+    expect($payment->fresh())->currency->toBe('RON')->amount->toBe('2500.00')
+        ->and($rule->fresh())->currency->toBe('RON')->amount->toBe('2600.00');
+
+    $other = Account::factory()->create(['user_id' => $this->user->id, 'currency' => 'RON']);
+    mcp(Tools\UpdatePlannedPayment::class, ['id' => $rule->id, 'account_id' => $other->id])->assertOk();
+
+    expect($rule->fresh())->account_id->toBe($other->id)->amount->toBe('2600.00');
+});
+
+test('a planned payment whose category was deleted can still be paused, resumed and updated', function () {
+    $rule = plannedPayment($this->user, ['installments' => 2, 'start_date' => '2026-05-20'], $this->eur);
+    $rule->category->delete();
+
+    mcp(Tools\PausePlannedPayment::class, ['id' => $rule->id])->assertOk();
+    expect($rule->fresh()->is_active)->toBeFalse();
+
+    mcp(Tools\ResumePlannedPayment::class, ['id' => $rule->id])->assertOk();
+    mcp(Tools\UpdatePlannedPayment::class, ['id' => $rule->id, 'name' => 'Renamed'])->assertOk();
+    expect($rule->fresh())->is_active->toBeTrue()->name->toBe('Renamed');
+});
+
+test('planned payment tools refuse an impossible date or a run past 2100', function () {
+    $input = ['name' => 'Loan', 'account_id' => $this->eur->id, 'category_id' => $this->food->id, 'amount' => 5, 'repeat' => 'years', 'installments' => 5];
+
+    mcp(Tools\CreatePlannedPayment::class, [...$input, 'start_date' => '2026-13-45'])->assertHasErrors(['start date field must match the format Y-m-d']);
+    mcp(Tools\CreatePlannedPayment::class, [...$input, 'start_date' => '2026-05-20', 'every' => 100])->assertHasErrors(['The last payment would fall after 2100.']);
+
+    expect(RecurringPayment::count())->toBe(0);
+});
+
+test('get_planned_payment totals what was paid to the cent', function () {
+    $rule = plannedPayment($this->user, ['installments' => 3, 'start_date' => '2026-03-10', 'amount' => 13.70], $this->eur);
+
+    foreach ($rule->payments as $payment) {
+        mcp(Tools\MarkPaymentPaid::class, ['id' => $payment->id])->assertOk();
+    }
+
+    mcp(Tools\GetPlannedPayment::class, ['id' => $rule->id])->assertOk()->assertSee(['"total_paid_amount":41.1,', '"status":"finished"']);
+});
+
+test('get_overview gives the net of the period to the cent', function () {
+    foreach (['income' => [$this->salary, 0.30], 'expense' => [$this->food, 0.10]] as $type => [$category, $amount]) {
+        Transaction::factory()->create(['user_id' => $this->user->id, 'account_id' => $this->eur->id, 'category_id' => $category->id, 'type' => $type, 'amount' => $amount, 'date' => '2026-05-09']);
+    }
+
+    mcp(Tools\GetOverview::class)->assertOk()->assertSee('"net":0.2,');
+});
+
+test('an id that is not a whole number is refused, never read as another record', function (mixed $id) {
+    $transaction = Transaction::factory()->create(['id' => 1, 'user_id' => $this->user->id, 'account_id' => $this->eur->id]);
+
+    mcp(Tools\DeleteTransaction::class, ['id' => $id])->assertHasErrors(['id field']);
+
+    expect($transaction->fresh()->trashed())->toBeFalse();
+})->with([
+    'a list' => [[99]],
+    'true' => [true],
+    'text that starts with a number' => ['1abc'],
+    'a fraction' => [1.9],
+    'nothing' => [null],
+]);
+
+test('a currency that is not text is a validation error', function () {
+    mcp(Tools\CreateAccount::class, ['name' => 'Cash', 'currency' => ['EUR']])->assertHasErrors(['currency field must be a string']);
+    mcp(Tools\CreateAccount::class, ['name' => 'Cash'])->assertHasErrors(['currency field is required']);
+    mcp(Tools\UpdateAccount::class, ['id' => $this->eur->id, 'currency' => ['RON']])->assertHasErrors(['currency field must be a string']);
+
+    expect(Account::pluck('currency')->all())->toBe(['EUR', 'RON']);
+});
+
+test('update_transaction refuses a field the type cannot have instead of dropping it', function () {
+    mcp(Tools\CreateTransaction::class, ['type' => 'expense', 'account_id' => $this->eur->id, 'amount' => 5])->assertOk();
+    mcp(Tools\CreateTransaction::class, ['type' => 'transfer', 'account_id' => $this->eur->id, 'to_account_id' => $this->ron->id, 'amount' => 10, 'to_amount' => 50])->assertOk();
+    [$expense, $transfer] = Transaction::orderBy('id')->get();
+
+    mcp(Tools\UpdateTransaction::class, ['id' => $expense->id, 'to_account_id' => $this->ron->id])->assertHasErrors(['to account id field is prohibited']);
+    mcp(Tools\UpdateTransaction::class, ['id' => $expense->id, 'to_amount' => 3])->assertHasErrors(['to amount field is prohibited']);
+    mcp(Tools\UpdateTransaction::class, ['id' => $transfer->id, 'category_id' => $this->food->id])->assertHasErrors(['category id field is prohibited']);
+
+    expect($this->eur->fresh()->balance)->toBe('985.00')
+        ->and($this->ron->fresh()->balance)->toBe('550.00')
+        ->and($transfer->fresh()->category_id)->toBeNull();
+});
+
+test('a transaction keeps showing its deleted category', function () {
+    mcp(Tools\CreateTransaction::class, ['type' => 'expense', 'account_id' => $this->eur->id, 'amount' => 5, 'category_id' => $this->food->id])->assertOk();
+    mcp(Tools\DeleteCategory::class, ['id' => $this->food->id])->assertOk();
+
+    mcp(Tools\SearchTransactions::class)->assertSee('"category":{"id":'.$this->food->id.',"name":"Food"}');
+    mcp(Tools\ListCategories::class)->assertDontSee('Food');
 });

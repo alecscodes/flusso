@@ -8,7 +8,6 @@ use Laravel\Ai\Contracts\Agent;
 use Laravel\Ai\Contracts\HasProviderOptions;
 use Laravel\Ai\Contracts\HasStructuredOutput;
 use Laravel\Ai\Promptable;
-use Stringable;
 
 /**
  * Words a few already-computed figures of a financial period as a short paragraph.
@@ -18,7 +17,10 @@ class InsightsNarrator implements Agent, HasProviderOptions, HasStructuredOutput
 {
     use AnswersDirectly, Promptable;
 
-    public function instructions(): Stringable|string
+    /**
+     * Get the instructions that the agent should follow.
+     */
+    public function instructions(): string
     {
         return <<<'TEXT'
         You phrase a short, friendly summary of a person's spending in one financial period.

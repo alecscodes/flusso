@@ -2,6 +2,8 @@
 
 use App\Models\User;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Password;
+use Laravel\Passport\AuthCode;
 use Laravel\Passport\Client;
 use Laravel\Passport\RefreshToken;
 use Laravel\Passport\Token;
@@ -71,4 +73,56 @@ test('a revoked token of an app is ignored and revoking an app that is not conne
     $response = actingAs($user)->delete(route('settings.connected-apps.destroy', $claude->id));
 
     $response->assertRedirect(route('settings.connected-apps.index'))->assertSessionHas('inertia.flash_data.toast.message', 'That app is not connected.');
+});
+
+test('revoking an app also takes back the codes it has not exchanged yet, and only its own', function () {
+    $user = User::factory()->create();
+    [$claude, $other] = Client::factory()->count(2)->create();
+    connectApp($user, $claude, 'a1');
+    connectApp($user, $other, 'b1');
+    $code = fn (string $id, User $owner, Client $client) => AuthCode::forceCreate(['id' => $id, 'user_id' => $owner->id, 'client_id' => $client->id, 'scopes' => '["mcp:use"]', 'revoked' => false, 'expires_at' => now()->addMinutes(10)]);
+    $code('mine', $user, $claude);
+    $code('other-app', $user, $other);
+    $code('other-user', User::factory()->create(), $claude);
+
+    actingAs($user)->delete(route('settings.connected-apps.destroy', $claude->id))->assertInertiaFlash('toast.message', 'Access revoked.');
+
+    expect(AuthCode::where('revoked', true)->pluck('id')->all())->toBe(['mine'])
+        ->and(Token::where('revoked', true)->pluck('id')->all())->toBe(['a1'])
+        ->and(RefreshToken::where('revoked', true)->pluck('id')->all())->toBe(['r-a1']);
+});
+
+test('changing the password disconnects every app of the user', function () {
+    $user = User::factory()->create();
+    connectApp($user, Client::factory()->create(), 'a1');
+    connectApp($user, Client::factory()->create(), 'a2');
+    connectApp(User::factory()->create(), Client::factory()->create(), 'b1');
+
+    actingAs($user)->put(route('user-password.update'), ['current_password' => 'password', 'password' => 'new-password', 'password_confirmation' => 'new-password'])
+        ->assertInertiaFlash('toast.message', 'Password updated. Connect your apps (e.g. Claude) again.');
+
+    expect(Token::where('revoked', true)->orderBy('id')->pluck('id')->all())->toBe(['a1', 'a2'])
+        ->and(RefreshToken::where('revoked', true)->orderBy('id')->pluck('id')->all())->toBe(['r-a1', 'r-a2']);
+});
+
+test('resetting the password by mail disconnects every app of the user', function () {
+    $user = User::factory()->create();
+    connectApp($user, Client::factory()->create(), 'a1');
+    connectApp(User::factory()->create(), Client::factory()->create(), 'b1');
+
+    $this->post(route('password.update'), ['token' => Password::createToken($user), 'email' => $user->email, 'password' => 'new-password', 'password_confirmation' => 'new-password'])
+        ->assertRedirect(route('login'));
+
+    expect(Token::where('revoked', true)->pluck('id')->all())->toBe(['a1'])
+        ->and(RefreshToken::where('revoked', true)->pluck('id')->all())->toBe(['r-a1']);
+});
+
+test('a wrong current password disconnects nothing', function () {
+    $user = User::factory()->create();
+    connectApp($user, Client::factory()->create(), 'a1');
+
+    actingAs($user)->put(route('user-password.update'), ['current_password' => 'wrong', 'password' => 'new-password', 'password_confirmation' => 'new-password'])
+        ->assertSessionHasErrors('current_password');
+
+    expect(Token::find('a1')->revoked)->toBeFalse();
 });

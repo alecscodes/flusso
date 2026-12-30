@@ -2,7 +2,7 @@
 
 namespace App\Http\Requests;
 
-use App\Enums\CategoryType;
+use App\Enums\TransactionType;
 use App\Models\Transaction;
 use App\Services\Receipts\ReceiptFileStore;
 use App\Services\Receipts\ReceiptScanner;
@@ -14,29 +14,37 @@ use Illuminate\Foundation\Http\FormRequest;
  */
 class ReceiptStoreRequest extends FormRequest
 {
+    /**
+     * Determine if the user is authorized to make this request.
+     */
     public function authorize(): bool
     {
         return $this->user()->can('create', Transaction::class);
     }
 
     /**
+     * Get the validation rules that apply to the request.
+     *
      * @return array<string, mixed>
      */
     public function rules(): array
     {
-        $user = $this->user();
+        $rules = TransactionRequest::rulesFor($this->user(), ['type' => TransactionType::Expense->value]);
 
         return [
-            'account_id' => ['required', 'integer', $user->ownedAccountRule()],
-            'date' => ['required', 'date_format:Y-m-d'],
+            'account_id' => $rules['account_id'],
+            'date' => $rules['date'],
             'token' => ['required', 'string', 'regex:'.ReceiptFileStore::TOKEN_PATTERN],
             'transactions' => ['required', 'array', 'min:1', 'max:'.ReceiptScanner::MAX_LINES],
-            'transactions.*.amount' => ['required', 'numeric', 'min:0.01', 'max:9999999999.99', 'decimal:0,2'],
-            'transactions.*.category_id' => ['nullable', 'integer', $user->ownedCategoryRule()->where('type', CategoryType::Expense->value)],
-            'transactions.*.description' => ['nullable', 'string', 'max:1000'],
+            'transactions.*.amount' => $rules['amount'],
+            'transactions.*.category_id' => $rules['category_id'],
+            'transactions.*.description' => $rules['description'],
         ];
     }
 
+    /**
+     * Get the error messages for the defined validation rules.
+     */
     public function messages(): array
     {
         return [

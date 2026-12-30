@@ -1,11 +1,10 @@
 <script setup lang="ts">
 import { cn } from '@/lib/utils';
-import { computed, useAttrs } from 'vue';
+import { computed, useAttrs, useId } from 'vue';
 
 interface Props {
     modelValue?: string;
     error?: string;
-    class?: string;
 }
 
 const props = defineProps<Props>();
@@ -17,25 +16,25 @@ const emit = defineEmits<{
 defineOptions({ inheritAttrs: false });
 
 const attrs = useAttrs();
+const errorId = useId();
 
 const textareaClasses = computed(() =>
     cn(
-        'flex min-h-[100px] w-full rounded-xl border bg-background px-4 py-3 text-base md:text-sm transition-all duration-200',
+        'flex min-h-[100px] w-full rounded-xl border bg-background px-4 py-3 text-base transition-all duration-200 md:text-sm',
         'placeholder:text-muted-foreground',
-        'focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary',
+        'focus:border-primary focus:ring-2 focus:ring-ring focus:outline-none',
         'disabled:cursor-not-allowed disabled:opacity-50',
         'resize-none',
         props.error
-            ? 'border-destructive focus:ring-destructive/20 focus:border-destructive'
-            : 'border-input hover:border-primary/50',
-        props.class
-    )
+            ? 'border-destructive focus:border-destructive focus:ring-destructive'
+            : 'border-input hover:border-primary',
+    ),
 );
 
-function handleInput(event: Event) {
+const handleInput = (event: Event) => {
     const target = event.target as HTMLTextAreaElement;
     emit('update:modelValue', target.value);
-}
+};
 </script>
 
 <template>
@@ -44,12 +43,11 @@ function handleInput(event: Event) {
             :value="modelValue"
             :class="textareaClasses"
             v-bind="attrs"
+            :aria-invalid="error !== undefined"
+            :aria-describedby="error ? errorId : undefined"
             @input="handleInput"
         />
-        <p
-            v-if="error"
-            class="mt-1.5 text-sm text-destructive"
-        >
+        <p v-if="error" :id="errorId" class="mt-1.5 text-sm text-destructive">
             {{ error }}
         </p>
     </div>

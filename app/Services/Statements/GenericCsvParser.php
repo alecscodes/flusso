@@ -2,12 +2,14 @@
 
 namespace App\Services\Statements;
 
+use App\Support\Money;
+
 /**
  * Any bank's CSV: the header row is found by looking for a date column, a
  * description column and either one signed amount column or debit/credit columns
  * (English, Italian and Romanian names, comma or semicolon, any common date format).
- * A file that prints every amount without a sign takes it from a debit/credit
- * indicator column; where there is none the lines are flagged for the owner.
+ * A debit/credit indicator column decides the sign of an unsigned amount; where a
+ * file prints no signs at all and has no indicator the lines are flagged for the owner.
  */
 class GenericCsvParser
 {
@@ -47,18 +49,18 @@ class GenericCsvParser
 
     private const CREDIT_VALUES = ['credit', 'crdt', 'cred', 'cr', 'c', '+', 'avere', 'accredito', 'entrata', 'in', 'deposit', 'income', 'intrare'];
 
+    /**
+     * The rows under the first recognisable header, or null when the file has none.
+     */
     public function parse(string $content): ?ParseResult
     {
-        $rows = CsvReader::rows($content, null, CsvReader::MAX_ROWS, $truncated);
+        $rows = CsvReader::rows($content, $truncated);
 
         foreach (array_slice($rows, 0, 20, true) as $index => $row) {
             $columns = $this->columns($row);
 
             if ($columns !== null) {
-                $data = array_slice($rows, $index + 1);
-                $order = Normalizer::dateOrder(array_map(fn (array $row) => $row[$columns['date']] ?? '', $data));
-
-                return new ParseResult($this->lines($data, $columns, $order['dayFirst']), 'csv', null, $truncated, $order['assumed']);
+                return $this->read(array_slice($rows, $index + 1), $columns, $truncated);
             }
         }
 
@@ -66,6 +68,8 @@ class GenericCsvParser
     }
 
     /**
+     * The columns of a header row, or null when it is not one.
+     *
      * @param  list<string>  $headers
      * @return array{date: int, description: list<int>, amount: int|null, debit: int|null, credit: int|null, currency: int|null, direction: int|null}|null
      */
@@ -121,29 +125,34 @@ class GenericCsvParser
     }
 
     /**
+     * The lines of the rows under the header.
+     *
      * @param  list<list<string>>  $rows
      * @param  array{date: int, description: list<int>, amount: int|null, debit: int|null, credit: int|null, currency: int|null, direction: int|null}  $columns
-     * @return list<ParsedLine>
      */
-    private function lines(array $rows, array $columns, bool $dayFirst): array
+    private function read(array $rows, array $columns, bool $truncated): ParseResult
     {
+        $order = Normalizer::dateOrder(array_map(fn (array $row) => $row[$columns['date']] ?? '', $rows));
         $lines = [];
-        $signed = $columns['amount'] === null || $this->printsSigns($rows, $columns['amount']);
+        $skipped = 0;
+        $signed = $columns['amount'] !== null && $this->printsSigns($rows, $columns['amount']);
 
         foreach ($rows as $row) {
-            $date = Normalizer::date($row[$columns['date']] ?? '', $dayFirst);
+            $date = Normalizer::date($row[$columns['date']] ?? '', $order['dayFirst']);
             $amount = $this->amount($row, $columns);
 
             if ($date === null || $amount === null) {
+                $skipped += $date !== null || $amount !== null ? 1 : 0;
+
                 continue;
             }
 
             $uncertain = false;
 
-            if (! $signed && (float) $amount !== 0.0) {
+            if ($columns['amount'] !== null && Money::cents($amount) > 0) {
                 $direction = $this->direction($columns['direction'] !== null ? ($row[$columns['direction']] ?? '') : '');
                 $amount = $direction === 'debit' ? '-'.$amount : $amount;
-                $uncertain = $direction === null;
+                $uncertain = $direction === null && ! $signed;
             }
 
             $parts = [];
@@ -160,16 +169,15 @@ class GenericCsvParser
 
             $lines[] = new ParsedLine(
                 $date,
-                mb_substr(implode(' - ', $parts), 0, 500),
+                implode(' - ', $parts),
                 $amount,
                 $currency,
-                implode(' | ', $row),
                 'csv',
                 $uncertain,
             );
         }
 
-        return $lines;
+        return new ParseResult($lines, 'csv', null, $truncated, $order['assumed'], skippedRows: $skipped);
     }
 
     /**
@@ -206,6 +214,8 @@ class GenericCsvParser
     }
 
     /**
+     * The signed amount of a row: the amount column as printed, or the credit less the debit.
+     *
      * @param  list<string>  $row
      * @param  array{date: int, description: list<int>, amount: int|null, debit: int|null, credit: int|null, currency: int|null, direction: int|null}  $columns
      */
@@ -222,8 +232,6 @@ class GenericCsvParser
             return null;
         }
 
-        $total = abs((float) ($credit ?? 0)) - abs((float) ($debit ?? 0));
-
-        return number_format($total, 2, '.', '');
+        return Money::decimal(Money::cents($credit ?? '0.00') - abs(Money::cents($debit ?? '0.00')));
     }
 }

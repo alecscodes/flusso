@@ -7,6 +7,14 @@ namespace App\Services\Statements;
  */
 final class CsvReader
 {
+    /** At most this many rows, and columns of each, are kept, which bounds memory for a huge export. */
+    public const MAX_ROWS = 20000;
+
+    private const MAX_COLUMNS = 100;
+
+    /** A longer line is not a row of a statement: it is read in pieces of this size. */
+    private const MAX_LINE_BYTES = 65536;
+
     /**
      * The file's text as UTF-8 without a byte order mark and with "\n" line ends.
      */
@@ -21,7 +29,10 @@ final class CsvReader
         return str_replace(["\r\n", "\r"], "\n", $content);
     }
 
-    public static function detectDelimiter(string $content): string
+    /**
+     * The separator used most in the first lines of the file.
+     */
+    private static function detectDelimiter(string $content): string
     {
         // Only the start of the file matters, so a big export is not split into lines just for this.
         $head = substr($content, 0, 8192);
@@ -46,19 +57,14 @@ final class CsvReader
     }
 
     /**
-     * At most this many rows are read, which bounds memory for a huge export.
-     */
-    public const MAX_ROWS = 20000;
-
-    /**
-     * `$truncated` is set to whether the file had more rows than the limit.
+     * The non-empty rows of the file, and in `$truncated` whether it had more of them than the limit.
      *
-     * @return list<list<string>> the non-empty rows, cells trimmed
+     * @return list<list<string>> the cells are trimmed
      */
-    public static function rows(string $content, ?string $delimiter = null, int $limit = self::MAX_ROWS, ?bool &$truncated = null): array
+    public static function rows(string $content, ?bool &$truncated = null): array
     {
         $content = self::decode($content);
-        $delimiter ??= self::detectDelimiter($content);
+        $delimiter = self::detectDelimiter($content);
         $handle = fopen('php://temp', 'r+');
 
         if ($handle === false) {
@@ -68,17 +74,23 @@ final class CsvReader
         fwrite($handle, $content);
         rewind($handle);
 
+        // A quote that is never closed would swallow every row after it: then each line is read on its own.
+        $hasOpenQuote = substr_count($content, '"') % 2 === 1;
+        $next = fn (): array|false => $hasOpenQuote
+            ? (($line = fgets($handle, self::MAX_LINE_BYTES)) === false ? false : str_getcsv($line, $delimiter, '"', ''))
+            : fgetcsv($handle, self::MAX_LINE_BYTES, $delimiter, '"', '');
+
         $rows = [];
         $truncated = false;
 
-        while (($row = fgetcsv($handle, null, $delimiter, '"', '')) !== false) {
-            $cells = array_map(fn (?string $cell) => trim((string) $cell), $row);
+        while (($row = $next()) !== false) {
+            $cells = array_map(fn (?string $cell) => trim((string) $cell), array_slice($row, 0, self::MAX_COLUMNS));
 
             if (implode('', $cells) === '') {
                 continue;
             }
 
-            if (count($rows) >= $limit) {
+            if (count($rows) >= self::MAX_ROWS) {
                 $truncated = true;
 
                 break;

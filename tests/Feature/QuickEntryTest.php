@@ -1,32 +1,15 @@
 <?php
 
-use App\Ai\Agents\QuickEntryAgent;
-use App\Enums\AiFeature;
+use App\Ai\Agents\CategorySuggestionAgent;
 use App\Models\Account;
 use App\Models\Category;
 use App\Models\Transaction;
 use App\Models\User;
-use App\Services\Ai\AiSettings;
 use Illuminate\Support\Carbon;
 use Laravel\Ai\Prompts\AgentPrompt;
 
 use function Pest\Laravel\actingAs;
 use function Pest\Laravel\postJson;
-
-/**
- * @param  array<string, bool>  $features
- */
-function quickEntryEnableAi(array $features = []): void
-{
-    app(AiSettings::class)->save([
-        'enabled' => true,
-        'driver' => 'ollama',
-        'url' => 'http://ollama.test:11434',
-        'model' => 'qwen3:4b',
-        'vision' => false,
-        'features' => [...collect(AiFeature::cases())->mapWithKeys(fn (AiFeature $feature) => [$feature->value => true])->all(), ...$features],
-    ]);
-}
 
 function quickEntryAccount(User $user, string $name, string $currency = 'EUR'): Account
 {
@@ -163,6 +146,16 @@ test('relative and explicit dates are read in the app timezone', function (strin
     'dotted day month next to an amount' => ['cafea 12.03 2,5', '2026-03-12'],
 ]);
 
+test('"luni" after a number is months when another number is the amount, else Monday', function (string $text, string $description, string $amount, string $date) {
+    expect(quickEntryParse(User::factory()->create(), $text)['entries'][0])
+        ->toMatchArray(['description' => $description, 'amount' => $amount, 'date' => $date]);
+})->with([
+    'months' => ['abonament 3 luni 40', 'abonament 3 luni', '40', '2026-03-18'],
+    'months, euro sign' => ['abonament 3 luni €40', 'abonament 3 luni', '40', '2026-03-18'],
+    'Monday after the amount' => ['pizza 17 luni', 'pizza', '17', '2026-03-16'],
+    'Monday before the amount' => ['pizza luni 17', 'pizza', '17', '2026-03-16'],
+]);
+
 test('the day is the one of the app timezone, not of UTC', function () {
     config(['app.timezone' => 'Pacific/Auckland']);
     Carbon::setTestNow(Carbon::parse('2026-03-17 23:30:00', 'UTC'));
@@ -216,23 +209,23 @@ test('the category comes from the history first', function () {
 test('without a match and with AI off the category is left empty and the model is never asked', function () {
     $user = User::factory()->create();
     quickEntryCategory($user, 'Food');
-    QuickEntryAgent::fake();
+    CategorySuggestionAgent::fake();
 
     $result = quickEntryParse($user, 'zorzon 17');
 
     expect($result['entries'][0])->toMatchArray(['category_id' => null, 'source' => null]);
-    QuickEntryAgent::assertNeverPrompted();
+    CategorySuggestionAgent::assertNeverPrompted();
 });
 
 test('the model is not asked when its feature is switched off', function () {
     $user = User::factory()->create();
     quickEntryCategory($user, 'Food');
-    quickEntryEnableAi(['quick_entry' => false]);
-    QuickEntryAgent::fake();
+    enableAi(['quick_entry' => false]);
+    CategorySuggestionAgent::fake();
 
     quickEntryParse($user, 'zorzon 17');
 
-    QuickEntryAgent::assertNeverPrompted();
+    CategorySuggestionAgent::assertNeverPrompted();
 });
 
 test('the model picks a category for what history cannot, and its answer is whitelisted', function () {
@@ -240,13 +233,13 @@ test('the model picks a category for what history cannot, and its answer is whit
     $food = quickEntryCategory($user, 'Food');
     $salary = quickEntryCategory($user, 'Salary', 'income');
     $foreign = quickEntryCategory(User::factory()->create(), 'Foreign');
-    quickEntryEnableAi();
+    enableAi();
 
-    QuickEntryAgent::fake([
-        ['category_id' => $food->id],
-        ['category_id' => $foreign->id],
-        ['category_id' => $salary->id],
-        ['category_id' => 0],
+    CategorySuggestionAgent::fake([
+        ['category_id' => $food->id, 'reason' => 'x'],
+        ['category_id' => $foreign->id, 'reason' => 'x'],
+        ['category_id' => $salary->id, 'reason' => 'x'],
+        ['category_id' => 0, 'reason' => 'x'],
     ]);
 
     $result = quickEntryParse($user, 'zorzon 17;blabla 3;qwerty 4;asdfgh 5');
@@ -258,16 +251,34 @@ test('the model picks a category for what history cannot, and its answer is whit
         ->and($result['entries'][3])->toMatchArray(['category_id' => null, 'source' => null]);
 });
 
+test('after a call that fails the model is not asked again in the same request', function () {
+    $user = User::factory()->create();
+    quickEntryCategory($user, 'Food');
+    enableAi();
+    $calls = 0;
+    CategorySuggestionAgent::fake(function () use (&$calls) {
+        $calls++;
+
+        throw new RuntimeException('The model is down.');
+    });
+
+    $result = quickEntryParse($user, 'zorzon 17;blabla 3;qwerty 4');
+
+    expect($calls)->toBe(1)
+        ->and(array_column($result['entries'], 'amount'))->toBe(['17', '3', '4'])
+        ->and(array_column($result['entries'], 'category_id'))->toBe([null, null, null]);
+});
+
 test('the prompt holds only the leftover description and the category names', function () {
     $user = User::factory()->create();
     $food = quickEntryCategory($user, 'Food');
     Account::factory()->create(['user_id' => $user->id, 'name' => 'Secret savings', 'balance' => 987.65]);
-    quickEntryEnableAi();
-    QuickEntryAgent::fake([['category_id' => $food->id]]);
+    enableAi();
+    CategorySuggestionAgent::fake([['category_id' => $food->id, 'reason' => 'x']]);
 
     quickEntryParse($user, 'zorzon 12.34 secret savings ieri');
 
-    QuickEntryAgent::assertPrompted(fn (AgentPrompt $prompt) => $prompt->contains('Food')
+    CategorySuggestionAgent::assertPrompted(fn (AgentPrompt $prompt) => $prompt->contains('Food')
         && $prompt->contains('zorzon')
         && ! $prompt->contains('Secret')
         && ! $prompt->contains('savings')

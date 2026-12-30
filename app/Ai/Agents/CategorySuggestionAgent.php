@@ -17,6 +17,9 @@ class CategorySuggestionAgent implements Agent, HasProviderOptions, HasStructure
 {
     use AnswersDirectly, Promptable;
 
+    /**
+     * Get the instructions that the agent should follow.
+     */
     public function instructions(): string
     {
         return 'You file personal finance transactions into categories. '

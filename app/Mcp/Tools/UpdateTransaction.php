@@ -22,8 +22,14 @@ class UpdateTransaction extends FlussoTool
 {
     private const array FIELDS = ['type', 'account_id', 'category_id', 'to_account_id', 'amount', 'to_amount', 'description', 'date'];
 
+    /**
+     * Create a new update transaction instance.
+     */
     public function __construct(private TransactionService $transactions) {}
 
+    /**
+     * Handle the tool request.
+     */
     public function handle(Request $request): Response
     {
         $user = $this->user($request);
@@ -50,17 +56,19 @@ class UpdateTransaction extends FlussoTool
             $input['to_amount'] = null;
         }
 
+        // What the new type cannot have is dropped, unless it was passed: then the rules refuse it.
         if ($input['type'] === TransactionType::Transfer->value) {
-            $input['category_id'] = null;
+            $input['category_id'] = $changes['category_id'] ?? null;
         } else {
-            $input['to_account_id'] = $input['to_amount'] = null;
+            $input['to_account_id'] = $changes['to_account_id'] ?? null;
+            $input['to_amount'] = $changes['to_amount'] ?? null;
         }
 
         $before = [$transaction->account_id, $transaction->to_account_id];
         $data = Validator::validate($input, TransactionRequest::rulesFor($user, $input, $transaction));
         $transaction = $this->transactions->updateTransaction($transaction, $data);
 
-        return $this->json([
+        return Response::json([
             'transaction' => $this->transaction($transaction),
             'balances' => $this->balances($user, [...$before, $transaction->account_id, $transaction->to_account_id]),
         ]);
@@ -83,6 +91,9 @@ class UpdateTransaction extends FlussoTool
         return true;
     }
 
+    /**
+     * Get the tool's input schema.
+     */
     public function schema(JsonSchema $schema): array
     {
         return [

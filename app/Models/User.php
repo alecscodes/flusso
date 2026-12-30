@@ -17,7 +17,7 @@ use Laravel\Fortify\TwoFactorAuthenticatable;
 use Laravel\Passport\Contracts\OAuthenticatable;
 use Laravel\Passport\HasApiTokens;
 
-#[Fillable(['name', 'email', 'password', 'reset_date', 'count_advances_until_settled'])]
+#[Fillable(['name', 'email', 'password', 'reset_date'])]
 #[Hidden(['password', 'two_factor_secret', 'two_factor_recovery_codes', 'remember_token'])]
 class User extends Authenticatable implements OAuthenticatable
 {
@@ -29,7 +29,7 @@ class User extends Authenticatable implements OAuthenticatable
      *
      * @var array<string, mixed>
      */
-    protected $attributes = ['reset_date' => null, 'count_advances_until_settled' => true];
+    protected $attributes = ['reset_date' => null];
 
     /**
      * Get the attributes that should be cast.
@@ -41,54 +41,75 @@ class User extends Authenticatable implements OAuthenticatable
         return [
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
-            'count_advances_until_settled' => 'boolean',
             'two_factor_confirmed_at' => 'datetime',
         ];
     }
 
-    /** @return HasMany<Account, $this> */
+    /**
+     * Get the accounts of the user.
+     *
+     * @return HasMany<Account, $this>
+     */
     public function accounts(): HasMany
     {
         return $this->hasMany(Account::class);
     }
 
-    /** @return HasMany<Category, $this> */
+    /**
+     * Get the categories of the user.
+     *
+     * @return HasMany<Category, $this>
+     */
     public function categories(): HasMany
     {
         return $this->hasMany(Category::class);
     }
 
-    /** @return HasMany<Transaction, $this> */
+    /**
+     * Get the transactions of the user.
+     *
+     * @return HasMany<Transaction, $this>
+     */
     public function transactions(): HasMany
     {
         return $this->hasMany(Transaction::class);
     }
 
-    /** @return HasMany<Counterparty, $this> */
-    public function counterparties(): HasMany
-    {
-        return $this->hasMany(Counterparty::class);
-    }
-
-    /** @return HasMany<Statement, $this> */
+    /**
+     * Get the statements of the user.
+     *
+     * @return HasMany<Statement, $this>
+     */
     public function statements(): HasMany
     {
         return $this->hasMany(Statement::class);
     }
 
-    /** @return HasMany<RecurringPayment, $this> */
+    /**
+     * Get the recurring payments of the user.
+     *
+     * @return HasMany<RecurringPayment, $this>
+     */
     public function recurringPayments(): HasMany
     {
         return $this->hasMany(RecurringPayment::class);
     }
 
-    /** @return HasMany<DismissedRecurringSuggestion, $this> */
+    /**
+     * Get the dismissed recurring payment suggestions of the user.
+     *
+     * @return HasMany<DismissedRecurringSuggestion, $this>
+     */
     public function dismissedRecurringSuggestions(): HasMany
     {
         return $this->hasMany(DismissedRecurringSuggestion::class);
     }
 
-    /** @return HasMany<Payment, $this> */
+    /**
+     * Get the payments of the user.
+     *
+     * @return HasMany<Payment, $this>
+     */
     public function payments(): HasMany
     {
         return $this->hasMany(Payment::class);

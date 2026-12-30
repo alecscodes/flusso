@@ -1,22 +1,19 @@
 <script setup lang="ts">
 import { Button } from '@/components/ui';
 import { GITHUB_REPO_URL } from '@/lib/constants';
-import { dashboard, login, register } from '@/routes';
+import { login, register } from '@/routes';
 import { Head, Link } from '@inertiajs/vue3';
 import { AlertCircle, CreditCard, GitFork } from '@lucide/vue';
 
-withDefaults(
-    defineProps<{
-        canRegister: boolean;
-    }>(),
-    {
-        canRegister: true,
-    },
-);
+interface Props {
+    canRegister: boolean;
+}
+
+defineProps<Props>();
 </script>
 
 <template>
-    <Head title="Personal Use Only" />
+    <Head title="Personal use only" />
 
     <div
         class="flex min-h-screen flex-col items-center justify-center bg-background p-6"
@@ -24,16 +21,13 @@ withDefaults(
         <div class="w-full max-w-2xl space-y-8">
             <!-- Header Navigation -->
             <nav class="flex items-center justify-end">
-                <Link v-if="$page.props.auth?.user" :href="dashboard().url">
-                    <Button variant="ghost">Dashboard</Button>
-                </Link>
-                <Link v-else :href="login().url">
-                    <Button variant="ghost">Sign In</Button>
-                </Link>
+                <Button :as="Link" :href="login().url" variant="ghost">
+                    Sign in
+                </Button>
             </nav>
 
             <!-- Main Content -->
-            <div
+            <main
                 class="flex flex-col items-center space-y-4 rounded-xl border border-border bg-card p-8 shadow-lg dark:shadow-2xl"
             >
                 <div class="flex items-center justify-center">
@@ -47,7 +41,9 @@ withDefaults(
                 </div>
 
                 <div class="space-y-4 text-center">
-                    <h1 class="text-4xl font-bold tracking-tight">Flusso</h1>
+                    <h1 class="text-4xl font-semibold tracking-tight">
+                        Flusso
+                    </h1>
 
                     <p class="text-lg text-muted-foreground">
                         Personal finance for personal use
@@ -64,7 +60,7 @@ withDefaults(
                         />
                         <div class="space-y-2 text-sm">
                             <p class="font-semibold text-foreground">
-                                Personal Use Only
+                                Personal use only
                             </p>
 
                             <p class="text-muted-foreground">
@@ -84,34 +80,25 @@ withDefaults(
 
                 <!-- Action Buttons -->
                 <div class="flex flex-col gap-4 sm:flex-row sm:justify-center">
-                    <a
+                    <Button
+                        as="a"
                         :href="GITHUB_REPO_URL"
                         target="_blank"
                         rel="noopener noreferrer"
                     >
-                        <Button class="w-full sm:w-auto">
-                            <GitFork class="mr-2 h-4 w-4" />
-                            Clone Repository
-                        </Button>
-                    </a>
-
-                    <template v-if="!$page.props.auth?.user">
-                        <Link :href="login().url">
-                            <Button variant="outline" class="w-full sm:w-auto">
-                                Sign In
-                            </Button>
-                        </Link>
-
-                        <Link v-if="canRegister" :href="register().url">
-                            <Button class="w-full sm:w-auto"> Sign Up </Button>
-                        </Link>
-                    </template>
-
-                    <Link v-else :href="dashboard().url">
-                        <Button variant="outline" class="w-full sm:w-auto">
-                            Go to Dashboard
-                        </Button>
-                    </Link>
+                        <GitFork class="mr-2 h-4 w-4" />
+                        Clone repository
+                    </Button>
+                    <Button :as="Link" :href="login().url" variant="outline">
+                        Sign in
+                    </Button>
+                    <Button
+                        v-if="canRegister"
+                        :as="Link"
+                        :href="register().url"
+                    >
+                        Create account
+                    </Button>
                 </div>
 
                 <!-- Footer Note -->
@@ -119,7 +106,7 @@ withDefaults(
                     This instance is for personal use. For your own instance,
                     clone and configure the repository.
                 </p>
-            </div>
+            </main>
         </div>
     </div>
 </template>

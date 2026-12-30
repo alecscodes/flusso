@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Button } from '@/components/ui';
+import { useDate } from '@/composables';
 import { destroy as revokeRoute } from '@/routes/settings/connected-apps';
 import { Head, router } from '@inertiajs/vue3';
 import { Plug, Unplug } from '@lucide/vue';
@@ -14,7 +15,9 @@ interface ConnectedApp {
 
 defineProps<{ apps: ConnectedApp[] }>();
 
-function revoke(app: ConnectedApp): void {
+const { formatDate } = useDate();
+
+const revoke = (app: ConnectedApp): void => {
     if (
         confirm(
             `Revoke access for ${app.name}? It will have to be connected again.`,
@@ -24,11 +27,7 @@ function revoke(app: ConnectedApp): void {
             preserveScroll: true,
         });
     }
-}
-
-function formatDate(dateString: string): string {
-    return new Date(dateString).toLocaleDateString();
-}
+};
 </script>
 
 <template>

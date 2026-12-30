@@ -14,8 +14,14 @@ use Illuminate\Http\RedirectResponse;
  */
 class RecurringSuggestionController extends Controller
 {
+    /**
+     * Create a new recurring suggestion controller instance.
+     */
     public function __construct(private RecurringSuggestionService $suggestionService) {}
 
+    /**
+     * Hide a suggestion for good or for a while.
+     */
     public function dismiss(RecurringSuggestionDismissalRequest $request): RedirectResponse
     {
         $data = $request->validated();
@@ -28,6 +34,9 @@ class RecurringSuggestionController extends Controller
         return redirect()->back(fallback: route('planned-payments.index'));
     }
 
+    /**
+     * Bring a hidden suggestion back.
+     */
     public function restore(RecurringSuggestionDismissalRequest $request): RedirectResponse
     {
         $this->suggestionService->restore($request->user(), $request->validated('key'));

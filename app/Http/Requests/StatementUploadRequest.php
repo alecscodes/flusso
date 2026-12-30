@@ -17,12 +17,17 @@ class StatementUploadRequest extends FormRequest
     /** Files read in one request: each is parsed before the page answers (pdftotext may take up to a minute). */
     public const MAX_FILES = 5;
 
+    /**
+     * Determine if the user is authorized to make this request.
+     */
     public function authorize(): bool
     {
         return $this->user()->can('create', Statement::class);
     }
 
     /**
+     * Get the validation rules that apply to the request.
+     *
      * @return array<string, mixed>
      */
     public function rules(): array
@@ -42,6 +47,8 @@ class StatementUploadRequest extends FormRequest
     }
 
     /**
+     * Get the error messages for the defined validation rules.
+     *
      * @return array<string, string>
      */
     public function messages(): array

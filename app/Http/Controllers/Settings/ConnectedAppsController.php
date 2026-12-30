@@ -3,14 +3,13 @@
 namespace App\Http\Controllers\Settings;
 
 use App\Http\Controllers\Controller;
+use App\Services\ConnectedAppService;
 use App\Support\FlashToast;
 use Carbon\CarbonInterface;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response;
-use Laravel\Passport\RefreshToken;
 use Laravel\Passport\Token;
 
 /**
@@ -41,21 +40,14 @@ class ConnectedAppsController extends Controller
     }
 
     /**
-     * Revoke every access and refresh token the user gave this app.
+     * Cut this app off from the user's data.
      */
-    public function destroy(Request $request, string $client): RedirectResponse
+    public function destroy(Request $request, string $client, ConnectedAppService $connectedApps): RedirectResponse
     {
-        $ids = $request->user()->tokens()->where('client_id', $client)->where('revoked', false)->pluck('id');
-
-        DB::transaction(function () use ($ids) {
-            RefreshToken::whereIn('access_token_id', $ids)->update(['revoked' => true]);
-            Token::whereIn('id', $ids)->update(['revoked' => true]);
-        });
-
-        if ($ids->isEmpty()) {
-            FlashToast::error('That app is not connected.');
-        } else {
+        if ($connectedApps->revoke($request->user(), $client)) {
             FlashToast::success('Access revoked.');
+        } else {
+            FlashToast::error('That app is not connected.');
         }
 
         return redirect()->route('settings.connected-apps.index');

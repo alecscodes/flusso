@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { debounce } from '@/lib/utils';
 import { suggestCategory } from '@/routes/transactions';
 import type { Category } from '@/types';
 import type { CategorySuggestion } from '@/types/suggestions';
 import { useHttp } from '@inertiajs/vue3';
 import { Sparkles } from '@lucide/vue';
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { useTimeoutFn } from '@vueuse/core';
+import { computed, ref, watch } from 'vue';
 
 const props = defineProps<{
     description: string;
@@ -26,7 +26,6 @@ const http = useHttp();
 const suggestion = ref<CategorySuggestion | null>(null);
 // Only the newest request may set the suggestion.
 let latestRequest = 0;
-let active = true;
 
 const category = computed(() =>
     suggestion.value
@@ -38,12 +37,11 @@ const category = computed(() =>
         : undefined,
 );
 
-async function fetchSuggestion() {
+const fetchSuggestion = async () => {
     const request = ++latestRequest;
     const text = props.description.trim();
 
     if (
-        !active ||
         props.hasCategory ||
         props.type === 'transfer' ||
         text.length < MIN_LENGTH
@@ -67,9 +65,12 @@ async function fetchSuggestion() {
             suggestion.value = null;
         }
     }
-}
+};
 
-const debouncedFetch = debounce(fetchSuggestion, DEBOUNCE_MS);
+// Started again on every change; stops by itself when the form closes.
+const { start: fetchSoon } = useTimeoutFn(fetchSuggestion, DEBOUNCE_MS, {
+    immediate: false,
+});
 
 watch(
     () => [props.description, props.type],
@@ -77,14 +78,9 @@ watch(
         // The old suggestion no longer fits what is typed.
         latestRequest++;
         suggestion.value = null;
-        debouncedFetch();
+        fetchSoon();
     },
 );
-
-onBeforeUnmount(() => {
-    active = false;
-    latestRequest++;
-});
 </script>
 
 <template>

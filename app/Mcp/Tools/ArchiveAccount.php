@@ -15,8 +15,14 @@ use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 #[IsDestructive]
 class ArchiveAccount extends FlussoTool
 {
+    /**
+     * Create a new archive account instance.
+     */
     public function __construct(private AccountService $accounts) {}
 
+    /**
+     * Handle the tool request.
+     */
     public function handle(Request $request): Response
     {
         $account = $this->owned($request, $this->user($request)->accounts(), 'Account');
@@ -27,9 +33,12 @@ class ArchiveAccount extends FlussoTool
 
         $this->accounts->deleteAccount($account);
 
-        return $this->json(['archived' => $account->id]);
+        return Response::json(['archived' => $account->id]);
     }
 
+    /**
+     * Get the tool's input schema.
+     */
     public function schema(JsonSchema $schema): array
     {
         return [

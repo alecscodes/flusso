@@ -81,7 +81,7 @@ const items = computed(() =>
                 :key="item.key"
                 type="button"
                 :title="item.title"
-                class="inline-flex max-w-full items-center gap-2 rounded-full border border-border bg-background px-3 py-1.5 text-sm transition-colors hover:border-primary/50 hover:bg-accent"
+                class="inline-flex max-w-full items-center gap-2 rounded-full border border-border bg-background px-3 py-1.5 text-sm transition-colors hover:border-primary/50 hover:bg-muted"
                 @click="emit('pick', item.shortcut)"
             >
                 <span class="truncate font-medium">{{ item.label }}</span>

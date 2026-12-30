@@ -250,3 +250,20 @@ test('transactions index shares the primary currency from the backend', function
             ->where('primaryCurrency', 'EUR')
         );
 });
+
+test('deleting the only transaction of the last page shows the page before it, with the same filters', function () {
+    $user = User::factory()->create();
+    $account = Account::factory()->create(['user_id' => $user->id, 'balance' => 1000]);
+    Transaction::factory()->count(50)->create(['user_id' => $user->id, 'account_id' => $account->id, 'type' => 'expense', 'date' => '2026-03-10']);
+    $oldest = Transaction::factory()->create(['user_id' => $user->id, 'account_id' => $account->id, 'type' => 'expense', 'date' => '2026-03-01']);
+    $lastPage = route('transactions.index', ['type' => 'expense', 'page' => 2]);
+
+    actingAs($user)
+        ->from($lastPage)
+        ->delete(route('transactions.destroy', $oldest))
+        ->assertRedirect($lastPage);
+
+    expect($oldest->fresh()->trashed())->toBeTrue();
+
+    actingAs($user)->get($lastPage)->assertRedirect(route('transactions.index', ['type' => 'expense', 'page' => 1]));
+});

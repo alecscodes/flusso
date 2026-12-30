@@ -4,13 +4,11 @@ namespace App\Services;
 
 use App\Enums\PaymentType;
 use App\Models\Account;
-use App\Models\LiquidityAlertState;
 use App\Models\Payment;
 use App\Models\User;
-use App\Notifications\LiquidityAlert;
+use App\Support\Money;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 /**
@@ -25,14 +23,9 @@ class LiquidityService
 {
     public const DEFAULT_DAYS = 30;
 
-    public const NOTIFICATION_DAYS = 7;
-
-    public const KIND_THRESHOLD = 'threshold';
-
-    public const KIND_SHORTFALL = 'shortfall';
-
-    public const KIND_UNCONVERTED = 'unconverted';
-
+    /**
+     * Create a new liquidity service instance.
+     */
     public function __construct(private CurrencyService $currencyService) {}
 
     /**
@@ -79,7 +72,7 @@ class LiquidityService
     }
 
     /**
-     * One plain sentence, e.g. "Enzfox: 9.74 RON, you need 229 RON by 2 Dec, you are short 219.26 RON".
+     * What is wrong with the account, in a few words: "short 219.26 RON by 2 Dec (has 9.74, needs 229)".
      *
      * @param  AccountForecast  $row
      */
@@ -87,15 +80,15 @@ class LiquidityService
     {
         $currency = $row['currency'];
         $money = fn (float $amount): string => $this->formatAmount($amount).' '.$currency;
-        $head = "{$row['account_name']}: {$money($row['balance'])}";
-        $neededBy = $row['needed_by'] === null ? '' : Carbon::parse($row['needed_by'])->format('j M');
+        $by = $row['needed_by'] === null ? '' : ' by '.Carbon::parse($row['needed_by'])->format('j M');
+        $threshold = "your alert is at {$this->formatAmount($row['alert_threshold'] ?? 0)}";
 
         $sentence = match (true) {
-            $row['due_total'] > 0 && $row['shortfall'] > 0 => "{$head}, you need {$money($row['due_total'])} by {$neededBy}, you are short {$money($row['shortfall'])}",
-            $row['due_total'] > 0 && $row['threshold_crossed_on'] !== null => "{$head}, after {$money($row['due_total'])} due by {$neededBy} it drops to {$money($row['balance_after'])}, at or below your {$money($row['alert_threshold'])} alert threshold",
-            $row['balance'] < 0 => "{$head}, the account is overdrawn",
-            $row['threshold_crossed_on'] !== null => "{$head}, at or below your {$money($row['alert_threshold'])} alert threshold",
-            default => $head,
+            $row['due_total'] > 0 && $row['shortfall'] > 0 => "short {$money($row['shortfall'])}{$by} (has {$this->formatAmount($row['balance'])}, needs {$this->formatAmount($row['due_total'])})",
+            $row['balance'] < 0 => "overdrawn, {$money($row['balance'])}",
+            $row['due_total'] > 0 && $row['threshold_crossed_on'] !== null => "{$money($row['balance_after'])} left{$by}, {$threshold}",
+            $row['threshold_crossed_on'] !== null => "{$money($row['balance'])} left, {$threshold}",
+            default => "{$money($row['balance'])} left",
         };
 
         if ($row['is_estimate']) {
@@ -104,11 +97,11 @@ class LiquidityService
 
         $unconverted = $this->describeUnconverted($row);
 
-        return $unconverted === null ? $sentence : "{$sentence}. {$unconverted}";
+        return $unconverted === null ? $sentence : "{$sentence}, {$unconverted}";
     }
 
     /**
-     * "1 payment in EUR could not be converted: add a rate or check it", or null when every payment was converted.
+     * "1 payment in EUR without an exchange rate", or null when every payment was converted.
      *
      * @param  AccountForecast  $row
      */
@@ -132,122 +125,19 @@ class LiquidityService
             $parts[] = $count.' '.Str::plural('payment', $count)." in {$currency}";
         }
 
-        return implode(', ', $parts).' could not be converted: add a rate or check it';
+        return implode(', ', $parts).' without an exchange rate';
     }
 
     /**
-     * Raise the alerts for one user: at most one database notification per (account, kind)
-     * until its state changes. A condition that clears is re-armed, so it can alert again.
+     * One account's row of the forecast.
      *
-     * @return int The number of notifications sent.
-     */
-    public function notifyUser(User $user): int
-    {
-        $states = LiquidityAlertState::query()
-            ->whereIn('account_id', $user->accounts()->withTrashed()->select('id')->toBase())
-            ->get()
-            ->keyBy(fn (LiquidityAlertState $state) => "{$state->account_id}:{$state->kind}");
-        $active = [];
-        $sent = 0;
-
-        foreach ($this->forecast($user, self::NOTIFICATION_DAYS) as $row) {
-            foreach ($this->activeKinds($row) as $kind => $signature) {
-                $key = "{$row['account_id']}:{$kind}";
-                $active[$key] = true;
-                $state = $states->get($key);
-
-                if ($state?->signature === $signature) {
-                    continue;
-                }
-
-                DB::transaction(function () use ($user, $row, $kind, $signature) {
-                    $user->notify(new LiquidityAlert($row, $kind, $this->describe($row)));
-                    LiquidityAlertState::updateOrCreate(
-                        ['account_id' => $row['account_id'], 'kind' => $kind],
-                        ['signature' => $signature, 'notified_at' => now()],
-                    );
-                });
-                $sent++;
-            }
-        }
-
-        $cleared = $states->reject(fn (LiquidityAlertState $state, string $key) => isset($active[$key]));
-
-        if ($cleared->isNotEmpty()) {
-            LiquidityAlertState::query()->whereKey($cleared->modelKeys())->delete();
-        }
-
-        return $sent;
-    }
-
-    /**
-     * The conditions that hold for an account, each with a signature that changes when its state does.
-     * Signatures use the payments' own due dates: "needed by" moves to today every day for an
-     * overdue payment, which would raise the same alert again each morning.
-     *
-     * @param  AccountForecast  $row
-     * @return array<string, string>
-     */
-    private function activeKinds(array $row): array
-    {
-        $kinds = [];
-
-        if ($row['threshold_crossed_on'] !== null) {
-            $kinds[self::KIND_THRESHOLD] = $this->cents($row['alert_threshold'] ?? 0).':'.($row['below_threshold'] ? 'now' : $this->crossedByPaymentDue($row));
-        }
-
-        if ($row['shortfall'] > 0) {
-            $kinds[self::KIND_SHORTFALL] = $this->cents($row['shortfall']).':'.(array_last($this->countedPayments($row))['due_date'] ?? 'now');
-        }
-
-        $unconvertedIds = array_column(array_filter($row['payments'], fn (array $line): bool => $line['rate_missing']), 'id');
-
-        if ($unconvertedIds !== []) {
-            $kinds[self::KIND_UNCONVERTED] = md5(implode(',', $unconvertedIds));
-        }
-
-        return $kinds;
-    }
-
-    /**
-     * The payments that count towards the totals: those with an amount in the account's currency.
-     *
-     * @param  AccountForecast  $row
-     * @return list<PaymentLine>
-     */
-    private function countedPayments(array $row): array
-    {
-        return array_values(array_filter($row['payments'], fn (array $line): bool => ! $line['rate_missing']));
-    }
-
-    /**
-     * The due date of the payment that takes the balance to the threshold.
-     *
-     * @param  AccountForecast  $row
-     */
-    private function crossedByPaymentDue(array $row): string
-    {
-        $running = $this->cents($row['balance']);
-
-        foreach ($this->countedPayments($row) as $line) {
-            $running -= $this->cents($line['amount']);
-
-            if ($running <= $this->cents($row['alert_threshold'] ?? 0)) {
-                return $line['due_date'];
-            }
-        }
-
-        return 'now';
-    }
-
-    /**
      * @param  Collection<int, Payment>  $payments
      * @return AccountForecast
      */
     private function forecastAccount(Account $account, Collection $payments, string $today, int $days): array
     {
-        $balance = $this->cents($account->balance);
-        $threshold = $account->alert_threshold === null ? null : $this->cents($account->alert_threshold);
+        $balance = Money::cents($account->balance);
+        $threshold = $account->alert_threshold === null ? null : Money::cents($account->alert_threshold);
 
         $running = $balance;
         $dueTotal = 0;
@@ -269,7 +159,7 @@ class LiquidityService
                     'id' => $payment->id,
                     'name' => $payment->recurringPayment->name,
                     'due_date' => $dueDate,
-                    'amount' => $this->money($this->cents($payment->amount)),
+                    'amount' => $this->money(Money::cents($payment->amount)),
                     'currency' => (string) $payment->currency,
                     'overdue' => $dueDate < $today,
                     'is_estimate' => false,
@@ -339,24 +229,25 @@ class LiquidityService
         $amount = (float) $payment->amount;
 
         if (blank($payment->currency) || $payment->currency === $account->currency) {
-            return [$this->cents($amount), false];
+            return [Money::cents($amount), false];
         }
 
         $converted = $this->currencyService->convert($amount, $payment->currency, $account->currency);
 
-        return [$converted === null ? null : $this->cents($converted), $converted !== null];
+        return [$converted === null ? null : Money::cents($converted), $converted !== null];
     }
 
+    /**
+     * Whole cents as an amount.
+     */
     private function money(int $cents): float
     {
         return round($cents / 100, 2);
     }
 
-    private function cents(float|int|string $amount): int
-    {
-        return (int) round((float) $amount * 100);
-    }
-
+    /**
+     * An amount as the sentences show it: "229" or "9.74".
+     */
     private function formatAmount(float $amount): string
     {
         $formatted = number_format($amount, 2, '.', '');

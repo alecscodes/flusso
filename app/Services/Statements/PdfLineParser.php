@@ -5,16 +5,18 @@ namespace App\Services\Statements;
 /**
  * Reads the text of a PDF statement (as `pdftotext -layout` prints it) line by
  * line: a date, an optional second date, a description and one or two amounts
- * (the transaction, then the running balance).
+ * (the transaction, then the running balance), or three when the bank prints 0,00
+ * in the empty one of its debit and credit columns.
  *
  * Two things are decided from the whole statement, not line by line: whether the
  * all-numeric dates are day-first or month-first (like the CSV parser does), and,
  * when the header has separate debit and credit columns, the sign of an unsigned
- * amount from the column it sits in. An amount that cannot be placed in a column
+ * amount from the column it sits in. Two layouts need more: Banca Transilvania prints the date only once a day,
+ * and Revolut lists the reverted payments, which never moved the balance, in a table without a balance column. An amount that cannot be placed in a column
  * stays positive and the line is flagged so the owner can fix its sign.
  *
  * @phpstan-type Marker array{kind: string, start: int, end: int}
- * @phpstan-type Row array{dates: list<string>, description: string, token: string, currency: string|null, start: int, end: int, line: string, markers: list<Marker>|null}
+ * @phpstan-type Row array{dates: list<string>, description: string, token: string, value: string|null, currency: string|null, start: int, end: int, markers: list<Marker>|null}
  */
 class PdfLineParser
 {
@@ -30,11 +32,14 @@ class PdfLineParser
         .'|conto|corrente|account|cont|periodo|period|data|date|al|alla|a|at|on|of|as|del|della|dal|di|il|in|la|de|from|to|per|the|for|e|and|si|[sșş]i|euro?|ron|lei|usd|gbp|chf|n|nr|no';
 
     /** Column header words, in English, Italian and Romanian (regex fragments, need the /iu flags). */
-    private const DEBIT_WORDS = 'debit|debits|dare|addebiti|addebito|uscite|ie[sșş]iri|withdrawals?|money out';
+    private const DEBIT_WORDS = 'debit|debits|dare|addebiti|addebito|uscite|ie[sșş]iri|withdrawals?|money out|sume retrase';
 
-    private const CREDIT_WORDS = 'credit|credits|avere|accrediti|accredito|entrate|intr[aă]ri|deposits?|money in';
+    private const CREDIT_WORDS = 'credit|credits|avere|accrediti|accredito|entrate|intr[aă]ri|deposits?|money in|sume ad[aă]ugate';
 
     private const BALANCE_WORDS = 'saldo|balance|sold';
+
+    /** The total of a day, printed by banks that print the date once a day (Banca Transilvania). */
+    private const DAY_TOTAL = '/^\s*(?:\S+\s+)?RULAJ (?:ZI|TOTAL)\b/mu';
 
     /** How far (in characters) an amount may sit from its column header and still count as under it. */
     private const MAX_COLUMN_DRIFT = 8;
@@ -42,11 +47,60 @@ class PdfLineParser
     /** How much closer the best column must be than the next one for the choice to be certain. */
     private const MIN_COLUMN_MARGIN = 3;
 
+    /** No line of a real statement is longer; the patterns would take minutes on one of megabytes. */
+    private const MAX_LINE_BYTES = 2000;
+
+    /**
+     * The movements in the text, or null when no line looks like one.
+     */
     public function parse(string $text): ?ParseResult
+    {
+        $rawLines = array_filter(preg_split('/\R/u', $text) ?: [], fn (string $line) => strlen($line) <= self::MAX_LINE_BYTES);
+        $isRevolut = str_contains($text, 'Revolut Bank');
+        $isDatedOnceADay = preg_match(self::DAY_TOTAL, $text) === 1;
+
+        $rows = $isDatedOnceADay ? $this->rowsByDay($rawLines, $this->accountCurrency($text)) : $this->rows($rawLines);
+
+        if ($isRevolut) {
+            $rows = $this->withoutReverted($rows);
+        }
+
+        $order = Normalizer::dateOrder(array_merge(...array_column($rows, 'dates')));
+        $lines = [];
+        $skipped = 0;
+
+        foreach ($rows as $row) {
+            $posted = Normalizer::date($row['dates'][0], $order['dayFirst']);
+            [$value, $uncertain] = $this->signedAmount($row);
+
+            if ($posted === null || $value === null) {
+                $skipped++;
+
+                continue;
+            }
+
+            $lines[] = new ParsedLine($posted, $row['description'], $value, $row['currency'], 'pdf', $uncertain);
+        }
+
+        $institution = match (true) {
+            $isRevolut => 'Revolut',
+            $isDatedOnceADay && stripos($text, 'BANCA TRANSILVANIA') !== false => 'Banca Transilvania',
+            default => null,
+        };
+
+        return $rows === [] ? null : new ParseResult($lines, 'pdf', $institution, dateOrderAssumed: $order['assumed'], skippedRows: $skipped);
+    }
+
+    /**
+     * The rows of a statement with a date on every movement.
+     *
+     * @param  array<int, string>  $rawLines
+     * @return list<Row>
+     */
+    private function rows(array $rawLines): array
     {
         $rows = [];
         $markers = null;
-        $rawLines = preg_split('/\R/u', $text) ?: [];
         $booked = $this->bookedCurrency($rawLines);
 
         foreach ($rawLines as $rawLine) {
@@ -58,34 +112,91 @@ class PdfLineParser
             }
         }
 
-        $order = Normalizer::dateOrder(array_merge(...array_column($rows, 'dates')));
-        $lines = [];
+        return $rows;
+    }
 
-        foreach ($rows as $row) {
-            $posted = Normalizer::date($row['dates'][0], $order['dayFirst']);
-            [$value, $uncertain] = $this->signedAmount($row);
+    /**
+     * The rows of a statement with the date only on the first movement of a day. The lines below a
+     * movement, up to its reference, say who was paid and what for, so they join its description.
+     *
+     * @param  array<int, string>  $rawLines
+     * @return list<Row>
+     */
+    private function rowsByDay(array $rawLines, ?string $currency): array
+    {
+        $rows = [];
+        $markers = null;
+        $day = null;
+        $isInDetails = false;
 
-            if ($posted === null || $value === null) {
+        foreach ($rawLines as $rawLine) {
+            $line = rtrim($rawLine);
+            $markers = $this->headerMarkers($line) ?? $markers;
+
+            if ($line === '' || preg_match(self::DAY_TOTAL, $line) === 1) {
+                // After the total of a day come only balances, until the next date.
+                $day = $line === '' ? $day : null;
+                $isInDetails = false;
+
                 continue;
             }
 
-            $lines[] = new ParsedLine($posted, mb_substr($row['description'], 0, 500), $value, $row['currency'], $row['line'], 'pdf', $uncertain);
+            if (preg_match('/^\s*('.Normalizer::DATE_PATTERN.')\s/iu', $line, $found) === 1) {
+                $day = $found[1];
+            } elseif ($day !== null && preg_match('/^\s{'.(strlen($day) + 1).'}/', $line) === 1) {
+                $line = $day.substr($line, strlen($day));
+            }
+
+            $row = $day === null ? null : $this->row($line, $markers);
+
+            if ($row !== null && ! $this->signedAmount($row)[1]) {
+                $rows[] = [...$row, 'currency' => $row['currency'] ?? $currency];
+                $isInDetails = true;
+            } elseif ($isInDetails && ! str_starts_with(trim($rawLine), 'REF:')) {
+                $rows[array_key_last($rows)]['description'] .= ' '.trim($rawLine);
+            } else {
+                $isInDetails = false;
+            }
         }
 
-        return $lines === [] ? null : new ParseResult($lines, 'pdf', dateOrderAssumed: $order['assumed']);
+        // The account number and the bank codes after it say nothing to a reader.
+        return array_map(fn (array $row): array => [
+            ...$row,
+            'description' => rtrim((string) preg_replace('/[;\s]+[A-Z]{2}\d{2}[A-Z]{4}[A-Z\d]{10,}\b.*$/u', '', $row['description']), '; '),
+        ], $rows);
+    }
+
+    /**
+     * The rows that moved the balance: a table without a balance column lists the reverted ones.
+     *
+     * @param  list<Row>  $rows
+     * @return list<Row>
+     */
+    private function withoutReverted(array $rows): array
+    {
+        return array_values(array_filter($rows, fn (array $row): bool => $row['markers'] === null || in_array('balance', array_column($row['markers'], 'kind'), true)));
+    }
+
+    /**
+     * The currency printed next to "Valuta", for a statement that has none on its lines.
+     */
+    private function accountCurrency(string $text): ?string
+    {
+        return preg_match('/\bValuta\b.{0,400}?(?<![\p{L}\d])('.Normalizer::CURRENCY_PATTERN.')(?![\p{L}\d])/su', $text, $found) === 1
+            ? Normalizer::currency($found[1])
+            : null;
     }
 
     /**
      * The debit, credit and balance column headers of a header line, or null when the
-     * line is not a header with both a debit and a credit column.
+     * line is not a header with both a debit and a credit column. A header has no numbers:
+     * "Totale entrate 2.500,00  Totale uscite 645,30" is a summary.
      *
      * @return list<Marker>|null
      */
     private function headerMarkers(string $line): ?array
     {
-        $date = Normalizer::DATE_PATTERN;
-
-        if (preg_match("/^\\s*(?:{$date})/iu", $line) === 1) {
+        if (preg_match('/\d/', $line) === 1) {
             return null;
         }
 
@@ -125,8 +236,15 @@ class PdfLineParser
         $restOffset = $matches[3][1];
         $amounts = [];
 
-        while (count($amounts) < 2 && preg_match("/^(.*?)\\s+({$amount})(?:\\s?(EUR|RON|LEI|USD|GBP|CHF|€|\\$|£))?\$/iu", $rest, $found, PREG_OFFSET_CAPTURE) === 1) {
-            array_unshift($amounts, ['token' => $found[2][0], 'offset' => $restOffset + $found[2][1], 'currency' => $this->currencyOf($found[2][0], $found[3][0] ?? '')]);
+        while (count($amounts) < 3 && preg_match("/^(.*?)\\s+({$amount})(?:\\s?(".Normalizer::CURRENCY_PATTERN.'))?$/iu', $rest, $found, PREG_OFFSET_CAPTURE) === 1) {
+            $value = Normalizer::amount($found[2][0]);
+
+            // A third amount only counts next to a 0,00: otherwise it is part of the description.
+            if (count($amounts) === 2 && $value !== '0.00' && $amounts[0]['value'] !== '0.00') {
+                break;
+            }
+
+            array_unshift($amounts, ['token' => $found[2][0], 'value' => $value, 'offset' => $restOffset + $found[2][1], 'currency' => $this->currencyOf($found[2][0], $found[3][0] ?? '')]);
             $rest = $found[1][0];
         }
 
@@ -142,16 +260,22 @@ class PdfLineParser
             $amounts = [$amounts[0]['currency'] === $booked ? $amounts[0] : $amounts[1]];
         }
 
-        $start = mb_strlen(substr($line, 0, $amounts[0]['offset']));
+        // The last of several amounts is the balance, unless the header has no column for it. Of the
+        // others the first that is not 0,00 counts: some banks print that in the empty column.
+        $hasBalance = count($amounts) === 3 || $markers === null || in_array('balance', array_column($markers, 'kind'), true);
+        $movements = count($amounts) > 1 && $hasBalance ? array_slice($amounts, 0, -1) : $amounts;
+        $movement = array_find($movements, fn (array $printed) => $printed['value'] !== '0.00') ?? $movements[0];
+
+        $start = mb_strlen(substr($line, 0, $movement['offset']));
 
         return [
             'dates' => array_filter([$matches[1][0], $matches[2][0]], fn (string $value) => $value !== ''),
             'description' => $description,
-            'token' => $amounts[0]['token'],
-            'currency' => $amounts[0]['currency'],
+            'token' => $movement['token'],
+            'value' => $movement['value'],
+            'currency' => $movement['currency'],
             'start' => $start,
-            'end' => $start + mb_strlen($amounts[0]['token']),
-            'line' => trim((string) preg_replace('/\s+/u', ' ', $line)),
+            'end' => $start + mb_strlen($movement['token']),
             'markers' => $markers,
         ];
     }
@@ -171,7 +295,7 @@ class PdfLineParser
                 continue;
             }
 
-            preg_match_all('/('.Normalizer::AMOUNT_PATTERN.')(?:\s?(EUR|RON|LEI|USD|GBP|CHF|€|\$|£)(?!\p{L}))?/iu', $line, $found, PREG_SET_ORDER);
+            preg_match_all('/('.Normalizer::AMOUNT_PATTERN.')(?:\s?('.Normalizer::CURRENCY_PATTERN.')(?!\p{L}))?/iu', $line, $found, PREG_SET_ORDER);
 
             foreach (array_unique(array_filter(array_map(fn (array $match) => $this->currencyOf($match[1], $match[2] ?? ''), $found))) as $currency) {
                 $counts[$currency] = ($counts[$currency] ?? 0) + 1;
@@ -222,9 +346,9 @@ class PdfLineParser
      */
     private function signedAmount(array $row): array
     {
-        $value = Normalizer::amount($row['token']);
+        $value = $row['value'];
 
-        if ($value === null || (float) $value === 0.0 || $this->hasOwnSign(Normalizer::unifyMinus($row['token']))) {
+        if ($value === null || $value === '0.00' || $this->hasOwnSign(Normalizer::unifyMinus($row['token']))) {
             return [$value, false];
         }
 

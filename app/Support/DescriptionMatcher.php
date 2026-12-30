@@ -61,6 +61,9 @@ class DescriptionMatcher
         return min(0.99, max($wordScore, $contained, $characterPercent / 100));
     }
 
+    /**
+     * Whether two words are the same, or nearly so when both are long enough to tell.
+     */
     private static function wordsMatch(string $a, string $b): bool
     {
         if ($a === $b) {

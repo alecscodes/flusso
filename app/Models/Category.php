@@ -23,6 +23,9 @@ class Category extends Model
         'color',
     ];
 
+    /**
+     * Get the attributes that should be cast.
+     */
     protected function casts(): array
     {
         return [
@@ -30,25 +33,31 @@ class Category extends Model
         ];
     }
 
-    /** @return BelongsTo<User, $this> */
+    /**
+     * Get the user that owns the category.
+     *
+     * @return BelongsTo<User, $this>
+     */
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
     }
 
-    /** @return HasMany<Transaction, $this> */
+    /**
+     * Get the transactions in the category.
+     *
+     * @return HasMany<Transaction, $this>
+     */
     public function transactions(): HasMany
     {
         return $this->hasMany(Transaction::class);
     }
 
-    /** @return HasMany<RecurringPayment, $this> */
-    public function recurringPayments(): HasMany
-    {
-        return $this->hasMany(RecurringPayment::class);
-    }
-
-    /** @return HasMany<Payment, $this> */
+    /**
+     * Get the payments in the category.
+     *
+     * @return HasMany<Payment, $this>
+     */
     public function payments(): HasMany
     {
         return $this->hasMany(Payment::class);

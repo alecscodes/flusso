@@ -10,11 +10,17 @@ use Inertia\Response;
 
 class DashboardController extends Controller
 {
+    /**
+     * Create a new dashboard controller instance.
+     */
     public function __construct(
         private DashboardService $dashboardService,
         private InsightsService $insightsService,
     ) {}
 
+    /**
+     * Show the dashboard of the current financial period.
+     */
     public function index(Request $request): Response
     {
         $user = $request->user();

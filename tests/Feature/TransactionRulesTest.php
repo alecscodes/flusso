@@ -26,6 +26,8 @@ test('dates must be Y-m-d and amounts must fit the column', function (array $ove
     expect(Transaction::count())->toBe(0);
 })->with([
     'day first' => [['date' => '10/03/2026'], 'date'],
+    'before 1900' => [['date' => '0026-03-10'], 'date'],
+    'after 2100' => [['date' => '2101-01-01'], 'date'],
     'with a time' => [['date' => '2026-03-10 10:00:00'], 'date'],
     'too big' => [['amount' => 10000000000], 'amount'],
 ]);
@@ -209,4 +211,43 @@ test('amounts with more than two decimals are rejected', function () {
     FlussoServer::actingAs($user)->tool(Tools\CreateTransaction::class, ['type' => 'expense', 'account_id' => $account->id, 'amount' => 13.705])->assertHasErrors(['amount field must have 0-2 decimal places']);
 
     actingAs($user)->post(route('transactions.store'), ['type' => 'expense', 'account_id' => $account->id, 'amount' => 14, 'date' => $today])->assertSessionHasNoErrors();
+});
+
+test('a transfer to the same account is refused even when its id comes once as a number and once as text', function () {
+    $user = User::factory()->create();
+    $account = Account::factory()->create(['user_id' => $user->id, 'balance' => 1000]);
+
+    actingAs($user)->postJson(route('transactions.store'), [
+        'type' => 'transfer', 'account_id' => $account->id, 'to_account_id' => (string) $account->id, 'amount' => 100, 'date' => '2026-03-10',
+    ])->assertJsonValidationErrors(['to_account_id' => 'Cannot transfer to the same account.']);
+
+    expect(Transaction::count())->toBe(0)
+        ->and($account->fresh()->balance)->toBe('1000.00');
+});
+
+test('the transaction filters reject what they cannot filter by', function (array $query, string $field) {
+    actingAs(User::factory()->create())->get(route('transactions.index', $query))->assertSessionHasErrors($field);
+})->with([
+    'an unknown type' => [['type' => 'bogus'], 'type'],
+    'a list of accounts' => [['account_id' => [57]], 'account_id'],
+    'a category that is no number' => [['category_id' => 'food'], 'category_id'],
+    'a list as search' => [['search' => ['x']], 'search'],
+]);
+
+test('transactions of one day are listed last booked first and a search takes % and _ as typed', function () {
+    $user = User::factory()->create();
+    $account = Account::factory()->create(['user_id' => $user->id]);
+    $book = fn (string $description, string $createdAt) => Transaction::factory()->create([
+        'user_id' => $user->id, 'account_id' => $account->id, 'category_id' => null, 'date' => '2026-03-10', 'description' => $description, 'created_at' => $createdAt,
+    ]);
+    $book('Sale 50% off', '2026-03-12 10:00:00');
+    $book('Sale 500 off', '2026-03-11 10:00:00');
+    $book('a_b\\c', '2026-03-10 10:00:00');
+    $listed = fn (?string $search) => collect(actingAs($user)->get(route('transactions.index', ['search' => $search]))->viewData('page')['props']['transactions']['data'])->pluck('description')->all();
+
+    expect($listed(null))->toBe(['a_b\\c', 'Sale 500 off', 'Sale 50% off'])
+        ->and($listed('50%'))->toBe(['Sale 50% off'])
+        ->and($listed('_'))->toBe(['a_b\\c'])
+        ->and($listed('b\\c'))->toBe(['a_b\\c'])
+        ->and($listed('0'))->toBe(['Sale 500 off', 'Sale 50% off']);
 });

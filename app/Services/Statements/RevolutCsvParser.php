@@ -9,15 +9,18 @@ namespace App\Services\Statements;
  */
 class RevolutCsvParser
 {
+    /**
+     * The completed rows of the export, or null when the file is not one.
+     */
     public function parse(string $content): ?ParseResult
     {
-        $rows = CsvReader::rows($content, null, CsvReader::MAX_ROWS, $truncated);
+        $rows = CsvReader::rows($content, $truncated);
 
         foreach (array_slice($rows, 0, 5, true) as $index => $row) {
             $columns = $this->columns($row);
 
             if ($columns !== null) {
-                return new ParseResult($this->lines(array_slice($rows, $index + 1), $columns), 'revolut', 'Revolut', $truncated);
+                return $this->read(array_slice($rows, $index + 1), $columns, $truncated);
             }
         }
 
@@ -25,6 +28,8 @@ class RevolutCsvParser
     }
 
     /**
+     * The index of every column by its header, or null when a Revolut one is missing.
+     *
      * @param  list<string>  $headers
      * @return array<string, int>|null
      */
@@ -46,13 +51,18 @@ class RevolutCsvParser
     }
 
     /**
+     * The lines of the rows under the header. Revolut writes ISO dates, but a spreadsheet
+     * that saved the file again may have changed them, so their order is worked out too.
+     *
      * @param  list<list<string>>  $rows
      * @param  array<string, int>  $columns
-     * @return list<ParsedLine>
      */
-    private function lines(array $rows, array $columns): array
+    private function read(array $rows, array $columns, bool $truncated): ParseResult
     {
+        $date = fn (array $row): string => ($row[$columns['completed date']] ?? '') !== '' ? $row[$columns['completed date']] : ($row[$columns['started date']] ?? '');
+        $order = Normalizer::dateOrder(array_map($date, $rows));
         $lines = [];
+        $skipped = 0;
 
         foreach ($rows as $row) {
             $cell = fn (string $name): string => isset($columns[$name]) ? ($row[$columns[$name]] ?? '') : '';
@@ -63,27 +73,28 @@ class RevolutCsvParser
                 continue;
             }
 
-            $date = Normalizer::date($cell('completed date') !== '' ? $cell('completed date') : $cell('started date'));
-            $amount = Normalizer::amount($cell('amount'));
+            $postedOn = Normalizer::date($date($row), $order['dayFirst']);
+            $amount = Normalizer::amount($cell('amount'), dotDecimal: true);
 
-            if ($date === null || $amount === null) {
+            if ($postedOn === null || $amount === null) {
+                $skipped += $postedOn !== null || $amount !== null ? 1 : 0;
+
                 continue;
             }
 
             $currency = strtoupper($cell('currency'));
             $currency = preg_match('/^[A-Z]{3}$/', $currency) === 1 ? $currency : null;
             $description = $cell('description');
-            $raw = implode(' | ', $row);
 
-            $lines[] = new ParsedLine($date, $description, $amount, $currency, $raw, 'revolut');
+            $lines[] = new ParsedLine($postedOn, $description, $amount, $currency, 'revolut');
 
-            $fee = Normalizer::amount($cell('fee'));
+            $fee = Normalizer::amount($cell('fee'), dotDecimal: true);
 
-            if ($fee !== null && (float) $fee != 0.0) {
-                $lines[] = new ParsedLine($date, 'Fee: '.$description, '-'.ltrim($fee, '-'), $currency, $raw, 'revolut');
+            if ($fee !== null && $fee !== '0.00') {
+                $lines[] = new ParsedLine($postedOn, 'Fee: '.$description, '-'.ltrim($fee, '-'), $currency, 'revolut');
             }
         }
 
-        return $lines;
+        return new ParseResult($lines, 'revolut', 'Revolut', $truncated, $order['assumed'], skippedRows: $skipped);
     }
 }

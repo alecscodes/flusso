@@ -9,18 +9,18 @@ import {
 import { useCurrency, useDate } from '@/composables';
 import { index as insightsIndex } from '@/routes/insights';
 import type { InsightsCard } from '@/types';
-import { Link, usePage } from '@inertiajs/vue3';
+import { Link } from '@inertiajs/vue3';
 import { Sparkles } from '@lucide/vue';
-import { computed } from 'vue';
 
-const page = usePage();
+interface Props {
+    /** A deferred prop of the dashboard: undefined until it has loaded. */
+    insights?: InsightsCard;
+}
+
+defineProps<Props>();
+
 const { formatCurrency } = useCurrency();
 const { formatDate } = useDate();
-
-/** A deferred prop of the dashboard: undefined until it has loaded. */
-const insights = computed(
-    () => page.props.insights as InsightsCard | undefined,
-);
 </script>
 
 <template>
@@ -30,15 +30,20 @@ const insights = computed(
                 <Sparkles class="h-5 w-5 text-primary" />
                 Period insights
             </CardTitle>
-            <Link :href="insightsIndex().url">
-                <Button variant="ghost" size="sm">Details</Button>
-            </Link>
+            <Button
+                :as="Link"
+                :href="insightsIndex.url()"
+                variant="ghost"
+                size="sm"
+            >
+                Details
+            </Button>
         </CardHeader>
         <CardContent>
             <div v-if="insights" class="space-y-2">
                 <p class="text-sm text-foreground">{{ insights.sentence }}</p>
                 <p class="text-xs text-muted-foreground">
-                    {{ formatDate(insights.period.start) }} -
+                    {{ formatDate(insights.period.start) }} to
                     {{ formatDate(insights.period.end) }} · Net
                     {{
                         formatCurrency(insights.summary.net, insights.currency)

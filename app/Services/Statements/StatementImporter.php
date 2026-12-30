@@ -11,6 +11,7 @@ use App\Models\StatementLine;
 use App\Models\User;
 use App\Services\CategorySuggestionService;
 use App\Services\TransactionService;
+use App\Support\Money;
 use Closure;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -34,6 +35,9 @@ class StatementImporter
     /** The most lines one request turns into transactions or links, so a big statement cannot time out and roll everything back. */
     public const MAX_LINES_PER_IMPORT = 500;
 
+    /**
+     * Create a new statement importer instance.
+     */
     public function __construct(
         private readonly StatementMatcher $matcher,
         private readonly TransactionService $transactionService,
@@ -41,6 +45,8 @@ class StatementImporter
     ) {}
 
     /**
+     * Import the chosen lines into the account, up to the cap per request.
+     *
      * @param  array<int, array{description?: string|null, category_id?: int|null, force?: bool}>  $choices  per line id: the description and category the owner chose, and `force` to import a line that may already be in the app
      * @param  bool  $allUnmatched  also import the unmatched lines of the statement that have no choice (the category then comes from the owner's history), up to the cap per request
      * @return ImportResult
@@ -61,8 +67,7 @@ class StatementImporter
                 ->lockForUpdate()
                 ->get();
 
-            $matches = $this->matcher->matchesFor($statement, $account->id);
-            $lookAlikes = $this->matcher->candidates($statement, $allUnmatched ? null : $lines->pluck('id')->map(fn ($id) => (int) $id)->values()->all(), $account->id);
+            ['matches' => $matches, 'candidates' => $lookAlikes] = $this->matcher->lookUp($statement, $account->id);
 
             $categoryTypes = $user->categories()->get(['id', 'type'])
                 ->mapWithKeys(fn (Category $category) => [$category->id => $category->type->value])
@@ -80,20 +85,21 @@ class StatementImporter
                     break;
                 }
 
-                $notOpen = 'Only lines that are not in Flusso can be imported.';
-
                 if ($line->match_status !== StatementLineStatus::Unmatched) {
-                    $result['refused'][] = ['line_id' => $line->id, 'reason' => $notOpen];
+                    $result['refused'][] = ['line_id' => $line->id, 'reason' => 'Only lines that are not in Flusso can be imported.'];
+
+                    continue;
+                }
+
+                if ($line->sign_uncertain) {
+                    $result['refused'][] = ['line_id' => $line->id, 'reason' => 'The sign of this line is uncertain (money in or out): flip it, or confirm it is right, before importing.'];
 
                     continue;
                 }
 
                 if (isset($matches[$line->id]) && ! ($choices[$line->id]['force'] ?? false)) {
-                    if ($this->claim($line, StatementLineStatus::Matched, $matches[$line->id])) {
-                        $result['already_in_app']++;
-                    } else {
-                        $result['refused'][] = ['line_id' => $line->id, 'reason' => $notOpen];
-                    }
+                    $line->update(['match_status' => StatementLineStatus::Matched, 'matched_transaction_id' => $matches[$line->id]]);
+                    $result['already_in_app']++;
 
                     continue;
                 }
@@ -101,7 +107,7 @@ class StatementImporter
                 $type = $this->typeFor($line);
                 $choice = $choices[$line->id] ?? [];
 
-                // Several transactions of the app fit this line: creating another could duplicate one of them.
+                // Transactions of the app fit this line or nearly do: creating another could duplicate one of them.
                 $lookAlike = count($lookAlikes[$line->id] ?? []);
 
                 if ($lookAlike > 0 && ! ($choice['force'] ?? false)) {
@@ -130,14 +136,6 @@ class StatementImporter
                     continue;
                 }
 
-                // Claim the line first (a conditional update that only one request can win), so a
-                // concurrent import of the same line can never create a second transaction.
-                if (! $this->claim($line, StatementLineStatus::Imported, null)) {
-                    $result['refused'][] = ['line_id' => $line->id, 'reason' => $notOpen];
-
-                    continue;
-                }
-
                 $transaction = $this->transactionService->createTransaction($user, [
                     'account_id' => $account->id,
                     'type' => $type,
@@ -147,7 +145,7 @@ class StatementImporter
                     'category_id' => $categoryId,
                 ]);
 
-                StatementLine::query()->whereKey($line->id)->update(['matched_transaction_id' => $transaction->id]);
+                $line->update(['match_status' => StatementLineStatus::Imported, 'matched_transaction_id' => $transaction->id]);
                 $result['imported']++;
             }
 
@@ -178,6 +176,8 @@ class StatementImporter
     }
 
     /**
+     * A lookup of the category the owner's history points to for a line, which remembers its answers.
+     *
      * @return Closure(StatementLine): (int|null)
      */
     private function categorySuggester(User $user): Closure
@@ -205,27 +205,12 @@ class StatementImporter
     }
 
     /**
-     * Take an unmatched line out of the pool: only the request whose update changes the row gets it.
-     */
-    private function claim(StatementLine $line, StatementLineStatus $to, ?int $transactionId): bool
-    {
-        return StatementLine::query()
-            ->whereKey($line->id)
-            ->where('match_status', StatementLineStatus::Unmatched->value)
-            ->update(['match_status' => $to->value, 'matched_transaction_id' => $transactionId]) === 1;
-    }
-
-    /**
      * Why the line cannot be imported into the account, or null when it can.
      *
      * @param  array<int, string>  $categoryTypes  the owner's categories: type by id
      */
     private function refusal(StatementLine $line, Account $account, TransactionType $type, ?int $categoryId, array $categoryTypes): ?string
     {
-        if ($line->sign_uncertain) {
-            return 'The sign of this line is uncertain (money in or out): flip it, or confirm it is right, before importing.';
-        }
-
         if ($line->currency !== null && strtoupper($line->currency) !== strtoupper($account->currency)) {
             return "The line is in {$line->currency} but the account is in {$account->currency}; nothing is converted.";
         }
@@ -246,12 +231,10 @@ class StatementImporter
      */
     private function typeFor(StatementLine $line): ?TransactionType
     {
-        $amount = (string) $line->amount;
-
-        if ((float) $amount === 0.0) {
-            return null;
-        }
-
-        return str_starts_with($amount, '-') ? TransactionType::Expense : TransactionType::Income;
+        return match (Money::cents($line->amount) <=> 0) {
+            -1 => TransactionType::Expense,
+            1 => TransactionType::Income,
+            default => null,
+        };
     }
 }

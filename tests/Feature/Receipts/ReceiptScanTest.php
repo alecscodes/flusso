@@ -1,11 +1,9 @@
 <?php
 
 use App\Ai\Agents\ReceiptReader;
-use App\Enums\AiFeature;
 use App\Models\Account;
 use App\Models\Category;
 use App\Models\User;
-use App\Services\Ai\AiSettings;
 use App\Services\Receipts\ReceiptAmounts;
 use App\Services\Receipts\ReceiptOcr;
 use Illuminate\Http\UploadedFile;
@@ -16,21 +14,6 @@ use Laravel\Ai\Prompts\AgentPrompt;
 
 use function Pest\Laravel\actingAs;
 use function Pest\Laravel\post;
-
-/**
- * @param  array<string, mixed>  $overrides
- */
-function receiptsEnableAi(array $overrides = []): void
-{
-    app(AiSettings::class)->save(array_merge([
-        'enabled' => true,
-        'driver' => 'ollama',
-        'url' => 'http://ollama.test:11434',
-        'model' => 'qwen3:4b',
-        'vision' => false,
-        'features' => collect(AiFeature::cases())->mapWithKeys(fn (AiFeature $feature) => [$feature->value => true])->all(),
-    ], $overrides));
-}
 
 function receiptsImage(string $name = 'receipt.png'): UploadedFile
 {
@@ -59,7 +42,7 @@ function receiptsScan(User $user, array $data = []): TestResponse
 
 beforeEach(function () {
     Storage::fake('local');
-    receiptsEnableAi();
+    enableAi();
     receiptsOcrReturns("LIDL\nUOVA 3,10\nTOTALE 13,70");
 });
 
@@ -74,23 +57,24 @@ test('a total scan proposes one expense and saves nothing', function () {
         ->assertJsonPath('merchant', 'Lidl')
         ->assertJsonPath('date', now()->subDay()->toDateString())
         ->assertJsonPath('total', 13.7)
-        ->assertJsonPath('transactions.0.amount', 13.7)
-        ->assertJsonPath('transactions.0.category_id', $groceries->id)
-        ->assertJsonPath('transactions.0.description', 'Lidl')
-        ->assertJsonStructure(['token']);
+        ->assertJsonPath('category_id', $groceries->id)
+        ->assertJsonPath('lines', [])
+        ->assertJsonPath('skipped_lines', 0)
+        ->assertJsonStructure(['token'])
+        ->assertJsonCount(8);
 
     expect($user->transactions()->count())->toBe(0);
 });
 
-test('amounts can be rounded up to the next whole unit', function () {
+test('the total is proposed as printed, with nothing where the receipt does not say', function () {
     $user = User::factory()->create();
-    ReceiptReader::fake([['merchant' => 'Lidl', 'date' => '', 'total' => 13.70, 'category_id' => 0]]);
+    ReceiptReader::fake([['merchant' => '', 'date' => '', 'total' => 13.70, 'category_id' => 0]]);
 
-    receiptsScan($user, ['amounts' => 'round_up'])
+    receiptsScan($user)
         ->assertOk()
         ->assertJsonPath('total', 13.7)
-        ->assertJsonPath('transactions.0.amount', 14)
-        ->assertJsonPath('transactions.0.category_id', null)
+        ->assertJsonPath('merchant', null)
+        ->assertJsonPath('category_id', null)
         ->assertJsonPath('date', null);
 });
 
@@ -123,19 +107,19 @@ test('a category the model makes up, or that is not an expense category of the o
     ];
     ReceiptReader::fake([['merchant' => 'Shop', 'date' => '', 'total' => 5, 'category_id' => $ids[$case]]]);
 
-    receiptsScan($user)->assertOk()->assertJsonPath('transactions.0.category_id', null);
+    receiptsScan($user)->assertOk()->assertJsonPath('category_id', null);
 })->with(['foreign', 'income', 'unknown']);
 
 test('a model with vision gets the image and no OCR runs', function () {
-    receiptsEnableAi(['vision' => true]);
+    enableAi(overrides: ['vision' => true]);
     test()->mock(ReceiptOcr::class, fn ($mock) => $mock->shouldReceive('read')->never());
     $user = User::factory()->create();
     ReceiptReader::fake([['merchant' => 'Shop', 'date' => '', 'total' => 5, 'category_id' => 0]]);
 
-    receiptsScan($user)->assertOk()->assertJsonPath('transactions.0.amount', 5);
+    receiptsScan($user)->assertOk()->assertJsonPath('total', 5);
 });
 
-test('a split scan groups the lines by category and reports the reconciliation difference', function () {
+test('a split scan proposes the readable lines with their categories and says how many it skipped', function () {
     $user = User::factory()->create();
     $groceries = Category::factory()->create(['user_id' => $user->id, 'type' => 'expense', 'name' => 'Groceries']);
     $auto = Category::factory()->create(['user_id' => $user->id, 'type' => 'expense', 'name' => 'Auto']);
@@ -154,46 +138,24 @@ test('a split scan groups the lines by category and reports the reconciliation d
 
     receiptsScan($user, ['mode' => 'split'])
         ->assertOk()
-        ->assertJsonCount(3, 'lines')
-        ->assertJsonPath('lines_sum', 30.1)
-        ->assertJsonPath('difference', 0.9)
-        ->assertJsonCount(2, 'transactions')
-        ->assertJsonPath('transactions.0.category_id', $groceries->id)
-        ->assertJsonPath('transactions.0.amount', 5.1)
-        ->assertJsonPath('transactions.1.category_id', $auto->id)
-        ->assertJsonPath('transactions.1.amount', 25);
+        ->assertJsonPath('mode', 'split')
+        ->assertJsonPath('merchant', 'Hypermarket')
+        ->assertJsonPath('total', 31)
+        ->assertJsonPath('category_id', null)
+        ->assertJsonPath('lines', [
+            ['description' => 'Eggs', 'amount' => 3.1, 'category_id' => $groceries->id],
+            ['description' => 'Wipers', 'amount' => 25, 'category_id' => $auto->id],
+            ['description' => 'Milk', 'amount' => 2, 'category_id' => $groceries->id],
+        ])
+        ->assertJsonPath('skipped_lines', 2);
 });
 
-test('a split scan rounds each group up when asked to', function () {
-    $user = User::factory()->create();
-    $groceries = Category::factory()->create(['user_id' => $user->id, 'type' => 'expense']);
-    ReceiptReader::fake([['merchant' => '', 'date' => '', 'total' => 5.10, 'lines' => [
-        ['description' => 'Eggs', 'amount' => 3.10, 'category_id' => $groceries->id],
-        ['description' => 'Milk', 'amount' => 2.00, 'category_id' => $groceries->id],
-    ]]]);
-
-    receiptsScan($user, ['mode' => 'split', 'amounts' => 'round_up'])
-        ->assertOk()
-        ->assertJsonPath('difference', null)
-        ->assertJsonPath('transactions.0.amount', 6)
-        ->assertJsonPath('lines.0.amount', 3.1);
-});
-
-test('a gap of five cents or less between the lines and the total is not a difference', function () {
-    $user = User::factory()->create();
-    ReceiptReader::fake([['merchant' => '', 'date' => '', 'total' => 5.14, 'lines' => [
-        ['description' => 'Eggs', 'amount' => 5.10, 'category_id' => 0],
-    ]]]);
-
-    receiptsScan($user, ['mode' => 'split'])->assertOk()->assertJsonPath('difference', null);
-});
-
-test('the number of lines is capped', function () {
+test('the number of lines is capped and the rest is counted as skipped', function () {
     $user = User::factory()->create();
     $lines = array_fill(0, 100, ['description' => 'Item', 'amount' => 1, 'category_id' => 0]);
     ReceiptReader::fake([['merchant' => '', 'date' => '', 'total' => 0, 'lines' => $lines]]);
 
-    receiptsScan($user, ['mode' => 'split'])->assertOk()->assertJsonCount(60, 'lines');
+    receiptsScan($user, ['mode' => 'split'])->assertOk()->assertJsonCount(60, 'lines')->assertJsonPath('skipped_lines', 40);
 });
 
 test('a total mode scan without a readable total is an error', function () {
@@ -219,6 +181,17 @@ test('an invalid date from the model is ignored', function (string $date) {
     receiptsScan($user)->assertOk()->assertJsonPath('date', null);
 })->with(['2026-02-31', 'yesterday', '1999-01-01', '2999-01-01', '13/02/2026']);
 
+test('a receipt can be from today but not from tomorrow', function (string $date, ?string $expected) {
+    $this->travelTo('2026-04-15 12:00:00');
+    $user = User::factory()->create();
+    ReceiptReader::fake([['merchant' => '', 'date' => $date, 'total' => 5, 'category_id' => 0]]);
+
+    receiptsScan($user)->assertOk()->assertJsonPath('date', $expected);
+})->with([
+    'today' => ['2026-04-15', '2026-04-15'],
+    'tomorrow' => ['2026-04-16', null],
+]);
+
 test('unreadable OCR text is a clear error and the upload is not kept', function () {
     receiptsOcrReturns(null);
     $user = User::factory()->create();
@@ -240,7 +213,7 @@ test('a failing model is a clear error and the form keeps working', function () 
 });
 
 test('scanning is forbidden while AI or the receipts feature is off', function (array $settings) {
-    receiptsEnableAi($settings);
+    enableAi(overrides: $settings);
     $user = User::factory()->create();
     ReceiptReader::fake();
 
@@ -277,6 +250,21 @@ test('only JPEG, PNG and WebP content is accepted, whatever the file name says',
     'pdf' => ['receipt.pdf', "%PDF-1.4\n%%EOF"],
 ]);
 
+test('an image that declares huge dimensions is rejected before anything decodes it', function () {
+    $user = User::factory()->create();
+    ReceiptReader::fake();
+    // Only the header counts: a PNG signature and an IHDR chunk of 12001 by 10 pixels.
+    $header = 'IHDR'.pack('NN', 12001, 10)."\x08\x02\x00\x00\x00";
+    $image = UploadedFile::fake()->createWithContent('receipt.png', "\x89PNG\r\n\x1a\n".pack('N', 13).$header.pack('N', crc32($header)));
+
+    receiptsScan($user, ['image' => $image])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['image' => 'The image must not exceed 12000 by 12000 pixels.']);
+
+    ReceiptReader::assertNeverPrompted();
+    expect(Storage::disk('local')->allFiles())->toBeEmpty();
+});
+
 test('the scan mode is required and must be known', function (?string $mode) {
     $user = User::factory()->create();
 
@@ -304,6 +292,10 @@ test('amounts from the model are read defensively', function (mixed $input, ?flo
     [13.7, 13.7],
     [14, 14.0],
     ['-5,00', null],
+    ['EUR -5,00', null],
+    ['5,00-', null],
+    ['€-3', null],
+    ['(5,00)', null],
     [-5, null],
     [0, null],
     ['0', null],

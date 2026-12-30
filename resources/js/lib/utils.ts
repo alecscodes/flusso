@@ -1,3 +1,4 @@
+import { useCurrency } from '@/composables/useCurrency';
 import { type ClassValue, clsx } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 
@@ -45,15 +46,14 @@ export function getInitials(name: string): string {
         .slice(0, 2);
 }
 
-export function debounce<T extends (...args: unknown[]) => unknown>(
-    fn: T,
-    delay: number,
-): (...args: Parameters<T>) => void {
-    let timeoutId: ReturnType<typeof setTimeout>;
-    return (...args: Parameters<T>) => {
-        clearTimeout(timeoutId);
-        timeoutId = setTimeout(() => fn(...args), delay);
-    };
+/** The amount in its currency, or the bare number while the currency is not known. */
+export function formatAmount(
+    amount: number | string,
+    currency: string | null | undefined,
+): string {
+    return currency
+        ? useCurrency().formatCurrency(amount, currency)
+        : Number(amount).toFixed(2);
 }
 
 const singleIntervalLabels: Record<string, string> = {

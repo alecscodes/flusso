@@ -22,13 +22,13 @@ use function Pest\Laravel\post;
 beforeEach(fn () => $this->travelTo('2026-06-15 12:00:00'));
 
 /**
- * Pays an occurrence; the service reads the owner, which lazy loading would otherwise refuse.
+ * Pays an occurrence; the service reads the owner and the account, which lazy loading would otherwise refuse.
  *
  * @param  array<string, mixed>  $data
  */
 function subscriptionsPay(Payment $payment, array $data = []): void
 {
-    app(PaymentService::class)->markAsPaid($payment->loadMissing('user'), $data);
+    app(PaymentService::class)->markAsPaid($payment->loadMissing(['user', 'account']), $data);
 }
 
 /**
@@ -72,7 +72,7 @@ function subscriptionsCharge(User $user, Account $account, ?Category $category, 
  */
 function subscriptionsFor(User $user): array
 {
-    return app(RecurringSuggestionService::class)->suggestionsFor($user)->all();
+    return app(RecurringSuggestionService::class)->suggestionsFor($user);
 }
 
 test('a monthly charge is suggested with its latest amount, category and next expected date', function () {
@@ -115,6 +115,26 @@ test('a yearly charge is suggested', function () {
 
     expect($suggestions)->toHaveCount(1)
         ->and($suggestions[0])->toMatchArray(['interval_type' => 'years', 'next_expected' => '2027-06-10']);
+});
+
+test('a yearly charge stays suggested until a month past its renewal', function (string $today, int $suggestions) {
+    [$user, $account, $category] = subscriptionsSetup();
+    subscriptionsCharge($user, $account, $category, 'Github', 40, ['2024-07-01', '2025-07-01']);
+    $this->travelTo("{$today} 12:00:00");
+
+    expect(subscriptionsFor($user))->toHaveCount($suggestions);
+})->with([
+    'half a year later' => ['2026-01-15', 1],
+    'last day of the grace' => ['2026-07-31', 1],
+    'a day after it' => ['2026-08-01', 0],
+]);
+
+test('a break over a year ago does not hide a charge that is monthly since', function () {
+    [$user, $account, $category] = subscriptionsSetup();
+    subscriptionsCharge($user, $account, $category, 'Netflix', 12.99, ['2024-12-10', '2025-03-10', '2026-04-10', '2026-05-10', '2026-06-10']);
+
+    expect(subscriptionsFor($user))->toHaveCount(1)
+        ->and(subscriptionsFor($user)[0])->toMatchArray(['interval_type' => 'months', 'occurrences' => 3]);
 });
 
 test('a weekly charge needs three occurrences', function () {
@@ -190,7 +210,7 @@ test('a service that stopped charging is no longer suggested', function () {
     expect(subscriptionsFor($user))->toBeEmpty();
 });
 
-test('charges older than 13 months are not looked at', function () {
+test('monthly charges that ended over 13 months ago are not suggested', function () {
     [$user, $account, $category] = subscriptionsSetup();
     subscriptionsCharge($user, $account, $category, 'Ancient', 10, ['2025-04-01', '2025-05-01']);
 
@@ -397,7 +417,7 @@ test('the planned payments page lists what is hidden, so it can be shown again',
 
     actingAs($user)->delete(route('planned-payments.suggestions.restore', ['key' => 'cursor']))->assertRedirect();
 
-    expect(app(RecurringSuggestionService::class)->dismissedFor($user)->pluck('key')->all())->toBe(['netflix']);
+    expect(array_column(app(RecurringSuggestionService::class)->dismissedFor($user), 'key'))->toBe(['netflix']);
 });
 
 test('dismissals are validated', function (array $input, string $invalidField) {

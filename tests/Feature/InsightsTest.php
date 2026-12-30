@@ -1,21 +1,16 @@
 <?php
 
 use App\Ai\Agents\InsightsNarrator;
-use App\Enums\AiFeature;
 use App\Enums\TransactionType;
 use App\Models\Account;
 use App\Models\Category;
-use App\Models\Counterparty;
 use App\Models\Payment;
 use App\Models\RecurringPayment;
 use App\Models\Transaction;
 use App\Models\User;
-use App\Services\Ai\AiSettings;
 use App\Services\DashboardService;
 use App\Services\InsightsNarrationService;
 use App\Services\InsightsService;
-use App\Services\SettlementService;
-use App\Services\TransactionService;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -59,18 +54,6 @@ function insightsBook(User $user, Account $account, string $type, float $amount,
         'currency' => $account->currency,
         'date' => $date,
         ...$extra,
-    ]);
-}
-
-function insightsEnableAi(bool $insights = true): void
-{
-    app(AiSettings::class)->save([
-        'enabled' => true,
-        'driver' => 'ollama',
-        'url' => 'http://ollama.test:11434',
-        'model' => 'qwen3:4b',
-        'vision' => false,
-        'features' => [...collect(AiFeature::cases())->mapWithKeys(fn (AiFeature $feature) => [$feature->value => true])->all(), 'insights' => $insights],
     ]);
 }
 
@@ -218,39 +201,6 @@ test('the five biggest expenses are listed biggest first', function () {
         ->and($insights['summary']['transaction_count'])->toBe(7);
 });
 
-test('the net-of-advances setting is honoured', function () {
-    [$user, $account] = insightsSetup();
-    $person = Counterparty::factory()->create(['user_id' => $user->id, 'name' => 'Mama']);
-    $food = insightsCategory($user, 'Food');
-    $book = fn (string $type, float $amount, bool $advance) => app(TransactionService::class)->createTransaction($user, [
-        'type' => $type,
-        'account_id' => $account->id,
-        'amount' => $amount,
-        'date' => '2026-11-02',
-        'category_id' => $type === 'expense' ? $food->id : null,
-        'counterparty_id' => $advance || $type === 'income' ? $person->id : null,
-        'is_advance' => $advance,
-    ]);
-
-    $advance = $book('expense', 100, true);
-    $book('expense', 40, false);
-    $income = $book('income', 60, false);
-    app(SettlementService::class)->allocate($user, $income, [['expense_id' => $advance->id, 'amount' => 60]]);
-
-    $user->update(['count_advances_until_settled' => false]);
-    $gross = app(InsightsService::class)->forPeriod($user);
-
-    expect($gross['summary']['expenses'])->toEqual(140)
-        ->and($gross['people'])->toBe([['name' => 'Mama', 'currency' => 'EUR', 'balance' => 40.0]]);
-
-    $user->update(['count_advances_until_settled' => true]);
-    $net = app(InsightsService::class)->forPeriod($user->fresh());
-
-    expect($net['summary']['expenses'])->toEqual(80)
-        ->and($net['summary']['income'])->toEqual(0)
-        ->and($net['top_categories'][0]['total'])->toEqual(80);
-});
-
 test('an empty period gives zeros and empty lists', function () {
     $user = User::factory()->create();
 
@@ -263,7 +213,6 @@ test('an empty period gives zeros and empty lists', function () {
         ->and($insights['biggest_expenses'])->toBe([])
         ->and($insights['payments']['overdue'])->toBe([])
         ->and($insights['payments']['upcoming'])->toBe([])
-        ->and($insights['people'])->toBe([])
         ->and($insights['liquidity'])->toBeNull()
         ->and($insights['is_estimate'])->toBeFalse()
         ->and($insights['sentence'])->toBe('No expenses were recorded in this period.');
@@ -325,7 +274,7 @@ test('the dashboard card equals the matching fields of the full insights with fa
         $full = $service->forPeriod($user);
     });
 
-    expect($card)->toEqual(Arr::only($full, ['period', 'currency', 'is_estimate', 'summary', 'expense_change', 'sentence']))
+    expect($card)->toEqual(Arr::only($full, ['period', 'currency', 'is_estimate', 'summary', 'sentence']))
         ->and($card['sentence'])->toContain('mostly on Rent')
         ->and($cardQueries)->toBeLessThanOrEqual(15)
         ->and($cardQueries * 2)->toBeLessThanOrEqual($fullQueries);
@@ -338,15 +287,12 @@ test('another user\'s data never appears', function () {
     $theirs = insightsCategory($other, 'Theirs');
     insightsBook($user, $account, 'expense', 10, '2026-11-02', $mine);
     $foreign = insightsBook($other, $otherAccount, 'expense', 999, '2026-11-02', $theirs);
-    $person = Counterparty::factory()->create(['user_id' => $other->id, 'name' => 'Stranger']);
-    $foreign->update(['counterparty_id' => $person->id, 'is_advance' => true]);
 
     $insights = app(InsightsService::class)->forPeriod($user);
 
     expect($insights['summary']['expenses'])->toEqual(10)
         ->and(array_column($insights['top_categories'], 'name'))->toBe(['Mine'])
-        ->and(array_column($insights['biggest_expenses'], 'id'))->not->toContain($foreign->id)
-        ->and($insights['people'])->toBe([]);
+        ->and(array_column($insights['biggest_expenses'], 'id'))->not->toContain($foreign->id);
 });
 
 test('the insights page needs a login, shows the period and moves between periods', function () {
@@ -374,14 +320,13 @@ test('the dashboard still renders with the insights card', function () {
 });
 
 test('the narrator only receives figures and category names', function () {
-    insightsEnableAi();
+    enableAi();
     [$user, $account] = insightsSetup();
     $account->update(['name' => 'Hidden savings']);
     $account->forceFill(['balance' => 98765.43])->save();
     $groceries = insightsCategory($user, 'Groceries');
-    $person = Counterparty::factory()->create(['user_id' => $user->id, 'name' => 'Mama Rosa']);
     insightsBook($user, $account, 'expense', 123.45, '2026-11-02', $groceries, [
-        'description' => 'Secret dentist visit', 'counterparty_id' => $person->id, 'is_advance' => true,
+        'description' => 'Secret dentist visit',
     ]);
 
     InsightsNarrator::fake([['summary' => 'You spent 123.45 EUR, mostly on Groceries.']]);
@@ -395,13 +340,12 @@ test('the narrator only receives figures and category names', function () {
         && $prompt->contains('123.45')
         && $prompt->contains('Romanian')
         && ! $prompt->contains('Secret dentist')
-        && ! $prompt->contains('Mama Rosa')
         && ! $prompt->contains('Hidden savings')
         && ! $prompt->contains('98765'));
 });
 
 test('the narrative is cached per input so a reload never calls the model again', function () {
-    insightsEnableAi();
+    enableAi();
     [$user, $account] = insightsSetup();
     $food = insightsCategory($user, 'Food');
     insightsBook($user, $account, 'expense', 50, '2026-11-02', $food);
@@ -428,7 +372,7 @@ test('the template sentence is used when AI is off', function () {
 
     expect(app(InsightsNarrationService::class)->narrate($user, $insights))->toBe(['text' => $insights['sentence'], 'source' => 'template']);
 
-    insightsEnableAi(false);
+    enableAi(['insights' => false]);
 
     expect(app(InsightsNarrationService::class)->narrate($user, $insights)['source'])->toBe('template');
 
@@ -436,7 +380,7 @@ test('the template sentence is used when AI is off', function () {
 });
 
 test('a failing model gives the template sentence and is tried again a few minutes later', function () {
-    insightsEnableAi();
+    enableAi();
     [$user, $account] = insightsSetup();
     insightsBook($user, $account, 'expense', 50, '2026-11-02', insightsCategory($user, 'Food'));
     Http::fake(['*' => Http::response('boom', 500)]);
@@ -455,7 +399,7 @@ test('a failing model gives the template sentence and is tried again a few minut
 });
 
 test('the model output is stripped of tags, capped and never empty', function () {
-    insightsEnableAi();
+    enableAi();
     [$user, $account] = insightsSetup();
     insightsBook($user, $account, 'expense', 50, '2026-11-02', insightsCategory($user, 'Food'));
     $insights = app(InsightsService::class)->forPeriod($user);
@@ -464,11 +408,11 @@ test('the model output is stripped of tags, capped and never empty', function ()
     InsightsNarrator::fake([['summary' => "   \n  "]]);
     expect($narration->narrate($user, $insights)['source'])->toBe('template');
 
-    $insights['summary']['expenses'] = 51.0;
+    $insights['spent'] = 51.0;
     InsightsNarrator::fake([['summary' => '<b>You spent</b> <i>a lot</i>']]);
     expect($narration->narrate($user, $insights)['text'])->toBe('You spent a lot');
 
-    $insights['summary']['expenses'] = 52.0;
+    $insights['spent'] = 52.0;
     InsightsNarrator::fake([['summary' => str_repeat('word ', 300)]]);
     expect(mb_strlen($narration->narrate($user, $insights)['text']))->toBeLessThanOrEqual(600);
 });
@@ -488,4 +432,41 @@ test('what is already booked for later in the period is not compared with the da
         ->and($insights['expense_change'])->toBe(['amount' => 0.0, 'percent' => 0.0])
         ->and($insights['top_categories'][0])->toMatchArray(['total' => 900.0, 'change_amount' => 0.0])
         ->and($insights['sentence'])->toBe('You spent 100.00 EUR so far, mostly on Rent.');
+});
+
+test('a bigger expense booked for later is not in what was spent so far', function () {
+    enableAi();
+    [$user, $account] = insightsSetup();
+    insightsBook($user, $account, 'expense', 100, '2026-10-02', insightsCategory($user, 'Old'));
+    $food = insightsCategory($user, 'Food');
+    insightsBook($user, $account, 'expense', 100, '2026-11-02', $food);
+    insightsBook($user, $account, 'expense', 50, '2026-11-28', $food);
+    insightsBook($user, $account, 'expense', 800, '2026-11-28', insightsCategory($user, 'Rent'));
+    InsightsNarrator::fake([['summary' => 'Fine.']]);
+
+    actingAs($user)->get(route('insights.index'))->assertInertia(fn ($page) => $page
+        ->where('insights.summary.expenses', 950)
+        ->where('insights.spent', 100)
+        ->where('insights.sentence', 'You spent 100.00 EUR so far, mostly on Food.')
+        ->loadDeferredProps(fn ($page) => $page->where('narrative.source', 'ai')));
+    actingAs($user)->get(route('dashboard'))->assertInertia(fn ($page) => $page
+        ->loadDeferredProps(fn ($page) => $page->where('insights.sentence', 'You spent 100.00 EUR so far, mostly on Food.')->etc()));
+
+    InsightsNarrator::assertPrompted(fn (AgentPrompt $prompt) => $prompt->contains('"expenses":100')
+        && $prompt->contains('Food')
+        && ! $prompt->contains('Rent')
+        && ! $prompt->contains('150')
+        && ! $prompt->contains('950'));
+});
+
+test('a category is named only when it is at least half of what was spent', function () {
+    [$user, $account] = insightsSetup();
+    insightsBook($user, $account, 'expense', 10, '2026-11-02', insightsCategory($user, 'Food'));
+    $uncategorised = insightsBook($user, $account, 'expense', 90, '2026-11-02');
+
+    actingAs($user)->get(route('insights.index'))->assertInertia(fn ($page) => $page->where('insights.sentence', 'You spent 100.00 EUR so far.'));
+
+    $uncategorised->update(['amount' => 10]);
+
+    actingAs($user)->get(route('insights.index'))->assertInertia(fn ($page) => $page->where('insights.sentence', 'You spent 20.00 EUR so far, mostly on Food.'));
 });

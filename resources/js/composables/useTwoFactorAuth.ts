@@ -41,25 +41,17 @@ export const useTwoFactorAuth = () => {
         }
     };
 
-    const clearSetupData = (): void => {
+    const clearTwoFactorAuthData = (): void => {
         manualSetupKey.value = null;
         qrCodeSvg.value = null;
-        clearErrors();
-    };
-
-    const clearErrors = (): void => {
+        recoveryCodesList.value = [];
         errors.value = [];
     };
 
-    const clearTwoFactorAuthData = (): void => {
-        clearSetupData();
-        clearErrors();
-        recoveryCodesList.value = [];
-    };
-
     const fetchRecoveryCodes = async (): Promise<void> => {
+        errors.value = [];
+
         try {
-            clearErrors();
             recoveryCodesList.value = (await http.submit(
                 recoveryCodes(),
             )) as string[];
@@ -70,13 +62,8 @@ export const useTwoFactorAuth = () => {
     };
 
     const fetchSetupData = async (): Promise<void> => {
-        try {
-            clearErrors();
-            await Promise.all([fetchQrCode(), fetchSetupKey()]);
-        } catch {
-            qrCodeSvg.value = null;
-            manualSetupKey.value = null;
-        }
+        errors.value = [];
+        await Promise.all([fetchQrCode(), fetchSetupKey()]);
     };
 
     return {
@@ -85,11 +72,7 @@ export const useTwoFactorAuth = () => {
         recoveryCodesList,
         errors,
         hasSetupData,
-        clearSetupData,
-        clearErrors,
         clearTwoFactorAuthData,
-        fetchQrCode,
-        fetchSetupKey,
         fetchSetupData,
         fetchRecoveryCodes,
     };

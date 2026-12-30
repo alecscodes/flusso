@@ -13,7 +13,8 @@ test('a planned payment that runs once is a rule with a single installment', fun
 
     actingAs($user)->from(route('payments.index'))
         ->post(route('planned-payments.store'), plannedPaymentInput($user, ['name' => 'Taxe', 'installments' => 1]))
-        ->assertRedirect(route('payments.index'));
+        ->assertRedirect(route('payments.index'))
+        ->assertInertiaFlash('toast.message', 'Planned payment created.');
 
     $rule = RecurringPayment::where('name', 'Taxe')->first();
 
@@ -49,7 +50,7 @@ test('editing a rule can clear its end', function () {
         'name' => 'Rent', 'account_id' => $rule->account_id, 'category_id' => $rule->category_id, 'amount' => 10,
         'interval_type' => 'months', 'interval_value' => 1, 'start_date' => $rule->start_date->toDateString(),
         'installments' => null, 'end_date' => null,
-    ])->assertRedirect();
+    ])->assertRedirect()->assertInertiaFlash('toast.message', 'Planned payment updated.');
 
     expect($rule->fresh()->installments)->toBeNull()
         ->and($rule->payments()->count())->toBeGreaterThanOrEqual(12);
@@ -113,4 +114,36 @@ test('a planned payment keeps an archived category while it is edited', function
     ])->assertSessionHasNoErrors();
 
     expect($rule->fresh()->name)->toBe('Renamed');
+});
+
+test('input of the wrong shape is refused with an error, also when it counts installments', function (array $overrides, string $field) {
+    $user = User::factory()->create();
+
+    actingAs($user)->post(route('planned-payments.store'), plannedPaymentInput($user, $overrides))->assertSessionHasErrors($field);
+
+    expect(RecurringPayment::count())->toBe(0);
+})->with([
+    'impossible date' => [['start_date' => '2026-13-45', 'installments' => 2], 'start_date'],
+    'interval type as a list' => [['interval_type' => ['months'], 'installments' => 2], 'interval_type'],
+    'interval value as a list' => [['interval_value' => [1], 'installments' => 2], 'interval_value'],
+    'start date as a list' => [['start_date' => ['2026-01-01'], 'end_date' => '2026-05-01'], 'start_date'],
+    'year typo' => [['start_date' => '0206-01-15'], 'start_date'],
+    'day before the first allowed one' => [['start_date' => '1999-12-31'], 'start_date'],
+]);
+
+test('the planned payments list gets the next due date and the counts instead of every payment', function () {
+    $this->travelTo('2026-01-15 12:00:00');
+    $user = User::factory()->create();
+    $rule = plannedPayment($user, ['start_date' => '2026-01-20', 'installments' => 4]);
+    [$paid, $skipped] = $rule->payments()->orderBy('occurrence')->get()->all();
+    actingAs($user)->patch(route('payments.mark-paid', $paid))->assertRedirect();
+    actingAs($user)->patch(route('payments.skip', $skipped))->assertRedirect();
+
+    actingAs($user)->get(route('planned-payments.index'))->assertInertia(fn ($page) => $page
+        ->has('recurringPayments', 1)
+        ->where('recurringPayments.0.payments_count', 4)
+        ->where('recurringPayments.0.paid_payments_count', 1)
+        ->where('recurringPayments.0.next_due_date', '2026-03-20')
+        ->where('recurringPayments.0.status', 'active')
+        ->missing('recurringPayments.0.payments'));
 });

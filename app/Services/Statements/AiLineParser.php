@@ -8,8 +8,8 @@ use App\Services\Ai\AiManager;
 use ArrayAccess;
 
 /**
- * The model-assisted fallback for statement text the deterministic parsers could
- * not read. The text goes in chunks; every line the model returns is validated
+ * The model-assisted help with statement text the deterministic parsers could not
+ * read, or not for sure. The text goes in chunks; every line the model returns is validated
  * (a real date, a numeric amount that also appears in the chunk) before it counts.
  */
 class AiLineParser
@@ -26,14 +26,23 @@ class AiLineParser
     /** For all the chunks together: ends well before the job that runs this is killed (600 seconds). */
     private const TOTAL_SECONDS = 540;
 
+    /**
+     * Create a new ai line parser instance.
+     */
     public function __construct(private readonly AiManager $ai) {}
 
+    /**
+     * Whether the owner lets the AI read statements.
+     */
     public function isAvailable(): bool
     {
         return $this->ai->isEnabled(AiFeature::Statements);
     }
 
-    public function parse(string $text, int $maxChunks = self::MAX_CHUNKS): ?ParseResult
+    /**
+     * The lines the model reads from the text, or null when none is usable.
+     */
+    public function parse(string $text): ?ParseResult
     {
         if (! $this->isAvailable()) {
             return null;
@@ -41,11 +50,11 @@ class AiLineParser
 
         $lines = [];
         $chunks = $this->chunks($text);
-        $truncated = count($chunks) > $maxChunks;
+        $truncated = count($chunks) > self::MAX_CHUNKS;
         $partial = false;
         $startedAt = hrtime(true);
 
-        foreach (array_slice($chunks, 0, $maxChunks) as $chunk) {
+        foreach (array_slice($chunks, 0, self::MAX_CHUNKS) as $chunk) {
             $secondsLeft = self::TOTAL_SECONDS - (int) ((hrtime(true) - $startedAt) / 1e9);
 
             $response = $secondsLeft > 0
@@ -74,6 +83,62 @@ class AiLineParser
         }
 
         return $lines === [] ? null : new ParseResult($lines, 'ai', null, $truncated, false, $partial);
+    }
+
+    /**
+     * What the deterministic parsers read, with only the gaps filled in by the model: the signs they
+     * could not tell and the rows they could not read. What they read for sure stays exactly as it is,
+     * and what the model leaves open stays flagged. Null when the model reads nothing usable.
+     */
+    public function complete(ParseResult $read, string $text): ?ParseResult
+    {
+        $answer = $this->parse($text);
+
+        if ($answer === null) {
+            return null;
+        }
+
+        $found = [];
+
+        foreach ($answer->lines as $line) {
+            $found[$line->key()][] = $line;
+        }
+
+        $signs = array_map($this->agreedSign(...), $found);
+        $lines = [];
+
+        foreach ($read->lines as $line) {
+            $key = $line->key();
+            $sign = $signs[$key] ?? null;
+            $lines[] = $line->signUncertain && $sign !== null
+                ? new ParsedLine($line->date, $line->description, $sign.ltrim($line->amount, '-'), $line->currency, 'ai')
+                : $line;
+
+            $found[$key] = array_slice($found[$key] ?? [], 1);
+        }
+
+        // More lines left than rows were skipped: some of them are not movements, and nothing says which.
+        $extra = array_merge(...array_values(array_filter($found)));
+        $extra = count($extra) <= $read->skippedRows ? $extra : [];
+
+        return new ParseResult([...$lines, ...$extra], $read->parser, $read->institution, $read->truncated, $read->dateOrderAssumed, $answer->partial || $answer->truncated, $read->skippedRows - count($extra));
+    }
+
+    /**
+     * The sign ('-' or '') the model gave to every line of one day and amount, or null when it is not sure of one.
+     *
+     * @param  non-empty-list<ParsedLine>  $lines
+     */
+    private function agreedSign(array $lines): ?string
+    {
+        $isOut = str_starts_with($lines[0]->amount, '-');
+        $isAgreed = array_all($lines, fn (ParsedLine $line): bool => ! $line->signUncertain && str_starts_with($line->amount, '-') === $isOut);
+
+        return match (true) {
+            ! $isAgreed => null,
+            $isOut => '-',
+            default => '',
+        };
     }
 
     /**
@@ -137,7 +202,7 @@ class AiLineParser
                 continue;
             }
 
-            $lines[] = new ParsedLine($date, mb_substr($description, 0, 500), $amount, null, $description, 'ai', $this->contradicts($amount, $signs));
+            $lines[] = new ParsedLine($date, $description, $amount, null, 'ai', $this->contradicts($amount, $signs));
         }
 
         return $lines;
