@@ -56,8 +56,6 @@ class CreateTransaction extends FlussoTool
             'to_account_id' => $schema->integer()->description('Transfers only: the destination account.'),
             'to_amount' => $schema->number()->min(0.01)->description('Transfers only: the amount received, in the destination account\'s currency.'),
             'description' => $schema->string()->description('Free text, e.g. the merchant or note.'),
-            'counterparty_name' => $schema->string()->description('Not for transfers. The person an expense was paid for or an income came from; added when the user has no one by that name.'),
-            'is_advance' => $schema->boolean()->description('Expenses only: true when the person will pay it back. Needs counterparty_name.'),
         ];
     }
 }

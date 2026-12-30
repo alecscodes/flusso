@@ -4,8 +4,6 @@ export interface User {
     email: string;
     email_verified_at: string | null;
     reset_date: number | null;
-    /** Opt-in: totals count advances only until they are settled. */
-    count_advances_until_settled?: boolean;
     two_factor_confirmed_at: string | null;
     created_at: string;
     updated_at: string;
@@ -52,17 +50,12 @@ export interface Transaction {
     to_account_id: number | null;
     /** What arrived in the destination account (transfers only), in its currency. */
     to_amount: string | null;
-    /** The person this was paid for (an advance) or came from (a repayment). */
-    counterparty_id?: number | null;
-    /** An expense paid for the counterparty: they owe it back. */
-    is_advance?: boolean;
     created_at: string;
     updated_at: string;
     deleted_at: string | null;
     account?: Account;
     category?: Category;
     to_account?: Account;
-    counterparty?: { id: number; name: string } | null;
     files?: TransactionFile[];
 }
 
@@ -197,56 +190,17 @@ export interface PaymentSummary {
     primary_currency: string;
 }
 
-export interface LiquidityPaymentLine {
-    id: number;
-    name: string;
-    due_date: string;
-    amount: number;
-    currency: string;
-    overdue: boolean;
-    is_estimate: boolean;
-    rate_missing: boolean;
-}
-
-/** An account at risk: its sentence and the payments behind it. */
-export interface LiquidityForecast {
+/** An account that cannot pay what is due, or is at its alert threshold. */
+export interface AccountAtRisk {
     account_id: number;
+    account_name: string;
     message: string;
-    payments: LiquidityPaymentLine[];
-}
-
-export interface LiquidityAlert {
-    id: string;
-    message: string;
-}
-
-export interface Liquidity {
-    at_risk: LiquidityForecast[];
-    alerts: LiquidityAlert[];
-    days: number;
 }
 
 export interface CategorySpending {
     category: Category;
     total: number;
     count: number;
-}
-
-/** Per currency: what was advanced, settled and paid back. `balance` > 0 means they owe the owner, < 0 that they overpaid. */
-export interface CounterpartyBalanceRow {
-    currency: string;
-    advanced: number;
-    settled: number;
-    outstanding: number;
-    received: number;
-    unallocated: number;
-    balance: number;
-}
-
-export interface CounterpartyBalance {
-    id: number;
-    name: string;
-    balances: CounterpartyBalanceRow[];
 }
 
 export interface InsightsCard {
@@ -292,12 +246,6 @@ export interface InsightsPaymentLine {
     type: 'income' | 'expense';
 }
 
-export interface InsightsPerson {
-    name: string;
-    currency: string;
-    balance: number;
-}
-
 export interface Insights extends InsightsCard {
     navigation: { previous: string; next: string | null };
     previous_summary: Summary;
@@ -311,7 +259,6 @@ export interface Insights extends InsightsCard {
         overdue_total: number;
         upcoming_total: number;
     };
-    people: InsightsPerson[];
     liquidity: string | null;
 }
 
@@ -330,8 +277,9 @@ export interface ChatGptStatus {
     limit_reached: boolean;
 }
 
-export interface ChatGptModel {
+/** `vision` is null when the provider does not say whether the model reads images. */
+export interface AiModel {
     slug: string;
     name: string;
-    vision: boolean;
+    vision: boolean | null;
 }

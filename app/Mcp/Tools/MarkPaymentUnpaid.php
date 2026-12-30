@@ -11,7 +11,7 @@ use Laravel\Mcp\Server\Attributes\Name;
 use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 
 #[Name('mark_payment_unpaid')]
-#[Description('Undo a payment: its transaction is deleted, the account balance is corrected and the payment is open again (or gone, when its planned payment was deleted); if the transaction settled something with a person, those settlements are removed. Confirm with the user first.')]
+#[Description('Undo a payment: its transaction is deleted, the account balance is corrected and the payment is open again (or gone, when its planned payment was deleted). Confirm with the user first.')]
 #[IsDestructive]
 class MarkPaymentUnpaid extends FlussoTool
 {

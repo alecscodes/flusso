@@ -5,10 +5,8 @@ namespace App\Services;
 use App\Enums\TransactionType;
 use App\Models\Account;
 use App\Models\Category;
-use App\Models\Counterparty;
 use App\Models\Transaction;
 use App\Models\User;
-use App\Support\Money;
 use Carbon\CarbonInterface;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
@@ -23,14 +21,12 @@ class TransactionService
     public function __construct(
         private CurrencyService $currencyService,
         private FileUploadService $fileUploadService,
-        private CounterpartyService $counterpartyService,
-        private SettlementService $settlementService,
     ) {}
 
     /**
      * Create an expense, income or transfer.
      *
-     * @param  array{account_id: int, type: string|TransactionType, amount: numeric, date?: string|null, description?: string|null, category_id?: int|null, to_account_id?: int|null, to_amount?: numeric|null, recurring_payment_id?: int|null, counterparty_id?: int|null, counterparty_name?: string|null, is_advance?: bool|null, files?: array<int, UploadedFile>|null}  $data
+     * @param  array{account_id: int, type: string|TransactionType, amount: numeric, date?: string|null, description?: string|null, category_id?: int|null, to_account_id?: int|null, to_amount?: numeric|null, recurring_payment_id?: int|null, files?: array<int, UploadedFile>|null}  $data
      */
     public function createTransaction(User $user, array $data): Transaction
     {
@@ -40,7 +36,6 @@ class TransactionService
         return DB::transaction(function () use ($user, $data, $attributes) {
             $transaction = $user->transactions()->create([
                 ...$attributes,
-                ...$this->counterparty($user, $data),
                 'recurring_payment_id' => $data['recurring_payment_id'] ?? null,
             ]);
 
@@ -55,7 +50,7 @@ class TransactionService
     /**
      * Replace a transaction's data. Nullable fields that are absent are cleared.
      *
-     * @param  array{account_id: int, type: string|TransactionType, amount: numeric, date?: string|null, description?: string|null, category_id?: int|null, to_account_id?: int|null, to_amount?: numeric|null, counterparty_id?: int|null, counterparty_name?: string|null, is_advance?: bool|null, files?: array<int, UploadedFile>|null}  $data
+     * @param  array{account_id: int, type: string|TransactionType, amount: numeric, date?: string|null, description?: string|null, category_id?: int|null, to_account_id?: int|null, to_amount?: numeric|null, files?: array<int, UploadedFile>|null}  $data
      */
     public function updateTransaction(Transaction $transaction, array $data): Transaction
     {
@@ -65,33 +60,13 @@ class TransactionService
         return DB::transaction(function () use ($transaction, $data, $attributes) {
             // The accounts it is on now, not when it was loaded: the observer recalculates those too.
             $transaction->refresh();
-            $transaction->update([...$attributes, ...$this->counterparty($transaction->user, $data)]);
-
-            if ($transaction->wasChanged(['type', 'amount', 'account_id', 'counterparty_id', 'is_advance'])) {
-                $this->settlementService->assertStillConsistent($transaction);
-            }
+            $transaction->update($attributes);
 
             if (isset($data['files'])) {
                 $this->fileUploadService->handleTransactionFiles($transaction, $data['files']);
             }
 
             return $transaction->load(['account', 'category', 'toAccount', 'files']);
-        });
-    }
-
-    /**
-     * Give an income without a person to one of the user's people.
-     */
-    public function assignIncome(User $user, Counterparty $counterparty, int $incomeId): void
-    {
-        DB::transaction(function () use ($user, $counterparty, $incomeId) {
-            $income = $user->transactions()->where('type', TransactionType::Income)->whereNull('counterparty_id')->find($incomeId);
-
-            if ($income === null) {
-                throw ValidationException::withMessages(['transaction_id' => 'Pick one of your incomes that has no person yet.']);
-            }
-
-            $income->update(['counterparty_id' => $counterparty->id]);
         });
     }
 
@@ -119,7 +94,7 @@ class TransactionService
      * same-currency destination amounts are normalised by the TransactionObserver;
      * what is left here is looking up the accounts and, between currencies, the amount received.
      *
-     * @param  array{account_id: int, type: string|TransactionType, amount: numeric, date?: string|null, description?: string|null, category_id?: int|null, to_account_id?: int|null, to_amount?: numeric|null, is_advance?: bool|null}  $data
+     * @param  array{account_id: int, type: string|TransactionType, amount: numeric, date?: string|null, description?: string|null, category_id?: int|null, to_account_id?: int|null, to_amount?: numeric|null}  $data
      * @return array<string, mixed>
      */
     private function attributes(User $user, array $data): array
@@ -147,28 +122,7 @@ class TransactionService
                 : $this->receivedAmount($account, $toAccount, (float) $data['amount']));
         }
 
-        if (array_key_exists('is_advance', $data)) {
-            $attributes['is_advance'] = (bool) $data['is_advance'];
-        }
-
         return $attributes;
-    }
-
-    /**
-     * The person a payload names: by id, or by name (created when the user has no one by that name).
-     * A payload that says nothing about the person (the MCP tools) leaves it alone.
-     *
-     * @param  array<string, mixed>  $data
-     * @return array{counterparty_id?: int|null}
-     */
-    private function counterparty(User $user, array $data): array
-    {
-        return match (true) {
-            filled($data['counterparty_id'] ?? null) => ['counterparty_id' => (int) $data['counterparty_id']],
-            filled($data['counterparty_name'] ?? null) => ['counterparty_id' => $this->counterpartyService->findOrCreate($user, (string) $data['counterparty_name'])->id],
-            array_key_exists('counterparty_id', $data) || array_key_exists('counterparty_name', $data) => ['counterparty_id' => null],
-            default => [],
-        };
     }
 
     /**
@@ -209,20 +163,6 @@ class TransactionService
             ->groupBy('type', 'currency')
             ->get();
 
-        // Unless switched off: advances count only until they are settled, and so does the money that settled them.
-        if ($user->count_advances_until_settled) {
-            foreach ([TransactionType::Income, TransactionType::Expense] as $side) {
-                $settledCents = collect($this->settlementService->settledAmounts(
-                    Transaction::query()->where('user_id', $user->id)->inPeriod($startDate, $endDate)->where('type', $side),
-                    $side,
-                ))->groupBy('currency')->map(fn (Collection $group): int => $group->sum('settled'));
-
-                foreach ($rows->where('type', $side) as $row) {
-                    $row->setAttribute('total', max(0, Money::cents($row->getAttribute('total')) - ($settledCents[$row->currency] ?? 0)) / 100);
-                }
-            }
-        }
-
         $inPrimaryCurrency = fn (TransactionType $type): float => $this->currencyService->sumInPrimaryCurrency(
             $rows->where('type', $type),
             'total',
@@ -259,21 +199,6 @@ class TransactionService
             ->selectRaw('category_id, currency, sum(amount) as total, count(*) as aggregate')
             ->groupBy('category_id', 'currency')
             ->get();
-
-        // Unless switched off: advances count only until they are settled, in the period of the expense.
-        if ($user->count_advances_until_settled) {
-            $settledCents = collect($this->settlementService->settledAmounts(
-                Transaction::query()->where('user_id', $user->id)->filter($filters)->inPeriod($startDate, $endDate)
-                    ->where('type', TransactionType::Expense)->whereNotNull('category_id'),
-                TransactionType::Expense,
-            ))->mapWithKeys(fn (array $row) => [$row['category_id'].'|'.$row['currency'] => $row['settled']]);
-
-            foreach ($rows as $row) {
-                $row->setAttribute('total', max(0, Money::cents($row->getAttribute('total')) - ($settledCents[$row->category_id.'|'.$row->currency] ?? 0)) / 100);
-            }
-
-            $rows = $rows->filter(fn ($row) => $row->getAttribute('total') > 0);
-        }
 
         $categories = $user->categories()->withTrashed()->whereKey($rows->pluck('category_id')->unique())->get()->keyBy('id');
         $primaryCurrency = $this->currencyService->getPrimaryCurrency($user);

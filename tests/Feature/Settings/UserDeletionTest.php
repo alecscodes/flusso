@@ -11,7 +11,6 @@ use App\Services\Statements\StatementSearchIndex;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Str;
 use Laravel\Passport\AuthCode;
 use Laravel\Passport\RefreshToken;
 use Laravel\Passport\Token;
@@ -19,7 +18,7 @@ use Laravel\Passport\Token;
 use function Pest\Laravel\actingAs;
 
 /**
- * A user with a file of every kind, an indexed statement and a notification.
+ * A user with a file of every kind and an indexed statement.
  *
  * @return array{0: User, 1: list<string>}
  */
@@ -40,12 +39,10 @@ function userDeletionSetup(): array
     TransactionFile::query()->create(['transaction_id' => $transaction->id, 'path' => $paths[1], 'filename' => 'a.jpg', 'original_filename' => 'a.jpg', 'mime_type' => 'image/jpeg', 'size' => 1]);
     $transaction->delete(); // also the files of what is in the trash
 
-    DB::table('notifications')->insert(['id' => Str::uuid()->toString(), 'type' => 'x', 'notifiable_type' => $user->getMorphClass(), 'notifiable_id' => $user->id, 'data' => '{}']);
-
     return [$user, $paths];
 }
 
-test('deleting an account leaves no file, indexed text or notification behind, and touches nobody else', function () {
+test('deleting an account leaves no file or indexed text behind, and touches nobody else', function () {
     Storage::fake('local');
     [$user, $paths] = userDeletionSetup();
     [$other, $otherPaths] = userDeletionSetup();
@@ -61,8 +58,7 @@ test('deleting an account leaves no file, indexed text or notification behind, a
     }
 
     expect($user->fresh())->toBeNull()
-        ->and($other->fresh())->not->toBeNull()
-        ->and(DB::table('notifications')->pluck('notifiable_id')->map(fn ($id) => (int) $id)->all())->toBe([$other->id]);
+        ->and($other->fresh())->not->toBeNull();
 
     if (app(StatementSearchIndex::class)->isAvailable()) {
         expect(DB::table('statement_search')->pluck('user_id')->map(fn ($id) => (int) $id)->unique()->values()->all())->toBe([$other->id]);

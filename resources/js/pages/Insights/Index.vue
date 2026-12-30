@@ -10,6 +10,7 @@ import {
 } from '@/components/ui';
 import { useCurrency, useDate } from '@/composables';
 import { index as insightsIndex } from '@/routes/insights';
+import { index as paymentsIndex } from '@/routes/payments';
 import type { Insights, InsightsNarrative } from '@/types';
 import { Deferred, Head, Link } from '@inertiajs/vue3';
 import {
@@ -58,6 +59,20 @@ const changeClass = (amount: number): string => {
 // A running period is compared with the same days of the one before it.
 const previousLabel = computed(() =>
     props.insights.period.is_current ? 'same days last period' : 'last period',
+);
+
+// The most urgent few; the Payments page has them all.
+const payments = computed(() =>
+    [
+        ...props.insights.payments.overdue.map((payment) => ({
+            ...payment,
+            isOverdue: true,
+        })),
+        ...props.insights.payments.upcoming.map((payment) => ({
+            ...payment,
+            isOverdue: false,
+        })),
+    ].slice(0, 5),
 );
 
 const money = (amount: number, currency = props.insights.currency) =>
@@ -255,118 +270,49 @@ const money = (amount: number, currency = props.insights.currency) =>
             </Card>
         </div>
 
-        <Card>
-            <CardHeader>
-                <CardTitle>Biggest expenses</CardTitle>
-            </CardHeader>
-            <CardContent>
-                <ul
-                    v-if="insights.biggest_expenses.length > 0"
-                    class="divide-y divide-border"
-                >
-                    <li
-                        v-for="expense in insights.biggest_expenses"
-                        :key="expense.id"
-                        class="flex items-center justify-between gap-3 py-2 text-sm"
-                    >
-                        <div class="min-w-0">
-                            <p class="truncate font-medium">
-                                {{
-                                    expense.description ||
-                                    expense.category ||
-                                    'Expense'
-                                }}
-                            </p>
-                            <p class="text-xs text-muted-foreground">
-                                {{ formatDate(expense.date) }}
-                                <span v-if="expense.category">
-                                    · {{ expense.category }}
-                                </span>
-                            </p>
-                        </div>
-                        <AmountDisplay
-                            :amount="expense.amount"
-                            :currency="expense.currency"
-                            type="expense"
-                            size="sm"
-                            :show-sign="false"
-                        />
-                    </li>
-                </ul>
-                <EmptyState
-                    v-else
-                    title="No expenses"
-                    description="Nothing was spent in this period"
-                    class="py-8"
-                />
-            </CardContent>
-        </Card>
-
         <div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
             <Card>
                 <CardHeader>
-                    <CardTitle>
-                        Payments, next {{ insights.payments.days }} days
-                    </CardTitle>
+                    <CardTitle>Biggest expenses</CardTitle>
                 </CardHeader>
-                <CardContent class="space-y-4">
-                    <div v-if="insights.payments.overdue.length > 0">
-                        <p class="mb-1 text-sm font-medium text-destructive">
-                            Overdue ·
-                            {{ money(insights.payments.overdue_total) }}
-                        </p>
-                        <ul class="space-y-1 text-sm">
-                            <li
-                                v-for="payment in insights.payments.overdue"
-                                :key="payment.id"
-                                class="flex justify-between gap-2"
-                            >
-                                <span class="truncate">
-                                    {{ payment.name }} ·
-                                    {{ formatDate(payment.due_date) }}
-                                </span>
-                                <AmountDisplay
-                                    :amount="payment.amount"
-                                    :currency="payment.currency"
-                                    :type="payment.type"
-                                    size="sm"
-                                />
-                            </li>
-                        </ul>
-                    </div>
-                    <div v-if="insights.payments.upcoming.length > 0">
-                        <p
-                            class="mb-1 text-sm font-medium text-muted-foreground"
+                <CardContent>
+                    <ul
+                        v-if="insights.biggest_expenses.length > 0"
+                        class="divide-y divide-border"
+                    >
+                        <li
+                            v-for="expense in insights.biggest_expenses"
+                            :key="expense.id"
+                            class="flex items-center justify-between gap-3 py-2 text-sm"
                         >
-                            Coming up ·
-                            {{ money(insights.payments.upcoming_total) }}
-                        </p>
-                        <ul class="space-y-1 text-sm">
-                            <li
-                                v-for="payment in insights.payments.upcoming"
-                                :key="payment.id"
-                                class="flex justify-between gap-2"
-                            >
-                                <span class="truncate">
-                                    {{ payment.name }} ·
-                                    {{ formatDate(payment.due_date) }}
-                                </span>
-                                <AmountDisplay
-                                    :amount="payment.amount"
-                                    :currency="payment.currency"
-                                    :type="payment.type"
-                                    size="sm"
-                                />
-                            </li>
-                        </ul>
-                    </div>
+                            <div class="min-w-0">
+                                <p class="truncate font-medium">
+                                    {{
+                                        expense.description ||
+                                        expense.category ||
+                                        'Expense'
+                                    }}
+                                </p>
+                                <p class="text-xs text-muted-foreground">
+                                    {{ formatDate(expense.date) }}
+                                    <span v-if="expense.category">
+                                        · {{ expense.category }}
+                                    </span>
+                                </p>
+                            </div>
+                            <AmountDisplay
+                                :amount="expense.amount"
+                                :currency="expense.currency"
+                                type="expense"
+                                size="sm"
+                                :show-sign="false"
+                            />
+                        </li>
+                    </ul>
                     <EmptyState
-                        v-if="
-                            insights.payments.overdue.length === 0 &&
-                            insights.payments.upcoming.length === 0
-                        "
-                        title="No payments due"
-                        description="You're all caught up!"
+                        v-else
+                        title="No expenses"
+                        description="Nothing was spent in this period"
                         class="py-8"
                     />
                 </CardContent>
@@ -374,46 +320,65 @@ const money = (amount: number, currency = props.insights.currency) =>
 
             <Card>
                 <CardHeader>
-                    <CardTitle>Open with people</CardTitle>
+                    <CardTitle>
+                        Due in the next {{ insights.payments.days }} days
+                    </CardTitle>
+                    <p class="text-sm text-muted-foreground">
+                        <span
+                            v-if="insights.payments.overdue.length > 0"
+                            class="font-medium text-destructive"
+                        >
+                            {{ money(insights.payments.overdue_total) }}
+                            overdue ·
+                        </span>
+                        {{ money(insights.payments.upcoming_total) }} coming up
+                    </p>
                 </CardHeader>
                 <CardContent>
-                    <ul
-                        v-if="insights.people.length > 0"
-                        class="divide-y divide-border"
-                    >
+                    <ul v-if="payments.length > 0" class="text-sm">
                         <li
-                            v-for="(person, index) in insights.people"
-                            :key="`${person.name}-${person.currency}-${index}`"
-                            class="flex justify-between gap-2 py-2 text-sm"
+                            v-for="payment in payments"
+                            :key="payment.id"
+                            class="flex items-center gap-3 py-1.5"
                         >
-                            <span class="truncate font-medium">
-                                {{ person.name }}
-                            </span>
                             <span
+                                class="w-14 shrink-0 text-xs"
                                 :class="
-                                    person.balance > 0
-                                        ? 'text-amber-700 dark:text-amber-400'
-                                        : 'text-sky-700 dark:text-sky-400'
+                                    payment.isOverdue
+                                        ? 'font-medium text-destructive'
+                                        : 'text-muted-foreground'
                                 "
                             >
                                 {{
-                                    person.balance > 0 ? 'owes you' : 'you owe'
-                                }}
-                                {{
-                                    money(
-                                        Math.abs(person.balance),
-                                        person.currency,
-                                    )
+                                    formatDate(payment.due_date, {
+                                        year: undefined,
+                                    })
                                 }}
                             </span>
+                            <span class="min-w-0 flex-1 truncate">
+                                {{ payment.name }}
+                            </span>
+                            <AmountDisplay
+                                :amount="payment.amount"
+                                :currency="payment.currency"
+                                :type="payment.type"
+                                size="sm"
+                            />
                         </li>
                     </ul>
                     <EmptyState
                         v-else
-                        title="All settled"
-                        description="Nobody owes you anything and you owe nobody"
+                        title="No payments due"
+                        description="You're all caught up!"
                         class="py-8"
                     />
+                    <Link
+                        v-if="payments.length > 0"
+                        :href="paymentsIndex.url()"
+                        class="mt-3 inline-block text-sm font-medium text-primary hover:underline"
+                    >
+                        All payments
+                    </Link>
                 </CardContent>
             </Card>
         </div>

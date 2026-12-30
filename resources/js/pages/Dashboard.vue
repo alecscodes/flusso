@@ -22,9 +22,9 @@ import { index as paymentsIndex } from '@/routes/payments';
 import { index as transactionsIndex } from '@/routes/transactions';
 import type {
     Account,
+    AccountAtRisk,
     CategorySpending,
     InsightsCard as InsightsCardData,
-    Liquidity,
     Payment,
     PaymentSummary,
     Period,
@@ -54,7 +54,7 @@ interface Props {
     availableBalance: number;
     totalBalance: number;
     savingsBalance: number;
-    liquidity: Liquidity;
+    atRisk: AccountAtRisk[];
     insights?: InsightsCardData;
 }
 
@@ -105,7 +105,7 @@ const totalCategorySpending = computed(() => {
             </div>
         </div>
 
-        <HeadsUp :liquidity="liquidity" />
+        <HeadsUp :accounts="atRisk" />
 
         <InsightsCard :insights="insights" />
 

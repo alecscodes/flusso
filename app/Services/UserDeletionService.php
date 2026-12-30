@@ -19,7 +19,7 @@ use Laravel\Passport\Token;
 
 /**
  * Removes a user with everything the database cascade does not reach: the files on
- * disk, the full-text index of their statements, their notifications, sessions, password reset token,
+ * disk, the full-text index of their statements, sessions, password reset token,
  * app tokens and ChatGPT session, and the AI settings when they owned the instance.
  */
 class UserDeletionService
@@ -47,7 +47,6 @@ class UserDeletionService
 
         DB::transaction(function () use ($user, $ownsInstance) {
             $user->statements()->select(['id', 'user_id'])->eachById(fn (Statement $statement) => $this->searchIndex->forget($statement));
-            $user->notifications()->delete();
             Password::broker()->deleteToken($user);
             DB::table('sessions')->where('user_id', $user->id)->delete();
             RefreshToken::whereIn('access_token_id', Token::where('user_id', $user->id)->select('id'))->delete();

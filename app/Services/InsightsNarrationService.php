@@ -13,7 +13,7 @@ use Illuminate\Support\Str;
 
 /**
  * The optional plain-language paragraph of the Insights page. The model only receives
- * aggregated figures and category names (never descriptions, people, accounts or balances),
+ * aggregated figures and category names (never descriptions, accounts or balances),
  * its answer is cached per user, period and input, and the deterministic sentence
  * is used whenever AI is off, fails or answers with nothing usable.
  *

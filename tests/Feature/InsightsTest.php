@@ -4,7 +4,6 @@ use App\Ai\Agents\InsightsNarrator;
 use App\Enums\TransactionType;
 use App\Models\Account;
 use App\Models\Category;
-use App\Models\Counterparty;
 use App\Models\Payment;
 use App\Models\RecurringPayment;
 use App\Models\Transaction;
@@ -12,8 +11,6 @@ use App\Models\User;
 use App\Services\DashboardService;
 use App\Services\InsightsNarrationService;
 use App\Services\InsightsService;
-use App\Services\SettlementService;
-use App\Services\TransactionService;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -204,39 +201,6 @@ test('the five biggest expenses are listed biggest first', function () {
         ->and($insights['summary']['transaction_count'])->toBe(7);
 });
 
-test('the net-of-advances setting is honoured', function () {
-    [$user, $account] = insightsSetup();
-    $person = Counterparty::factory()->create(['user_id' => $user->id, 'name' => 'Mama']);
-    $food = insightsCategory($user, 'Food');
-    $book = fn (string $type, float $amount, bool $advance) => app(TransactionService::class)->createTransaction($user, [
-        'type' => $type,
-        'account_id' => $account->id,
-        'amount' => $amount,
-        'date' => '2026-11-02',
-        'category_id' => $type === 'expense' ? $food->id : null,
-        'counterparty_id' => $advance || $type === 'income' ? $person->id : null,
-        'is_advance' => $advance,
-    ]);
-
-    $advance = $book('expense', 100, true);
-    $book('expense', 40, false);
-    $income = $book('income', 60, false);
-    app(SettlementService::class)->allocate($user, $income, [['expense_id' => $advance->id, 'amount' => 60]]);
-
-    $user->update(['count_advances_until_settled' => false]);
-    $gross = app(InsightsService::class)->forPeriod($user);
-
-    expect($gross['summary']['expenses'])->toEqual(140)
-        ->and($gross['people'])->toBe([['name' => 'Mama', 'currency' => 'EUR', 'balance' => 40.0]]);
-
-    $user->update(['count_advances_until_settled' => true]);
-    $net = app(InsightsService::class)->forPeriod($user->fresh());
-
-    expect($net['summary']['expenses'])->toEqual(80)
-        ->and($net['summary']['income'])->toEqual(0)
-        ->and($net['top_categories'][0]['total'])->toEqual(80);
-});
-
 test('an empty period gives zeros and empty lists', function () {
     $user = User::factory()->create();
 
@@ -249,7 +213,6 @@ test('an empty period gives zeros and empty lists', function () {
         ->and($insights['biggest_expenses'])->toBe([])
         ->and($insights['payments']['overdue'])->toBe([])
         ->and($insights['payments']['upcoming'])->toBe([])
-        ->and($insights['people'])->toBe([])
         ->and($insights['liquidity'])->toBeNull()
         ->and($insights['is_estimate'])->toBeFalse()
         ->and($insights['sentence'])->toBe('No expenses were recorded in this period.');
@@ -324,15 +287,12 @@ test('another user\'s data never appears', function () {
     $theirs = insightsCategory($other, 'Theirs');
     insightsBook($user, $account, 'expense', 10, '2026-11-02', $mine);
     $foreign = insightsBook($other, $otherAccount, 'expense', 999, '2026-11-02', $theirs);
-    $person = Counterparty::factory()->create(['user_id' => $other->id, 'name' => 'Stranger']);
-    $foreign->update(['counterparty_id' => $person->id, 'is_advance' => true]);
 
     $insights = app(InsightsService::class)->forPeriod($user);
 
     expect($insights['summary']['expenses'])->toEqual(10)
         ->and(array_column($insights['top_categories'], 'name'))->toBe(['Mine'])
-        ->and(array_column($insights['biggest_expenses'], 'id'))->not->toContain($foreign->id)
-        ->and($insights['people'])->toBe([]);
+        ->and(array_column($insights['biggest_expenses'], 'id'))->not->toContain($foreign->id);
 });
 
 test('the insights page needs a login, shows the period and moves between periods', function () {
@@ -365,9 +325,8 @@ test('the narrator only receives figures and category names', function () {
     $account->update(['name' => 'Hidden savings']);
     $account->forceFill(['balance' => 98765.43])->save();
     $groceries = insightsCategory($user, 'Groceries');
-    $person = Counterparty::factory()->create(['user_id' => $user->id, 'name' => 'Mama Rosa']);
     insightsBook($user, $account, 'expense', 123.45, '2026-11-02', $groceries, [
-        'description' => 'Secret dentist visit', 'counterparty_id' => $person->id, 'is_advance' => true,
+        'description' => 'Secret dentist visit',
     ]);
 
     InsightsNarrator::fake([['summary' => 'You spent 123.45 EUR, mostly on Groceries.']]);
@@ -381,7 +340,6 @@ test('the narrator only receives figures and category names', function () {
         && $prompt->contains('123.45')
         && $prompt->contains('Romanian')
         && ! $prompt->contains('Secret dentist')
-        && ! $prompt->contains('Mama Rosa')
         && ! $prompt->contains('Hidden savings')
         && ! $prompt->contains('98765'));
 });

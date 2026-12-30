@@ -1,6 +1,5 @@
 export { default as AccountCard } from '@/components/data-display/AccountCard.vue';
 export { default as AmountDisplay } from '@/components/data-display/AmountDisplay.vue';
-export { default as BalanceSummary } from '@/components/data-display/BalanceSummary.vue';
 export { default as CategoryBadge } from '@/components/data-display/CategoryBadge.vue';
 export { default as DismissedSuggestions } from '@/components/data-display/DismissedSuggestions.vue';
 export { default as HeadsUp } from '@/components/data-display/HeadsUp.vue';

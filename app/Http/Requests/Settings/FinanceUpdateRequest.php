@@ -16,7 +16,6 @@ class FinanceUpdateRequest extends FormRequest
     {
         return [
             'reset_date' => ['sometimes', 'nullable', 'integer', 'min:1', 'max:31'],
-            'count_advances_until_settled' => ['sometimes', 'boolean'],
         ];
     }
 }

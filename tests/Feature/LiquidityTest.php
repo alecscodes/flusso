@@ -3,15 +3,12 @@
 use App\Enums\PaymentType;
 use App\Models\Account;
 use App\Models\Category;
-use App\Models\LiquidityAlertState;
 use App\Models\Payment;
 use App\Models\RecurringPayment;
 use App\Models\Transaction;
 use App\Models\User;
-use App\Notifications\LiquidityAlert;
 use App\Services\CurrencyService;
 use App\Services\LiquidityService;
-use Illuminate\Support\Facades\Exceptions;
 
 use function Pest\Laravel\actingAs;
 
@@ -66,7 +63,7 @@ function liquidityRow(User $user, int $days = 30, ?string $name = null): array
     return app(LiquidityService::class)->forecast($user, $days)->firstWhere('account_name', $name ?? 'Enzfox');
 }
 
-test('overdue and upcoming payments are summed against the balance with the owner\'s wording', function () {
+test('overdue and upcoming payments are summed against the balance and described in a few words', function () {
     $user = User::factory()->create();
     liquidityEnzfox($user);
 
@@ -84,7 +81,7 @@ test('overdue and upcoming payments are summed against the balance with the owne
         ->and($row['payments'])->toHaveCount(3)
         ->and($row['payments'][0]['overdue'])->toBeTrue()
         ->and(app(LiquidityService::class)->describe($row))
-        ->toBe('Enzfox: 9.74 RON, you need 229 RON by 2 Dec, you are short 219.26 RON');
+        ->toBe('short 219.26 RON by 2 Dec (has 9.74, needs 229)');
 });
 
 test('savings accounts, paid, skipped, income, paused and far-away payments are not counted', function () {
@@ -127,7 +124,7 @@ test('the first date the balance goes below the threshold is found by applying p
         'is_at_risk' => true,
     ])
         ->and(app(LiquidityService::class)->describe($row))
-        ->toBe('Main: 500 EUR, after 350 EUR due by '.now()->addDays(20)->format('j M').' it drops to 150 EUR, at or below your 200 EUR alert threshold');
+        ->toBe('150 EUR left by '.now()->addDays(20)->format('j M').', your alert is at 200');
 });
 
 test('an account already at its threshold is at risk today, and the days window is respected', function () {
@@ -141,7 +138,7 @@ test('an account already at its threshold is at risk today, and the days window 
     expect($main)->toMatchArray(['below_threshold' => true, 'threshold_crossed_on' => '2026-11-03'])
         ->and(liquidityRow($user, 7, 'Quiet'))->toMatchArray(['due_total' => 0.0, 'is_at_risk' => false])
         ->and(liquidityRow($user, 30, 'Quiet'))->toMatchArray(['due_total' => 500.0, 'shortfall' => 400.0])
-        ->and(app(LiquidityService::class)->describe($main))->toBe('Main: 50 EUR, at or below your 50 EUR alert threshold');
+        ->and(app(LiquidityService::class)->describe($main))->toBe('50 EUR left, your alert is at 50');
 });
 
 test('an account that is already negative is included even with nothing due', function () {
@@ -151,7 +148,7 @@ test('an account that is already negative is included even with nothing due', fu
     $row = liquidityRow($user, name: 'Popso');
 
     expect($row)->toMatchArray(['shortfall' => 55.23, 'negative_on' => '2026-11-03', 'is_at_risk' => true])
-        ->and(app(LiquidityService::class)->describe($row))->toBe('Popso: -55.23 EUR, the account is overdrawn');
+        ->and(app(LiquidityService::class)->describe($row))->toBe('overdrawn, -55.23 EUR');
 });
 
 test('a payment in another currency than its account is converted and labelled an estimate', function () {
@@ -177,7 +174,7 @@ test('a payment that cannot be converted is never counted 1:1 and says so plainl
     expect($row)->toMatchArray(['due_total' => 0.0, 'shortfall' => 0.0, 'balance_after' => 20.0, 'is_estimate' => false, 'has_unconverted_payments' => true, 'is_at_risk' => true])
         ->and($row['payments'])->toHaveCount(1)
         ->and($row['payments'][0])->toMatchArray(['amount' => 100.0, 'currency' => 'EUR', 'rate_missing' => true])
-        ->and(app(LiquidityService::class)->describe($row))->toBe('Enzfox: 20 RON. 1 payment in EUR could not be converted: add a rate or check it')
+        ->and(app(LiquidityService::class)->describe($row))->toBe('20 RON left, 1 payment in EUR without an exchange rate')
         ->and(app(LiquidityService::class)->atRisk($user))->toHaveCount(1);
 });
 
@@ -193,27 +190,7 @@ test('unconverted payments are described per currency', function () {
 
     expect($row)->toMatchArray(['due_total' => 15.0, 'shortfall' => 0.0, 'balance_after' => 5.0, 'has_unconverted_payments' => true])
         ->and(collect($row['payments'])->pluck('rate_missing')->all())->toBe([true, false, true])
-        ->and(app(LiquidityService::class)->describe($row))->toBe('Enzfox: 20 RON. 2 payments in EUR could not be converted: add a rate or check it');
-});
-
-test('an unconverted payment alerts once per state and re-arms when it clears', function () {
-    $this->mock(CurrencyService::class)->shouldReceive('convert')->andReturnNull();
-    $user = User::factory()->create();
-    $account = Account::factory()->create(['user_id' => $user->id, 'name' => 'Main', 'currency' => 'RON', 'balance' => 500]);
-    $payment = liquidityPayment($account, 100, '2026-11-05', ['currency' => 'EUR']);
-
-    $this->artisan('liquidity:notify')->assertSuccessful();
-    $this->artisan('liquidity:notify')->assertSuccessful();
-
-    expect($user->notifications()->count())->toBe(1)
-        ->and($user->notifications()->first()->data)->toBe(['kind' => 'unconverted', 'message' => 'Main: 500 RON. 1 payment in EUR could not be converted: add a rate or check it']);
-
-    $payment->update(['skipped_at' => now()]);
-    $this->artisan('liquidity:notify');
-    $payment->update(['skipped_at' => null]);
-    $this->artisan('liquidity:notify');
-
-    expect($user->notifications()->count())->toBe(2);
+        ->and(app(LiquidityService::class)->describe($row))->toBe('20 RON left, 2 payments in EUR without an exchange rate');
 });
 
 test('a user only ever sees their own accounts', function () {
@@ -226,80 +203,14 @@ test('a user only ever sees their own accounts', function () {
 
     actingAs($user)->get(route('dashboard'))->assertInertia(fn ($page) => $page
         ->component('Dashboard')
-        ->has('liquidity.at_risk', 0)
-        ->has('liquidity.alerts', 0));
+        ->has('atRisk', 0));
 
     actingAs($stranger)->get(route('dashboard'))->assertInertia(fn ($page) => $page
-        ->has('liquidity.at_risk', 1)
-        ->has('liquidity.at_risk.0', fn ($row) => $row
-            ->hasAll(['account_id', 'payments'])
-            ->where('message', 'Enzfox: 9.74 RON, you need 229 RON by 2 Dec, you are short 219.26 RON')));
-});
-
-test('an alert is sent once while the condition persists, and again once it cleared', function () {
-    $user = User::factory()->create();
-    $account = Account::factory()->create(['user_id' => $user->id, 'name' => 'Main', 'balance' => 10]);
-    $payment = liquidityPayment($account, 100, '2026-11-05');
-
-    $this->artisan('liquidity:notify')->assertSuccessful();
-    $this->artisan('liquidity:notify')->assertSuccessful();
-
-    $notification = $user->notifications()->first();
-
-    expect($user->notifications()->count())->toBe(1)
-        ->and($notification->type)->toBe(LiquidityAlert::class)
-        ->and($notification->data)->toBe(['kind' => 'shortfall', 'message' => 'Main: 10 EUR, you need 100 EUR by 5 Nov, you are short 90 EUR']);
-
-    $this->travelTo('2026-11-04 12:00:00');
-    $this->artisan('liquidity:notify');
-    expect($user->notifications()->count())->toBe(1);
-
-    $payment->update(['skipped_at' => now()]);
-    $this->artisan('liquidity:notify');
-    expect($user->notifications()->count())->toBe(1);
-
-    $payment->update(['skipped_at' => null]);
-    $this->artisan('liquidity:notify');
-    expect($user->notifications()->count())->toBe(2);
-});
-
-test('a changed state alerts again and the threshold has its own alert', function () {
-    $user = User::factory()->create();
-    $account = Account::factory()->create(['user_id' => $user->id, 'name' => 'Main', 'balance' => 10, 'alert_threshold' => 50]);
-    liquidityPayment($account, 100, '2026-11-05');
-
-    $this->artisan('liquidity:notify');
-
-    expect($user->notifications()->get()->pluck('data.kind')->sort()->values()->all())->toBe(['shortfall', 'threshold']);
-
-    liquidityPayment($account, 20, '2026-11-06');
-    $this->artisan('liquidity:notify');
-
-    expect($user->notifications()->count())->toBe(3);
-});
-
-test('payments further away than a week do not alert, and users are notified separately', function () {
-    $user = User::factory()->create();
-    $stranger = User::factory()->create();
-    $far = Account::factory()->create(['user_id' => $user->id, 'balance' => 10]);
-    liquidityPayment($far, 100, '2026-11-20');
-    liquidityEnzfox($stranger);
-
-    $this->artisan('liquidity:notify')->expectsOutput('Sent 1 liquidity alert(s).')->assertSuccessful();
-
-    expect($user->notifications()->count())->toBe(0)->and($stranger->notifications()->count())->toBe(1);
-});
-
-test('the dashboard lists unread alerts and they can be dismissed', function () {
-    $user = User::factory()->create();
-    liquidityEnzfox($user);
-    $this->artisan('liquidity:notify');
-
-    actingAs($user)->get(route('dashboard'))->assertInertia(fn ($page) => $page->has('liquidity.alerts.0', fn ($alert) => $alert->hasAll(['id', 'message'])));
-
-    actingAs($user)->post(route('liquidity-alerts.read'))->assertRedirect();
-
-    actingAs($user)->get(route('dashboard'))->assertInertia(fn ($page) => $page->has('liquidity.alerts', 0));
+        ->has('atRisk', 1)
+        ->has('atRisk.0', fn ($row) => $row
+            ->has('account_id')
+            ->where('account_name', 'Enzfox')
+            ->where('message', 'short 219.26 RON by 2 Dec (has 9.74, needs 229)')));
 });
 
 test('the alert threshold can be set, cleared and is validated', function () {
@@ -320,37 +231,6 @@ test('the alert threshold can be set, cleared and is validated', function () {
     actingAs($user)->post(route('accounts.store'), ['name' => 'Other', 'currency' => 'EUR', 'alert_threshold' => 'abc'])->assertSessionHasErrors('alert_threshold');
 });
 
-test('an overdue payment alerts once, not again every day it stays unpaid', function () {
-    $user = User::factory()->create();
-    $account = Account::factory()->create(['user_id' => $user->id, 'currency' => 'EUR', 'balance' => 10, 'alert_threshold' => 5]);
-    liquidityPayment($account, 50, '2026-10-28');
-    $service = app(LiquidityService::class);
-
-    expect($service->notifyUser($user))->toBe(2); // the shortfall and the threshold
-
-    foreach (range(1, 3) as $day) {
-        $this->travelTo("2026-11-0{$day} 12:00:00");
-        $this->travel(4)->days();
-
-        expect($service->notifyUser($user))->toBe(0);
-    }
-});
-
-test('a payment that becomes due and then overdue does not repeat its alert', function () {
-    $user = User::factory()->create();
-    $account = Account::factory()->create(['user_id' => $user->id, 'currency' => 'EUR', 'balance' => 10, 'alert_threshold' => 5]);
-    liquidityPayment($account, 50, '2026-11-04');
-    $service = app(LiquidityService::class);
-
-    expect($service->notifyUser($user))->toBe(2);
-
-    foreach (['2026-11-04', '2026-11-05', '2026-11-06'] as $day) {
-        $this->travelTo("{$day} 12:00:00");
-
-        expect($service->notifyUser($user))->toBe(0);
-    }
-});
-
 test('an account at risk only for a missing rate is not said to be below its threshold', function () {
     $user = User::factory()->create();
     $account = Account::factory()->create(['user_id' => $user->id, 'name' => 'Main', 'currency' => 'RON', 'balance' => 5000, 'alert_threshold' => 100]);
@@ -361,20 +241,5 @@ test('an account at risk only for a missing rate is not said to be below its thr
     $service = app(LiquidityService::class);
     $row = $service->atRisk($user)->first();
 
-    expect($service->describe($row))->toBe('Main: 5000 RON. 1 payment in EUR could not be converted: add a rate or check it');
-});
-
-test('a user whose alerts fail is reported and the others still get theirs', function () {
-    Exceptions::fake();
-    $broken = User::factory()->create();
-    $user = User::factory()->create();
-    liquidityEnzfox($broken);
-    liquidityEnzfox($user);
-    LiquidityAlertState::creating(fn (LiquidityAlertState $state) => throw_if(Account::find($state->account_id)->user_id === $broken->id, RuntimeException::class, 'Broken'));
-
-    $this->artisan('liquidity:notify')->expectsOutput('Sent 1 liquidity alert(s).')->assertSuccessful();
-
-    Exceptions::assertReported(RuntimeException::class);
-    expect($broken->notifications()->count())->toBe(0)
-        ->and($user->notifications()->count())->toBe(1);
+    expect($service->describe($row))->toBe('5000 RON left, 1 payment in EUR without an exchange rate');
 });

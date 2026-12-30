@@ -10,7 +10,6 @@ use App\Models\RecurringPayment;
 use App\Models\Statement;
 use App\Models\StatementLine;
 use App\Models\Transaction;
-use App\Models\TransactionSettlement;
 use App\Services\Statements\StatementMatcher;
 use Illuminate\Database\Eloquent\Builder;
 use RuntimeException;
@@ -33,15 +32,6 @@ class TransactionObserver
     {
         $account = Account::withTrashed()->findOrFail($transaction->account_id);
         $transaction->currency = $account->currency;
-
-        // Only an expense can be an advance, only for someone, and a transfer is nobody's.
-        if ($transaction->type === TransactionType::Transfer) {
-            $transaction->counterparty_id = null;
-        }
-
-        if ($transaction->type !== TransactionType::Expense || $transaction->counterparty_id === null) {
-            $transaction->is_advance = false;
-        }
 
         if ($transaction->type !== TransactionType::Transfer) {
             $transaction->to_account_id = null;
@@ -109,12 +99,10 @@ class TransactionObserver
     }
 
     /**
-     * Fires for soft and force deletes: what it settled is owed again, and a payment whose transaction
-     * is gone is open again, or gone as well when its rule was deleted, since nothing is owed any more.
+     * Fires for soft and force deletes: a payment whose transaction is gone is open again, or gone as well when its rule was deleted, since nothing is owed any more.
      */
     public function deleted(Transaction $transaction): void
     {
-        TransactionSettlement::where('income_transaction_id', $transaction->id)->orWhere('expense_transaction_id', $transaction->id)->delete();
         Payment::where('transaction_id', $transaction->id)->whereIn('recurring_payment_id', RecurringPayment::onlyTrashed()->select('id'))->delete();
         Payment::where('transaction_id', $transaction->id)->update(['transaction_id' => null]);
 
@@ -122,7 +110,7 @@ class TransactionObserver
     }
 
     /**
-     * Bring the balances up to date; its settlements went when it was deleted.
+     * Bring the balances up to date with the transaction that is back.
      */
     public function restored(Transaction $transaction): void
     {

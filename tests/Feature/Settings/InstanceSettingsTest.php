@@ -83,11 +83,11 @@ test('banned IPs are listed fifty a page, the newest first', function () {
 });
 
 test('a finance setting that is not sent stays as it is', function () {
-    $this->member->update(['reset_date' => 15, 'count_advances_until_settled' => false]);
+    $this->member->update(['reset_date' => 15]);
 
-    actingAs($this->member)->patch(route('settings.finance.update'), ['count_advances_until_settled' => 1])->assertSessionHasNoErrors();
-    expect($this->member->refresh())->reset_date->toBe(15)->count_advances_until_settled->toBeTrue();
+    actingAs($this->member)->patch(route('settings.finance.update'), [])->assertSessionHasNoErrors();
+    expect($this->member->refresh()->reset_date)->toBe(15);
 
     actingAs($this->member)->patch(route('settings.finance.update'), ['reset_date' => null])->assertSessionHasNoErrors();
-    expect($this->member->refresh())->reset_date->toBeNull()->count_advances_until_settled->toBeTrue();
+    expect($this->member->refresh()->reset_date)->toBeNull();
 });

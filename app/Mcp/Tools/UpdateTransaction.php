@@ -15,12 +15,12 @@ use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 
 #[Name('update_transaction')]
-#[Description('Change a transaction. Pass only the fields to change; the rest keeps its value (pass null to clear category_id, description or counterparty_name). For a transfer, `to_amount` is recalculated when the amount or an account changes, unless you pass it. Changing a transfer into an expense or income needs no category (categories are optional). Returns the transaction and the new balances of every account it touched (previous accounts included).')]
+#[Description('Change a transaction. Pass only the fields to change; the rest keeps its value (pass null to clear category_id or description). For a transfer, `to_amount` is recalculated when the amount or an account changes, unless you pass it. Changing a transfer into an expense or income needs no category (categories are optional). Returns the transaction and the new balances of every account it touched (previous accounts included).')]
 #[IsDestructive(false)]
 #[IsIdempotent]
 class UpdateTransaction extends FlussoTool
 {
-    private const array FIELDS = ['type', 'account_id', 'category_id', 'to_account_id', 'amount', 'to_amount', 'description', 'date', 'counterparty_name', 'is_advance'];
+    private const array FIELDS = ['type', 'account_id', 'category_id', 'to_account_id', 'amount', 'to_amount', 'description', 'date'];
 
     /**
      * Create a new update transaction instance.
@@ -48,8 +48,6 @@ class UpdateTransaction extends FlussoTool
             'to_amount' => $transaction->to_amount,
             'description' => $transaction->description,
             'date' => $transaction->date->toDateString(),
-            'counterparty_name' => $transaction->counterparty?->name,
-            'is_advance' => $transaction->is_advance,
         ];
         $changes = $request->all(self::FIELDS);
         $input = [...$current, ...$changes];
@@ -61,15 +59,9 @@ class UpdateTransaction extends FlussoTool
         // What the new type cannot have is dropped, unless it was passed: then the rules refuse it.
         if ($input['type'] === TransactionType::Transfer->value) {
             $input['category_id'] = $changes['category_id'] ?? null;
-            $input['counterparty_name'] = $changes['counterparty_name'] ?? null;
         } else {
             $input['to_account_id'] = $changes['to_account_id'] ?? null;
             $input['to_amount'] = $changes['to_amount'] ?? null;
-        }
-
-        // A type change alone drops the flag, as in the form.
-        if ($input['type'] !== TransactionType::Expense->value && ! array_key_exists('is_advance', $changes)) {
-            $input['is_advance'] = false;
         }
 
         $before = [$transaction->account_id, $transaction->to_account_id];
@@ -114,8 +106,6 @@ class UpdateTransaction extends FlussoTool
             'to_account_id' => $schema->integer()->description('Transfers only.'),
             'to_amount' => $schema->number()->min(0.01)->description('Transfers only: the amount received.'),
             'description' => $schema->string()->nullable(),
-            'counterparty_name' => $schema->string()->description('Not for transfers. The person an expense was paid for or an income came from; added when the user has no one by that name.')->nullable(),
-            'is_advance' => $schema->boolean()->description('Expenses only: true when the person will pay it back. Needs a person.'),
         ];
     }
 }

@@ -11,7 +11,7 @@ use Carbon\CarbonInterface;
 /**
  * The period summary ("Insights"): plain numbers and short sentences, all computed
  * here from SQL and the existing services (the dashboard's totals, the category
- * spending, the payments, the people balances and the liquidity forecast). Nothing
+ * spending, the payments and the liquidity forecast). Nothing
  * in it comes from a model. A period still running is compared with the same number of days of
  * the previous one, otherwise its first weeks would always look cheap. What is already booked
  * for later in the period is in its totals, but not in "so far" and the comparisons.
@@ -23,7 +23,6 @@ use Carbon\CarbonInterface;
  * @phpstan-type UnusualCategory array{category_id: int, name: string, total: float, average: float, ratio: float}
  * @phpstan-type BiggestExpense array{id: int, date: string, description: string|null, category: string|null, amount: float, currency: string, amount_primary: float}
  * @phpstan-type PaymentLine array{id: int, name: string, due_date: string, amount: float, currency: string, type: string}
- * @phpstan-type PersonBalance array{name: string, currency: string, balance: float}
  * @phpstan-type Insights array{
  *     period: array{start: string, end: string, is_current: bool},
  *     previous_period: array{start: string, end: string},
@@ -39,7 +38,6 @@ use Carbon\CarbonInterface;
  *     unusual_categories: list<UnusualCategory>,
  *     biggest_expenses: list<BiggestExpense>,
  *     payments: array{days: int, overdue: list<PaymentLine>, upcoming: list<PaymentLine>, overdue_total: float, upcoming_total: float},
- *     people: list<PersonBalance>,
  *     liquidity: string|null,
  *     sentence: string
  * }
@@ -60,7 +58,7 @@ class InsightsService
 
     private const BIGGEST_EXPENSES = 5;
 
-    private const LISTED_PAYMENTS = 10;
+    private const LISTED_PAYMENTS = 5;
 
     /**
      * Create a new insights service instance.
@@ -68,7 +66,6 @@ class InsightsService
     public function __construct(
         private TransactionService $transactionService,
         private PaymentService $paymentService,
-        private CounterpartyService $counterpartyService,
         private LiquidityService $liquidityService,
         private CurrencyService $currencyService,
     ) {}
@@ -111,7 +108,6 @@ class InsightsService
             'unusual_categories' => $this->unusualCategories($spending, $this->history($user, $previous, $previousSpending)),
             'biggest_expenses' => $this->biggestExpenses($user, $period, $figures['currency']),
             'payments' => $this->payments($user),
-            'people' => $this->people($user),
             'liquidity' => $this->liquidityMention($user),
             'sentence' => $this->sentence($figures['spent'], $figures['expense_change'], $figures['currency'], $spentByCategory, $isCurrent),
         ];
@@ -119,7 +115,7 @@ class InsightsService
 
     /**
      * The compact version for the dashboard card: the same numbers and sentence as
-     * forPeriod(), without the history, payments, people and liquidity queries.
+     * forPeriod(), without the history, payments and liquidity queries.
      *
      * @return array{period: array{start: string, end: string, is_current: bool}, currency: string, is_estimate: bool, summary: array{income: float, expenses: float, net: float, transaction_count: int}, sentence: string}
      */
@@ -423,26 +419,6 @@ class InsightsService
     }
 
     /**
-     * What is still open with people: positive means they owe the owner, negative the other way round.
-     *
-     * @return list<PersonBalance>
-     */
-    private function people(User $user): array
-    {
-        $people = [];
-
-        foreach ($this->counterpartyService->balances($user) as $counterparty) {
-            foreach ($counterparty['balances'] as $balance) {
-                if (abs($balance['balance']) >= 0.01) {
-                    $people[] = ['name' => $counterparty['name'], 'currency' => $balance['currency'], 'balance' => $balance['balance']];
-                }
-            }
-        }
-
-        return $people;
-    }
-
-    /**
      * One line about the accounts at risk in the next days, or null when none is.
      */
     private function liquidityMention(User $user): ?string
@@ -455,7 +431,7 @@ class InsightsService
             return null;
         }
 
-        $line = $this->liquidityService->describe($first);
+        $line = "{$first['account_name']}: {$this->liquidityService->describe($first)}";
         $others = $atRisk->count() - 1;
 
         return $others > 0 ? "{$line} (and {$others} more)" : $line;

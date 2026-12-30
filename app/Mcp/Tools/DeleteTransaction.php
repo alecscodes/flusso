@@ -11,7 +11,7 @@ use Laravel\Mcp\Server\Attributes\Name;
 use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 
 #[Name('delete_transaction')]
-#[Description('Delete a transaction; the balances of its accounts are corrected. If it paid a planned payment, that payment becomes open again; if it settled something with a person, those settlements are removed. Confirm with the user first.')]
+#[Description('Delete a transaction; the balances of its accounts are corrected. If it paid a planned payment, that payment becomes open again. Confirm with the user first.')]
 #[IsDestructive]
 class DeleteTransaction extends FlussoTool
 {

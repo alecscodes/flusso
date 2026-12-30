@@ -2,16 +2,13 @@
 
 use App\Http\Controllers\AccountController;
 use App\Http\Controllers\CategoryController;
-use App\Http\Controllers\CounterpartyController;
 use App\Http\Controllers\CurrencyController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\InsightsController;
-use App\Http\Controllers\LiquidityAlertController;
 use App\Http\Controllers\PaymentController;
 use App\Http\Controllers\ReceiptController;
 use App\Http\Controllers\RecurringPaymentController;
 use App\Http\Controllers\RecurringSuggestionController;
-use App\Http\Controllers\SettlementController;
 use App\Http\Controllers\StatementController;
 use App\Http\Controllers\StatementImportController;
 use App\Http\Controllers\TransactionCleanupController;
@@ -65,12 +62,6 @@ Route::middleware('auth')->group(function () {
         Route::patch('{payment}/mark-paid', 'markPaid')->name('mark-paid');
         Route::patch('{payment}/mark-unpaid', 'markUnpaid')->name('mark-unpaid');
     });
-    Route::post('liquidity-alerts/read', [LiquidityAlertController::class, 'markRead'])->name('liquidity-alerts.read');
-    Route::get('counterparties/options', [CounterpartyController::class, 'options'])->name('counterparties.options');
-    Route::resource('counterparties', CounterpartyController::class)->except(['create', 'edit']);
-    Route::post('counterparties/{counterparty}/assign', [CounterpartyController::class, 'assign'])->name('counterparties.assign');
-    Route::post('settlements', [SettlementController::class, 'store'])->name('settlements.store');
-    Route::delete('settlements/{settlement}', [SettlementController::class, 'destroy'])->name('settlements.destroy');
     Route::controller(StatementController::class)->prefix('statements')->name('statements.')->group(function () {
         Route::get('/', 'index')->name('index');
         Route::post('/', 'store')->middleware('throttle:20,1,statements-read')->name('store');

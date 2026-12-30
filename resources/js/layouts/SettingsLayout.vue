@@ -70,7 +70,7 @@ watch(() => page.url, scrollActiveTabIntoView);
 
 <template>
     <AppLayout>
-        <div class="mx-auto max-w-4xl">
+        <div>
             <div class="mb-6 lg:mb-8">
                 <h1
                     class="text-3xl font-semibold tracking-tight text-foreground"

@@ -10,7 +10,6 @@ import { useAppearance } from '@/composables';
 import { dashboard, logout } from '@/routes';
 import { index as accountsIndex } from '@/routes/accounts';
 import { index as categoriesIndex } from '@/routes/categories';
-import { index as counterpartiesIndex } from '@/routes/counterparties';
 import { index as insightsIndex } from '@/routes/insights';
 import { index as paymentsIndex } from '@/routes/payments';
 import { edit as profileEdit } from '@/routes/profile';
@@ -32,7 +31,6 @@ import {
     Sparkles,
     Sun,
     Tag,
-    Users,
     Wallet,
 } from '@lucide/vue';
 import { computed, ref } from 'vue';
@@ -59,7 +57,6 @@ const secondaryNavigation = [
     { name: 'Planned', href: recurringPaymentsIndex.url(), icon: RefreshCw },
     { name: 'Statements', href: statementsIndex.url(), icon: Archive },
     { name: 'Categories', href: categoriesIndex.url(), icon: Tag },
-    { name: 'People', href: counterpartiesIndex.url(), icon: Users },
     { name: 'Settings', href: profileEdit.url(), icon: Settings },
 ];
 

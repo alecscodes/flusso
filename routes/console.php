@@ -13,8 +13,6 @@ Schedule::command('payments:sync')->dailyAt('00:10')->withoutOverlapping();
 Schedule::command('accounts:verify-balances')->daily()
     ->onFailure(fn () => Log::error('Account balances differ from the ledger; run accounts:verify-balances.'));
 
-Schedule::command('liquidity:notify')->dailyAt('07:00')->withoutOverlapping();
-
 // A ChatGPT session ends after 30 days without use.
 Schedule::call(fn () => app(ChatGptConnection::class)->keepAlive())->name('keep chatgpt session')->daily();
 

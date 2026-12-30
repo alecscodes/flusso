@@ -34,16 +34,8 @@ export function usePaymentActions() {
             router.patch(skip.url(payment), {}, options),
         unskip: (payment: Payment) =>
             router.patch(unskip.url(payment), {}, options),
-        markUnpaid: (payment: Payment) => {
-            if (
-                !payment.transaction?.counterparty_id ||
-                confirm(
-                    `Mark "${paymentName(payment)}" as unpaid? Its transaction is deleted, and what was settled with it is removed too.`,
-                )
-            ) {
-                router.patch(markUnpaid.url(payment), {}, options);
-            }
-        },
+        markUnpaid: (payment: Payment) =>
+            router.patch(markUnpaid.url(payment), {}, options),
         remove: (payment: Payment) => {
             if (
                 confirm(

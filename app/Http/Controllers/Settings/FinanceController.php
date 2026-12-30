@@ -22,7 +22,6 @@ class FinanceController extends Controller
 
         return Inertia::render('Settings/Finance', [
             'resetDate' => $user->reset_date,
-            'countAdvancesUntilSettled' => $user->count_advances_until_settled,
             'currentPeriod' => [
                 'start' => $currentPeriod['start']->toDateString(),
                 'end' => $currentPeriod['end']->toDateString(),

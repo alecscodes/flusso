@@ -53,7 +53,7 @@ class TransactionController extends Controller
 
         $transactions = $user->transactions()
             ->filter($filters)
-            ->with(['account', 'category', 'toAccount', 'files', 'counterparty'])
+            ->with(['account', 'category', 'toAccount', 'files'])
             ->orderByDesc('date')
             ->orderByDesc('id')
             ->paginate(50)

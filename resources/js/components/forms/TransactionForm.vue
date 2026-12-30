@@ -5,12 +5,10 @@ import {
     Label,
     ModalFooter,
     SearchableSelect,
-    Switch,
     Textarea,
 } from '@/components/ui';
 import { useDate } from '@/composables';
 import { accountOptions } from '@/lib/accounts';
-import { options as counterpartyOptions } from '@/routes/counterparties';
 import { rates } from '@/routes/currency';
 import type { Account, Category, Transaction } from '@/types';
 import type {
@@ -20,7 +18,7 @@ import type {
 } from '@/types/suggestions';
 import { parseText } from '@/routes/transactions';
 import { router, useForm, useHttp } from '@inertiajs/vue3';
-import { computed, nextTick, onMounted, ref, useId, watch } from 'vue';
+import { computed, nextTick, ref, useId, watch } from 'vue';
 import CategorySuggestion from '@/components/forms/CategorySuggestion.vue';
 import QuickEntryList from '@/components/forms/QuickEntryList.vue';
 import TransactionShortcuts from '@/components/forms/TransactionShortcuts.vue';
@@ -93,9 +91,6 @@ const form = useForm({
         ? toInputFormat(props.transaction.date)
         : toInputFormat(new Date()),
     files: [] as File[],
-    counterparty_id: props.transaction?.counterparty_id?.toString() ?? '',
-    counterparty_name: props.transaction?.counterparty?.name ?? '',
-    is_advance: props.transaction?.is_advance ?? false,
 });
 
 const isTransfer = computed(() => form.type === 'transfer');
@@ -109,9 +104,6 @@ const fieldErrorKeys = [
     'to_amount',
     'description',
     'date',
-    'counterparty_id',
-    'counterparty_name',
-    'is_advance',
 ];
 
 const fileErrors = computed(() =>
@@ -259,60 +251,6 @@ watch([() => form.account_id, () => form.to_account_id], () => {
     form.to_amount = convertedAmount();
 });
 
-// --- Person (advances) -------------------------------------------------------
-
-const people = ref<Array<{ id: number; name: string }>>([]);
-// Until the owner touches the field, an edited transaction keeps the person it has.
-const personEdited = ref(false);
-const personListId = `${formId}-people`;
-
-onMounted(async () => {
-    try {
-        const response = (await http.submit(counterpartyOptions())) as {
-            counterparties: Array<{ id: number; name: string }>;
-        };
-        people.value = response.counterparties;
-
-        if (!form.counterparty_name && form.counterparty_id) {
-            form.counterparty_name =
-                people.value.find(
-                    (p) => p.id.toString() === form.counterparty_id,
-                )?.name ?? '';
-        }
-    } catch {
-        // The field still works as free text.
-    }
-});
-
-const matchedPerson = computed(() =>
-    people.value.find(
-        (p) =>
-            p.name.toLowerCase() ===
-            form.counterparty_name.trim().toLowerCase(),
-    ),
-);
-
-/** " paid by ion ": lower case words between single spaces, so whole words can be compared. */
-const words = (text: string): string => {
-    return ` ${text
-        .toLowerCase()
-        .replace(/[^\p{L}\p{N}]+/gu, ' ')
-        .trim()} `;
-};
-
-// An income whose description names a known person: offered, never applied on its own.
-const suggestedPerson = computed(() => {
-    if (form.type !== 'income' || form.counterparty_name.trim() !== '') {
-        return undefined;
-    }
-
-    const text = words(form.description);
-
-    return [...people.value]
-        .sort((a, b) => b.name.length - a.name.length)
-        .find((p) => text.includes(words(p.name)));
-});
-
 // --- Field resets -----------------------------------------------------------
 
 watch(
@@ -320,10 +258,6 @@ watch(
     () => {
         form.category_id = '';
         form.to_account_id = '';
-
-        if (form.type !== 'expense') {
-            form.is_advance = false;
-        }
     },
 );
 
@@ -481,37 +415,6 @@ const removeFile = (index: number) => {
     form.files.splice(index, 1);
 };
 
-const personFields = (data: {
-    counterparty_name: string;
-    is_advance: boolean;
-}) => {
-    if (isTransfer.value) {
-        return {
-            counterparty_id: '',
-            counterparty_name: '',
-            is_advance: false,
-        };
-    }
-
-    // Untouched edit whose list of people never loaded: keep the person it has.
-    if (
-        !personEdited.value &&
-        props.transaction?.counterparty_id &&
-        people.value.length === 0
-    ) {
-        return {};
-    }
-
-    const name = data.counterparty_name.trim();
-    const known = matchedPerson.value;
-
-    return {
-        counterparty_id: known ? known.id.toString() : '',
-        counterparty_name: known || !name ? '' : name,
-        is_advance: form.type === 'expense' && !!name && data.is_advance,
-    };
-};
-
 const submit = () => {
     form.transform((data) => ({
         ...data,
@@ -519,7 +422,6 @@ const submit = () => {
         to_account_id: isTransfer.value ? data.to_account_id : '',
         // Same-currency transfers arrive 1:1, so the server fills it in.
         to_amount: needsReceivedAmount.value ? data.to_amount : '',
-        ...personFields(data),
     }))[isEditing.value ? 'put' : 'post'](props.action, {
         preserveScroll: true,
         onSuccess: () => {
@@ -546,7 +448,7 @@ const submit = () => {
                         id="quick_entry"
                         v-model="quickText"
                         maxlength="500"
-                        placeholder="e.g. cafea 2.5 cash, mama amazon 40 revolut ieri"
+                        placeholder="e.g. cafea 2.5 cash, amazon 40 revolut ieri"
                         autocomplete="off"
                         @keydown.enter.prevent="readQuickEntry"
                     />
@@ -720,73 +622,6 @@ const submit = () => {
                     :has-category="form.category_id !== ''"
                     @accept="(id) => (form.category_id = id.toString())"
                 />
-            </div>
-
-            <div v-if="!isTransfer" class="space-y-2">
-                <Label for="counterparty_name">
-                    {{ form.type === 'expense' ? 'For person' : 'From person' }}
-                </Label>
-                <Input
-                    id="counterparty_name"
-                    v-model="form.counterparty_name"
-                    name="counterparty_name"
-                    :list="personListId"
-                    maxlength="100"
-                    placeholder="Optional, e.g. Mama"
-                    autocomplete="off"
-                    @input="personEdited = true"
-                />
-                <datalist :id="personListId">
-                    <option v-for="p in people" :key="p.id" :value="p.name" />
-                </datalist>
-                <p
-                    v-if="form.counterparty_name.trim() && !matchedPerson"
-                    class="text-xs text-muted-foreground"
-                >
-                    A new person will be added.
-                </p>
-                <button
-                    v-if="suggestedPerson"
-                    type="button"
-                    class="text-xs text-primary hover:underline"
-                    @click="
-                        form.counterparty_name = suggestedPerson.name;
-                        personEdited = true;
-                    "
-                >
-                    Looks like {{ suggestedPerson.name }}: use them?
-                </button>
-                <p
-                    v-if="
-                        form.errors.counterparty_id ||
-                        form.errors.counterparty_name
-                    "
-                    class="text-sm text-destructive"
-                >
-                    {{
-                        form.errors.counterparty_id ||
-                        form.errors.counterparty_name
-                    }}
-                </p>
-            </div>
-
-            <div
-                v-if="form.type === 'expense' && form.counterparty_name.trim()"
-                class="space-y-1"
-            >
-                <div class="flex items-center justify-between gap-3">
-                    <Label for="is_advance">I paid this for them</Label>
-                    <Switch id="is_advance" v-model="form.is_advance" />
-                </div>
-                <p class="text-xs text-muted-foreground">
-                    They owe you this amount until you settle it.
-                </p>
-                <p
-                    v-if="form.errors.is_advance"
-                    class="text-sm text-destructive"
-                >
-                    {{ form.errors.is_advance }}
-                </p>
             </div>
 
             <div class="space-y-2">
