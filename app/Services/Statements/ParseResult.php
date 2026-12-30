@@ -24,6 +24,15 @@ final readonly class ParseResult
     ) {}
 
     /**
+     * Whether something is left to settle: no lines, a row that could not be read or a sign that could not be told.
+     */
+    public function isIncomplete(): bool
+    {
+        return $this->lines === [] || $this->skippedRows > 0
+            || array_any($this->lines, fn (ParsedLine $line): bool => $line->signUncertain);
+    }
+
+    /**
      * The earliest line date (Y-m-d).
      */
     public function periodStart(): ?string

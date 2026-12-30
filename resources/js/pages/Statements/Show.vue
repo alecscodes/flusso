@@ -588,8 +588,8 @@ const setAside = (line: Line, restore: boolean): void => {
             class="rounded-xl border border-primary/30 bg-primary/10 p-3 text-sm text-foreground"
             role="status"
         >
-            Reading with AI… This can take a few minutes; the lines appear here
-            when it is done.
+            Reading with AI… This can take a few minutes; the result appears
+            here when it is done.
         </p>
         <p
             v-else-if="statement.parse_status === 'ai_partial'"
@@ -611,8 +611,8 @@ const setAside = (line: Line, restore: boolean): void => {
             class="rounded-xl border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive"
             role="alert"
         >
-            AI could not read this file. It is still kept and its text is
-            searchable; you can try Read again.
+            The AI could not read this file; anything below was read without it.
+            The file is kept and you can try Read again.
         </p>
         <p
             v-if="statement.date_order_assumed"

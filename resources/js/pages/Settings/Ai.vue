@@ -51,7 +51,7 @@ const featureLabels: Record<string, { name: string; hint: string }> = {
     },
     statements: {
         name: 'Bank statements',
-        hint: 'Parse uploaded statements when the format is not a plain CSV.',
+        hint: 'Read what Flusso cannot read for sure in a statement: another language, an unusual layout.',
     },
     insights: {
         name: 'Insights',

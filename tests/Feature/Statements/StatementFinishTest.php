@@ -298,7 +298,7 @@ test('when the parsers find nothing and AI is on, the statement is kept and the 
 
 // One upload per case: the statements controller (and the PDF extractor it holds) is reused by
 // every request of a test, so a second upload would still read the first upload's fake text.
-test('nothing is queued when AI is off or the deterministic parsers read the lines', function (bool $aiOn, string $text) {
+test('nothing is queued when AI is off or the deterministic parsers read every line for sure', function (bool $aiOn, string $text) {
     Queue::fake();
 
     if ($aiOn) {
@@ -307,15 +307,19 @@ test('nothing is queued when AI is off or the deterministic parsers read the lin
 
     $user = User::factory()->create();
 
-    statementUploadPdf($user, $text === 'prose' ? statementProseText() : statementUsText());
+    statementUploadPdf($user, match ($text) {
+        'prose' => statementProseText(),
+        'unsigned' => statementAmountColumnText(),
+        default => str_replace(' 2,500.00', '+2,500.00', statementUsText()),
+    });
 
     Queue::assertNothingPushed();
 
     expect($user->statements()->firstOrFail()->parse_status)->toBe(StatementParseStatus::Done);
 })->with([
     'AI off, nothing readable' => [false, 'prose'],
-    'AI off, readable' => [false, 'us'],
-    'AI on, readable' => [true, 'us'],
+    'AI off, signs missing' => [false, 'unsigned'],
+    'AI on, all sure' => [true, 'signed'],
 ]);
 
 test('the queued job reads the text with the model and replaces the lines', function () {
@@ -338,6 +342,124 @@ test('the queued job reads the text with the model and replaces the lines', func
         ->and($statement->period_start->toDateString())->toBe('2024-03-04');
 
     StatementLinesAgent::assertPromptedTimes(1);
+});
+
+/**
+ * What the owner sees of the lines of a statement: "date amount description parsed_by", and "?" for an uncertain sign.
+ *
+ * @return list<string>
+ */
+function statementLineSummary(Statement $statement): array
+{
+    return $statement->lines()->orderBy('posted_on')->orderBy('id')->get()
+        ->map(fn (StatementLine $line) => "{$line->posted_on->format('m-d')} {$line->amount} {$line->description} {$line->parsed_by}".($line->sign_uncertain ? ' ?' : ''))
+        ->all();
+}
+
+/**
+ * Upload a statement with AI on and let the model answer with these lines.
+ *
+ * @param  list<array{date: string, description: string, amount: float}>  $answer
+ */
+function statementCompletedByAi(string $text, array $answer): Statement
+{
+    enableAi();
+    Queue::fake();
+    $user = User::factory()->create();
+    statementUploadPdf($user, $text);
+    $statement = $user->statements()->firstOrFail();
+
+    Queue::assertPushed(ParseStatementWithAi::class, 1);
+    expect($statement->parse_status)->toBe(StatementParseStatus::PendingAi)
+        ->and($statement->lines()->count())->toBeGreaterThan(0);
+
+    StatementLinesAgent::fake([['lines' => $answer]]);
+    (new ParseStatementWithAi($statement->id))->handle(app(StatementService::class));
+
+    return $statement->refresh();
+}
+
+test('the model settles only the signs that were uncertain, and what was read for sure stays', function () {
+    $statement = statementCompletedByAi(statementAmountColumnText(), [
+        ['date' => '2024-03-05', 'description' => 'other words', 'amount' => -45.30],
+        ['date' => '2024-03-07', 'description' => 'wrong about a printed sign', 'amount' => 10.00],
+        ['date' => '2024-03-08', 'description' => 'wrong about CR', 'amount' => -15.00],
+    ]);
+
+    expect(statementLineSummary($statement))->toBe([
+        '03-05 -45.30 PAGAMENTO POS COOP ai',
+        '03-06 80.00 PAGAMENTO POS ENEL pdf ?',
+        '03-07 -10.00 COMMISSIONE pdf',
+        '03-08 15.00 RIMBORSO pdf',
+    ])->and($statement->parse_status)->toBe(StatementParseStatus::Done)
+        ->and($statement->parser)->toBe('pdf');
+});
+
+test('two equal amounts on one day keep their doubt when the model gives them different signs', function () {
+    $text = implode("\n", [
+        'Data       Descrizione                      Importo',
+        '05/03/2024 BONIFICO ROSSI                     50,00',
+        '05/03/2024 BONIFICO BIANCHI                   50,00',
+        '06/03/2024 BONIFICO VERDI                     60,00',
+        '06/03/2024 BONIFICO NERI                      60,00',
+    ]);
+
+    $statement = statementCompletedByAi($text, [
+        ['date' => '2024-03-05', 'description' => 'a', 'amount' => -50],
+        ['date' => '2024-03-05', 'description' => 'b', 'amount' => 50],
+        ['date' => '2024-03-06', 'description' => 'c', 'amount' => -60],
+        ['date' => '2024-03-06', 'description' => 'd', 'amount' => -60],
+    ]);
+
+    expect(statementLineSummary($statement))->toBe([
+        '03-05 50.00 BONIFICO ROSSI pdf ?',
+        '03-05 50.00 BONIFICO BIANCHI pdf ?',
+        '03-06 -60.00 BONIFICO VERDI ai',
+        '03-06 -60.00 BONIFICO NERI ai',
+    ]);
+});
+
+test('the model adds the rows that could not be read, but never more than were skipped', function (array $extra, array $lines, int $skipped) {
+    $text = implode("\n", [
+        'Data          Descrizione                   Importo      Saldo',
+        '05 mar 2024   Supermercato                  -45,30     954,70',
+        '06 xyz 2024   Farmacia                      -10,00     944,70',
+    ]);
+
+    $statement = statementCompletedByAi($text, [['date' => '2024-03-05', 'description' => 'Supermercato', 'amount' => -45.30], ...$extra]);
+
+    expect(statementLineSummary($statement))->toBe($lines)->and($statement->skipped_rows)->toBe($skipped);
+})->with([
+    'the missing row' => [
+        [['date' => '2024-03-06', 'description' => 'Farmacia', 'amount' => -10]],
+        ['03-05 -45.30 Supermercato pdf', '03-06 -10.00 Farmacia ai'], 0,
+    ],
+    'a balance taken for a movement too' => [
+        [['date' => '2024-03-06', 'description' => 'Farmacia', 'amount' => -10], ['date' => '2024-03-06', 'description' => 'Saldo', 'amount' => 944.70]],
+        ['03-05 -45.30 Supermercato pdf'], 1,
+    ],
+]);
+
+test('when the model does not help, the lines read without it stay and are still flagged', function () {
+    $statement = statementCompletedByAi(statementAmountColumnText(), []);
+
+    expect($statement->parse_status)->toBe(StatementParseStatus::AiFailed)
+        ->and($statement->lines()->count())->toBe(4)
+        ->and($statement->lines()->where('sign_uncertain', true)->count())->toBe(2);
+});
+
+test('a sign the owner checked while the model was reading is not overwritten', function () {
+    enableAi();
+    Queue::fake();
+    [$user, , $statement] = statementUnsignedStatement();
+    $line = $statement->lines()->where('sign_uncertain', true)->firstOrFail();
+    actingAs($user)->post(route('statements.confirm-line-sign', [$statement, $line]));
+    StatementLinesAgent::fake([['lines' => [['date' => '2024-03-05', 'description' => 'x', 'amount' => -45.30]]]]);
+
+    (new ParseStatementWithAi($statement->id))->handle(app(StatementService::class));
+
+    expect($line->refresh()->amount)->toBe('45.30')
+        ->and($statement->refresh()->parse_status)->toBe(StatementParseStatus::Done);
 });
 
 test('a model that reads nothing leaves the statement marked as not read by the AI', function () {

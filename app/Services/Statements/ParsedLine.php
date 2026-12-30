@@ -23,4 +23,12 @@ final readonly class ParsedLine
         public string $parsedBy,
         public bool $signUncertain = false,
     ) {}
+
+    /**
+     * The day and the size of the amount: what stays the same whoever reads the sign.
+     */
+    public function key(): string
+    {
+        return $this->date.'|'.ltrim($this->amount, '-');
+    }
 }

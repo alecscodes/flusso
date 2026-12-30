@@ -13,7 +13,7 @@ use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
- * The model-assisted read of a statement the deterministic parsers could not read.
+ * The model-assisted read of a statement the deterministic parsers could not read for sure.
  * It can take minutes (one model call per chunk of text), so it never runs in the
  * upload request. One try only: a failed read shows as "AI could not read this
  * file" and the owner decides whether to read it again.

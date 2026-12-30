@@ -115,7 +115,7 @@ class StatementService
 
     /**
      * Read the text, lines (replacing the open ones), search index and matches of the file.
-     * The deterministic parsers answer here; when they find nothing and the model may be
+     * The deterministic parsers answer here; when they leave something open and the model may be
      * asked, the statement waits for the queued ParseStatementWithAi job. Lines it already has
      * are only replaced once new ones exist.
      */
@@ -130,7 +130,7 @@ class StatementService
         $textTruncated = strlen($text) > self::MAX_TEXT_BYTES;
         $text = mb_strcut((string) mb_convert_encoding(str_replace("\0", '', $text), 'UTF-8', 'UTF-8'), 0, self::MAX_TEXT_BYTES);
         $result = $this->parser->parse($text, ! $statement->isPdf());
-        $needsAi = $result->lines === [] && $text !== '' && $this->ai->isAvailable();
+        $needsAi = $result->isIncomplete() && $text !== '' && $this->ai->isAvailable();
 
         $outcome = $this->replaceLines($statement, $result, [
             'extracted_text' => $text === '' ? null : $text,
@@ -147,7 +147,8 @@ class StatementService
 
     /**
      * The model-assisted read of a statement waiting for it (the queued job's work).
-     * Whatever the model finds replaces the lines; nothing usable is a failed read.
+     * It fills in what the deterministic parsers left open. When they read nothing, whatever the
+     * model finds replaces the lines, and nothing usable is a failed read.
      */
     public function completeWithAi(Statement $statement): void
     {
@@ -155,24 +156,23 @@ class StatementService
             return;
         }
 
-        $result = $this->ai->parse((string) $statement->extracted_text);
+        $text = (string) $statement->extracted_text;
+        $read = $this->parser->parse($text, ! $statement->isPdf());
+        $result = $read->lines === [] ? $this->ai->parse($text) : $this->ai->complete($read, $text);
 
         if ($result === null) {
-            $this->markAiFailed($statement->id);
+            $this->markAiFailed($statement->id); // the lines read without it stay, flagged where they need a look
 
             return;
         }
 
         $outcome = $this->replaceLines($statement, $result, [
             'parse_status' => $result->partial ? StatementParseStatus::AiPartial : StatementParseStatus::Done,
-        ]);
+        ], isFromAi: true);
 
         if ($outcome === StatementReadOutcome::Refused) {
             // The owner decided a line meanwhile: the lines they work with stay, and nothing is waited for any more.
-            Statement::query()
-                ->whereKey($statement->id)
-                ->where('parse_status', StatementParseStatus::PendingAi->value)
-                ->update(['parse_status' => StatementParseStatus::Done->value]);
+            $this->stopWaiting($statement->id, StatementParseStatus::Done);
         }
     }
 
@@ -181,10 +181,18 @@ class StatementService
      */
     public function markAiFailed(int $statementId): void
     {
+        $this->stopWaiting($statementId, StatementParseStatus::AiFailed);
+    }
+
+    /**
+     * Give a statement that is still waiting for the model another status.
+     */
+    private function stopWaiting(int $statementId, StatementParseStatus $status): void
+    {
         Statement::query()
             ->whereKey($statementId)
             ->where('parse_status', StatementParseStatus::PendingAi->value)
-            ->update(['parse_status' => StatementParseStatus::AiFailed->value]);
+            ->update(['parse_status' => $status->value]);
     }
 
     /**
@@ -219,14 +227,15 @@ class StatementService
      * line stops everything (Refused), and so does a file read again while the model was reading it.
      *
      * @param  array<string, mixed>  $attributes  what else to save on the statement
+     * @param  bool  $isFromAi  the model was asked, so the statement must still be waiting for it
      */
-    private function replaceLines(Statement $statement, ParseResult $result, array $attributes): StatementReadOutcome
+    private function replaceLines(Statement $statement, ParseResult $result, array $attributes, bool $isFromAi = false): StatementReadOutcome
     {
-        return DB::transaction(function () use ($statement, $result, $attributes) {
+        return DB::transaction(function () use ($statement, $result, $attributes, $isFromAi) {
             Statement::query()->whereKey($statement->id)->lockForUpdate()->value('id');
             $statement->refresh();
 
-            if ($this->hasDecidedLines($statement) || ($result->parser === 'ai' && $statement->parse_status !== StatementParseStatus::PendingAi)) {
+            if ($this->hasDecidedLines($statement) || ($isFromAi && $statement->parse_status !== StatementParseStatus::PendingAi)) {
                 return StatementReadOutcome::Refused;
             }
 
