@@ -123,10 +123,10 @@ Flusso automatically bans IPs for suspicious activity:
 
 **Automatic bans triggered by:**
 
-- 2 failed login attempts
-- Accessing non-existent routes (e.g. `/wp-admin`)
-- Finds the visitor's IP from the proxy headers (Cloudflare, `X-Real-IP`, `X-Forwarded-For`), which are only believed when the request comes from a private network, Cloudflare or an IP in `TRUSTED_PROXIES`
-- Not using Cloudflare? Turn off **This site is behind Cloudflare** in **Settings → Banned IPs**, otherwise visitors could fake their address
+- 2 failed login attempts within an hour, without a successful login in between
+- Accessing non-existent routes (e.g. `/wp-admin`) with a program; a wrong address opened in a browser bans nobody
+- Finds the visitor's IP from the proxy headers (Cloudflare, `X-Forwarded-For`), which are only believed when the request comes from a private network, Cloudflare or an IP in `TRUSTED_PROXIES`
+- Cloudflare's headers only count when Cloudflare itself sent the request. Not using it? Turn off **This site is behind Cloudflare** in **Settings → Banned IPs**
 - With Cloudflare in front, let the server's firewall accept ports 80/443 only from Cloudflare
 
 Bans expire after 90 days (`ip:unban --expired` runs daily).
@@ -157,7 +157,7 @@ Set `APP_URL` to the public https URL. The OAuth signing keys live in `storage/a
 mkdir -p storage/app/oauth && test -f storage/app/oauth/oauth-private.key || php artisan passport:keys --no-interaction
 ```
 
-`/mcp`, `/oauth/*` and `/.well-known/*` are exempt from the bot blocker and the IP ban. Access tokens last 30 days, refresh tokens a year; revoke access by deleting rows in `oauth_access_tokens`.
+The connector's own addresses (`/mcp`, the OAuth ones and their discovery documents) are exempt from the bot blocker and never cause a ban. Access tokens last 30 days, refresh tokens a year; revoke access in **Settings → Connected Apps**.
 
 ### ✨ AI (optional)
 
@@ -186,8 +186,8 @@ Flusso stops after 1,000 AI requests a month unless you change the limit. Local 
 
 | Category | Technology |
 |----------|-----------|
-| **Backend** | Laravel 12 · PHP 8.4+ |
-| **Frontend** | Vue 3 · Inertia v2 · Tailwind CSS v4 |
+| **Backend** | Laravel 13 · PHP 8.4+ |
+| **Frontend** | Vue 3 · Inertia v3 · Tailwind CSS v4 |
 | **Database** | SQLite (MySQL/PostgreSQL supported) |
 | **Deployment** | Docker · Hosting |
 | **Testing** | Pest PHP v4 |
@@ -237,7 +237,7 @@ npm run build            # Build for production
 
 ## 📄 License
 
-This project is open-sourced software licensed under the [MIT License](LICENSE).
+This project is open-sourced software licensed under the MIT License.
 
 ---
 

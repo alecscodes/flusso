@@ -6,7 +6,6 @@ use App\Enums\TransactionType;
 use App\Models\Account;
 use App\Models\Category;
 use App\Models\Statement;
-use App\Models\StatementLine;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Services\Statements\StatementMatcher;
@@ -14,73 +13,15 @@ use App\Services\TransactionService;
 
 use function Pest\Laravel\actingAs;
 
-/**
- * @return array{0: User, 1: Account, 2: Statement}
- */
-function statementImportSetup(string $currency = 'EUR', bool $linked = true): array
-{
-    $user = User::factory()->create();
-    $account = Account::factory()->create(['user_id' => $user->id, 'currency' => $currency, 'balance' => 1000]);
-    $statement = Statement::factory()->create(['user_id' => $user->id, 'account_id' => $linked ? $account->id : null]);
-
-    return [$user, $account, $statement];
-}
-
-/**
- * @param  array<string, mixed>  $attributes
- */
-function statementImportLine(Statement $statement, float $amount, array $attributes = []): StatementLine
-{
-    return StatementLine::factory()->create([
-        'statement_id' => $statement->id,
-        'user_id' => $statement->user_id,
-        'posted_on' => '2024-03-10',
-        'amount' => $amount,
-        'currency' => 'EUR',
-        'description' => 'Some line',
-        ...$attributes,
-    ]);
-}
-
-function statementImportCategory(User $user, CategoryType $type = CategoryType::Expense, string $name = 'Food'): Category
+function statementCategory(User $user, CategoryType $type = CategoryType::Expense, string $name = 'Food'): Category
 {
     return Category::factory()->create(['user_id' => $user->id, 'type' => $type, 'name' => $name]);
 }
 
-/**
- * @param  array<string, mixed>  $attributes
- */
-function statementImportTransaction(Account $account, string $date, float $amount, array $attributes = []): Transaction
-{
-    return Transaction::factory()->create([
-        'user_id' => $account->user_id,
-        'account_id' => $account->id,
-        'date' => $date,
-        'amount' => $amount,
-        'type' => TransactionType::Expense,
-        'description' => null,
-        'category_id' => null,
-        ...$attributes,
-    ]);
-}
-
-/**
- * @param  list<StatementLine>  $lines
- * @param  array<string, mixed>  $extra
- * @return array<string, mixed>
- */
-function statementImportPayload(array $lines, array $extra = []): array
-{
-    return [
-        'lines' => array_map(fn (StatementLine $line) => ['id' => $line->id], $lines),
-        ...$extra,
-    ];
-}
-
 test('the sign decides the type and the amount is copied exactly, moving the balance through the ledger', function () {
-    [$user, $account, $statement] = statementImportSetup();
-    $out = statementImportLine($statement, -13.70, ['posted_on' => '2024-03-02', 'description' => 'Coffee']);
-    $in = statementImportLine($statement, 1500.25, ['posted_on' => '2024-03-03', 'description' => 'Salary']);
+    [$user, $account, $statement] = statementSetup();
+    $out = statementLine($statement, -13.70, ['posted_on' => '2024-03-02', 'description' => 'Coffee']);
+    $in = statementLine($statement, 1500.25, ['posted_on' => '2024-03-03', 'description' => 'Salary']);
 
     actingAs($user)
         ->post(route('statements.import-lines', $statement), statementImportPayload([$out, $in]))
@@ -103,10 +44,10 @@ test('the sign decides the type and the amount is copied exactly, moving the bal
 });
 
 test('the owner can change the description and pick a category', function () {
-    [$user, , $statement] = statementImportSetup();
-    $category = statementImportCategory($user);
-    $edited = statementImportLine($statement, -8.00, ['description' => 'CARD PAYMENT 0042']);
-    $untouched = statementImportLine($statement, -9.00, ['description' => 'Original text']);
+    [$user, , $statement] = statementSetup();
+    $category = statementCategory($user);
+    $edited = statementLine($statement, -8.00, ['description' => 'CARD PAYMENT 0042']);
+    $untouched = statementLine($statement, -9.00, ['description' => 'Original text']);
 
     actingAs($user)->post(route('statements.import-lines', $statement), [
         'lines' => [
@@ -123,9 +64,9 @@ test('the owner can change the description and pick a category', function () {
 });
 
 test('a line already in the app is linked at the last moment and not duplicated', function () {
-    [$user, $account, $statement] = statementImportSetup();
-    $existing = statementImportTransaction($account, '2024-03-11', 12.50);
-    $line = statementImportLine($statement, -12.50);
+    [$user, $account, $statement] = statementSetup();
+    $existing = statementTransaction($account, '2024-03-11', 12.50);
+    $line = statementLine($statement, -12.50);
 
     actingAs($user)
         ->post(route('statements.import-lines', $statement), statementImportPayload([$line]))
@@ -137,9 +78,9 @@ test('a line already in the app is linked at the last moment and not duplicated'
 });
 
 test('two genuinely identical lines both become transactions, even in separate imports', function () {
-    [$user, , $statement] = statementImportSetup();
-    $first = statementImportLine($statement, -3.50, ['description' => 'Coffee']);
-    $second = statementImportLine($statement, -3.50, ['description' => 'Coffee']);
+    [$user, , $statement] = statementSetup();
+    $first = statementLine($statement, -3.50, ['description' => 'Coffee']);
+    $second = statementLine($statement, -3.50, ['description' => 'Coffee']);
 
     actingAs($user)->post(route('statements.import-lines', $statement), statementImportPayload([$first]));
     actingAs($user)->post(route('statements.import-lines', $statement), statementImportPayload([$second]));
@@ -149,8 +90,8 @@ test('two genuinely identical lines both become transactions, even in separate i
 });
 
 test('importing the same line twice never creates two transactions', function () {
-    [$user, $account, $statement] = statementImportSetup();
-    $line = statementImportLine($statement, -20.00);
+    [$user, $account, $statement] = statementSetup();
+    $line = statementLine($statement, -20.00);
     $payload = statementImportPayload([$line]);
 
     actingAs($user)->post(route('statements.import-lines', $statement), $payload);
@@ -162,9 +103,9 @@ test('importing the same line twice never creates two transactions', function ()
 });
 
 test('a line in another currency than the account is refused and nothing is converted', function () {
-    [$user, $account, $statement] = statementImportSetup('RON');
-    $euro = statementImportLine($statement, -10.00, ['currency' => 'EUR']);
-    $lei = statementImportLine($statement, -11.00, ['currency' => 'RON']);
+    [$user, $account, $statement] = statementSetup('RON');
+    $euro = statementLine($statement, -10.00, ['currency' => 'EUR']);
+    $lei = statementLine($statement, -11.00, ['currency' => 'RON']);
 
     actingAs($user)->post(route('statements.import-lines', $statement), statementImportPayload([$euro, $lei]));
 
@@ -177,8 +118,8 @@ test('a line in another currency than the account is refused and nothing is conv
 });
 
 test('a line without a currency takes the currency of the account', function () {
-    [$user, , $statement] = statementImportSetup();
-    $line = statementImportLine($statement, -4.00, ['currency' => null]);
+    [$user, , $statement] = statementSetup();
+    $line = statementLine($statement, -4.00, ['currency' => null]);
 
     actingAs($user)->post(route('statements.import-lines', $statement), statementImportPayload([$line]));
 
@@ -187,9 +128,9 @@ test('a line without a currency takes the currency of the account', function () 
 });
 
 test('a zero line is refused while the others go on', function () {
-    [$user, , $statement] = statementImportSetup();
-    $zero = statementImportLine($statement, 0.00);
-    $good = statementImportLine($statement, -5.00);
+    [$user, , $statement] = statementSetup();
+    $zero = statementLine($statement, 0.00);
+    $good = statementLine($statement, -5.00);
 
     actingAs($user)
         ->post(route('statements.import-lines', $statement), statementImportPayload([$zero, $good]))
@@ -200,9 +141,9 @@ test('a zero line is refused while the others go on', function () {
 });
 
 test('an unexpected error rolls the whole batch back, leaving no half-imported line', function () {
-    [$user, $account, $statement] = statementImportSetup();
-    $first = statementImportLine($statement, -1.00);
-    $second = statementImportLine($statement, -2.00);
+    [$user, $account, $statement] = statementSetup();
+    $first = statementLine($statement, -1.00);
+    $second = statementLine($statement, -2.00);
 
     // A real failure in the middle of the batch, after the first transaction was created and its line updated.
     $created = 0;
@@ -225,8 +166,8 @@ test('an unexpected error rolls the whole batch back, leaving no half-imported l
 });
 
 test('a statement without an account needs one to be chosen', function () {
-    [$user, $account, $statement] = statementImportSetup(linked: false);
-    $line = statementImportLine($statement, -6.00);
+    [$user, $account, $statement] = statementSetup(linked: false);
+    $line = statementLine($statement, -6.00);
 
     actingAs($user)
         ->post(route('statements.import-lines', $statement), statementImportPayload([$line]))
@@ -243,9 +184,9 @@ test('a statement without an account needs one to be chosen', function () {
 });
 
 test('a statement without an account still detects what is already in the chosen account', function () {
-    [$user, $account, $statement] = statementImportSetup(linked: false);
-    statementImportTransaction($account, '2024-03-10', 6.00);
-    $line = statementImportLine($statement, -6.00);
+    [$user, $account, $statement] = statementSetup(linked: false);
+    statementTransaction($account, '2024-03-10', 6.00);
+    $line = statementLine($statement, -6.00);
 
     actingAs($user)->post(route('statements.import-lines', $statement), statementImportPayload([$line], ['account_id' => $account->id]));
 
@@ -254,9 +195,9 @@ test('a statement without an account still detects what is already in the chosen
 });
 
 test('the account of a linked statement cannot be overridden', function () {
-    [$user, $account, $statement] = statementImportSetup();
+    [$user, $account, $statement] = statementSetup();
     $other = Account::factory()->create(['user_id' => $user->id, 'currency' => 'EUR']);
-    $line = statementImportLine($statement, -6.00);
+    $line = statementLine($statement, -6.00);
 
     actingAs($user)->post(route('statements.import-lines', $statement), statementImportPayload([$line], ['account_id' => $other->id]));
 
@@ -264,8 +205,8 @@ test('the account of a linked statement cannot be overridden', function () {
 });
 
 test('an archived account cannot be imported into', function () {
-    [$user, $account, $statement] = statementImportSetup();
-    $line = statementImportLine($statement, -6.00);
+    [$user, $account, $statement] = statementSetup();
+    $line = statementLine($statement, -6.00);
     $account->delete();
 
     actingAs($user)
@@ -276,9 +217,9 @@ test('an archived account cannot be imported into', function () {
 });
 
 test('another users account is rejected', function () {
-    [$user, , $statement] = statementImportSetup(linked: false);
+    [$user, , $statement] = statementSetup(linked: false);
     $foreign = Account::factory()->create(['currency' => 'EUR']);
-    $line = statementImportLine($statement, -6.00);
+    $line = statementLine($statement, -6.00);
 
     actingAs($user)
         ->post(route('statements.import-lines', $statement), statementImportPayload([$line], ['account_id' => $foreign->id]))
@@ -288,9 +229,9 @@ test('another users account is rejected', function () {
 });
 
 test('categories are whitelisted: own and of the right kind', function () {
-    [$user, , $statement] = statementImportSetup();
+    [$user, , $statement] = statementSetup();
     $foreign = Category::factory()->create(['type' => CategoryType::Expense]);
-    $line = statementImportLine($statement, -6.00);
+    $line = statementLine($statement, -6.00);
 
     actingAs($user)
         ->post(route('statements.import-lines', $statement), ['lines' => [['id' => $line->id, 'category_id' => $foreign->id]]])
@@ -298,9 +239,9 @@ test('categories are whitelisted: own and of the right kind', function () {
 
     expect(Transaction::query()->count())->toBe(0);
 
-    $salary = statementImportCategory($user, CategoryType::Income, 'Salary');
-    $expense = statementImportLine($statement, -7.00);
-    $income = statementImportLine($statement, 50.00);
+    $salary = statementCategory($user, CategoryType::Income, 'Salary');
+    $expense = statementLine($statement, -7.00);
+    $income = statementLine($statement, 50.00);
 
     actingAs($user)->post(route('statements.import-lines', $statement), [
         'lines' => [
@@ -315,12 +256,12 @@ test('categories are whitelisted: own and of the right kind', function () {
 });
 
 test('lines of another statement or another user cannot be imported', function () {
-    [$user, , $statement] = statementImportSetup();
-    [, , $otherStatement] = statementImportSetup();
+    [$user, , $statement] = statementSetup();
+    [, , $otherStatement] = statementSetup();
     $sameUserOtherStatement = Statement::factory()->create(['user_id' => $user->id]);
 
-    $foreignLine = statementImportLine($otherStatement, -6.00);
-    $siblingLine = statementImportLine($sameUserOtherStatement, -6.00);
+    $foreignLine = statementLine($otherStatement, -6.00);
+    $siblingLine = statementLine($sameUserOtherStatement, -6.00);
 
     foreach ([$foreignLine, $siblingLine] as $line) {
         actingAs($user)
@@ -332,9 +273,9 @@ test('lines of another statement or another user cannot be imported', function (
 });
 
 test('another users statement cannot be imported from, ignored in or restored in', function () {
-    [$user] = statementImportSetup();
-    [, $foreignAccount, $foreignStatement] = statementImportSetup();
-    $line = statementImportLine($foreignStatement, -6.00);
+    [$user] = statementSetup();
+    [, $foreignAccount, $foreignStatement] = statementSetup();
+    $line = statementLine($foreignStatement, -6.00);
 
     actingAs($user)->post(route('statements.import-lines', $foreignStatement), statementImportPayload([$line]))->assertForbidden();
     actingAs($user)->post(route('statements.ignore-line', [$foreignStatement, $line]))->assertForbidden();
@@ -346,8 +287,8 @@ test('another users statement cannot be imported from, ignored in or restored in
 });
 
 test('guests are sent to the login', function () {
-    [, , $statement] = statementImportSetup();
-    $line = statementImportLine($statement, -6.00);
+    [, , $statement] = statementSetup();
+    $line = statementLine($statement, -6.00);
 
     $this->post(route('statements.import-lines', $statement), statementImportPayload([$line]))->assertRedirect(route('login'));
     $this->post(route('statements.ignore-line', [$statement, $line]))->assertRedirect(route('login'));
@@ -355,13 +296,13 @@ test('guests are sent to the login', function () {
 });
 
 test('only unmatched lines can be imported', function () {
-    [$user, $account, $statement] = statementImportSetup();
-    $existing = statementImportTransaction($account, '2024-01-01', 1.00);
+    [$user, $account, $statement] = statementSetup();
+    $existing = statementTransaction($account, '2024-01-01', 1.00);
 
     $lines = [];
 
     foreach ([StatementLineStatus::Matched, StatementLineStatus::Imported, StatementLineStatus::Ignored] as $status) {
-        $lines[] = statementImportLine($statement, -9.00, [
+        $lines[] = statementLine($statement, -9.00, [
             'match_status' => $status,
             'matched_transaction_id' => $status === StatementLineStatus::Ignored ? null : $existing->id,
         ]);
@@ -375,14 +316,14 @@ test('only unmatched lines can be imported', function () {
 });
 
 test('import all takes every unmatched line, with categories from the history', function () {
-    [$user, $account, $statement] = statementImportSetup();
-    $food = statementImportCategory($user);
-    statementImportTransaction($account, '2023-12-01', 40.00, ['description' => 'Lidl Market', 'category_id' => $food->id]);
+    [$user, $account, $statement] = statementSetup();
+    $food = statementCategory($user);
+    statementTransaction($account, '2023-12-01', 40.00, ['description' => 'Lidl Market', 'category_id' => $food->id]);
 
-    $known = statementImportLine($statement, -15.00, ['description' => 'Lidl Market']);
-    $unknown = statementImportLine($statement, -16.00, ['description' => 'Something odd']);
-    $edited = statementImportLine($statement, -17.00, ['description' => 'Lidl Market']);
-    $ignored = statementImportLine($statement, -18.00, ['match_status' => StatementLineStatus::Ignored]);
+    $known = statementLine($statement, -15.00, ['description' => 'Lidl Market']);
+    $unknown = statementLine($statement, -16.00, ['description' => 'Something odd']);
+    $edited = statementLine($statement, -17.00, ['description' => 'Lidl Market']);
+    $ignored = statementLine($statement, -18.00, ['match_status' => StatementLineStatus::Ignored]);
 
     actingAs($user)
         ->post(route('statements.import-lines', $statement), [
@@ -404,7 +345,7 @@ test('import all takes every unmatched line, with categories from the history', 
 });
 
 test('selecting nothing is a validation error', function () {
-    [$user, , $statement] = statementImportSetup();
+    [$user, , $statement] = statementSetup();
 
     actingAs($user)
         ->post(route('statements.import-lines', $statement), ['lines' => []])
@@ -412,8 +353,8 @@ test('selecting nothing is a validation error', function () {
 });
 
 test('a line can be ignored and restored', function () {
-    [$user, , $statement] = statementImportSetup();
-    $line = statementImportLine($statement, -6.00);
+    [$user, , $statement] = statementSetup();
+    $line = statementLine($statement, -6.00);
 
     actingAs($user)->post(route('statements.ignore-line', [$statement, $line]))->assertSessionHas('inertia.flash_data.toast.message', 'Line ignored.');
     expect($line->fresh()->match_status)->toBe(StatementLineStatus::Ignored);
@@ -423,10 +364,10 @@ test('a line can be ignored and restored', function () {
 });
 
 test('only an unmatched line can be ignored and only an ignored one restored', function () {
-    [$user, $account, $statement] = statementImportSetup();
-    $transaction = statementImportTransaction($account, '2024-03-10', 6.00);
-    $matched = statementImportLine($statement, -6.00, ['match_status' => StatementLineStatus::Matched, 'matched_transaction_id' => $transaction->id]);
-    $imported = statementImportLine($statement, -7.00, ['match_status' => StatementLineStatus::Imported, 'matched_transaction_id' => $transaction->id]);
+    [$user, $account, $statement] = statementSetup();
+    $transaction = statementTransaction($account, '2024-03-10', 6.00);
+    $matched = statementLine($statement, -6.00, ['match_status' => StatementLineStatus::Matched, 'matched_transaction_id' => $transaction->id]);
+    $imported = statementLine($statement, -7.00, ['match_status' => StatementLineStatus::Imported, 'matched_transaction_id' => $transaction->id]);
 
     actingAs($user)->post(route('statements.ignore-line', [$statement, $matched]));
     actingAs($user)->post(route('statements.ignore-line', [$statement, $imported]));
@@ -437,9 +378,9 @@ test('only an unmatched line can be ignored and only an ignored one restored', f
 });
 
 test('a restored line that is already in the app comes back matched', function () {
-    [$user, $account, $statement] = statementImportSetup();
-    $transaction = statementImportTransaction($account, '2024-03-10', 6.00);
-    $line = statementImportLine($statement, -6.00, ['match_status' => StatementLineStatus::Ignored]);
+    [$user, $account, $statement] = statementSetup();
+    $transaction = statementTransaction($account, '2024-03-10', 6.00);
+    $line = statementLine($statement, -6.00, ['match_status' => StatementLineStatus::Ignored]);
 
     actingAs($user)->post(route('statements.restore-line', [$statement, $line]));
 
@@ -448,9 +389,9 @@ test('a restored line that is already in the app comes back matched', function (
 });
 
 test('a line of another statement is not found under this one', function () {
-    [$user, , $statement] = statementImportSetup();
+    [$user, , $statement] = statementSetup();
     $other = Statement::factory()->create(['user_id' => $user->id]);
-    $line = statementImportLine($other, -6.00);
+    $line = statementLine($other, -6.00);
 
     actingAs($user)->post(route('statements.ignore-line', [$statement, $line]))->assertNotFound();
 
@@ -458,8 +399,8 @@ test('a line of another statement is not found under this one', function () {
 });
 
 test('deleting an imported transaction returns its line to unmatched on the next match run', function (bool $forceDelete) {
-    [$user, $account, $statement] = statementImportSetup();
-    $line = statementImportLine($statement, -6.00);
+    [$user, $account, $statement] = statementSetup();
+    $line = statementLine($statement, -6.00);
 
     actingAs($user)->post(route('statements.import-lines', $statement), statementImportPayload([$line]));
 
@@ -480,11 +421,11 @@ test('deleting an imported transaction returns its line to unmatched on the next
 })->with(['soft delete' => [false], 'force delete' => [true]]);
 
 test('the page offers categories of the owner only and suggests one from the history', function () {
-    [$user, $account, $statement] = statementImportSetup();
-    $food = statementImportCategory($user);
+    [$user, $account, $statement] = statementSetup();
+    $food = statementCategory($user);
     Category::factory()->create(['type' => CategoryType::Expense, 'name' => 'Foreign']);
-    statementImportTransaction($account, '2023-12-01', 40.00, ['description' => 'Lidl Market', 'category_id' => $food->id]);
-    $line = statementImportLine($statement, -15.00, ['description' => 'Lidl Market']);
+    statementTransaction($account, '2023-12-01', 40.00, ['description' => 'Lidl Market', 'category_id' => $food->id]);
+    $line = statementLine($statement, -15.00, ['description' => 'Lidl Market']);
 
     actingAs($user)
         ->get(route('statements.show', $statement))
@@ -505,11 +446,11 @@ test('the page offers categories of the owner only and suggests one from the his
 });
 
 test('the page tells what importing everything would add, per currency', function () {
-    [$user, , $statement] = statementImportSetup();
-    statementImportLine($statement, -13.70);
-    statementImportLine($statement, 1500.25);
-    statementImportLine($statement, -2.50, ['currency' => 'RON']);
-    statementImportLine($statement, -99.99, ['match_status' => StatementLineStatus::Ignored]);
+    [$user, , $statement] = statementSetup();
+    statementLine($statement, -13.70);
+    statementLine($statement, 1500.25);
+    statementLine($statement, -2.50, ['currency' => 'RON']);
+    statementLine($statement, -99.99, ['match_status' => StatementLineStatus::Ignored]);
 
     actingAs($user)
         ->get(route('statements.show', $statement))
@@ -524,8 +465,8 @@ test('the page tells what importing everything would add, per currency', functio
 });
 
 test('a line with an uncertain sign is refused until the owner flips it or confirms it', function () {
-    [$user, $account, $statement] = statementImportSetup();
-    $line = statementImportLine($statement, 40.00, ['description' => 'Unsure', 'sign_uncertain' => true]);
+    [$user, $account, $statement] = statementSetup();
+    $line = statementLine($statement, 40.00, ['description' => 'Unsure', 'sign_uncertain' => true]);
 
     actingAs($user)->post(route('statements.import-lines', $statement), statementImportPayload([$line]));
 
@@ -541,10 +482,77 @@ test('a line with an uncertain sign is refused until the owner flips it or confi
 });
 
 test('only the owner can confirm a sign', function () {
-    [, , $statement] = statementImportSetup();
-    $line = statementImportLine($statement, 40.00, ['sign_uncertain' => true]);
+    [, , $statement] = statementSetup();
+    $line = statementLine($statement, 40.00, ['sign_uncertain' => true]);
 
     actingAs(User::factory()->create())->post(route('statements.confirm-line-sign', [$statement, $line]))->assertForbidden();
 
     expect($line->fresh()->sign_uncertain)->toBeTrue();
 });
+
+test('a line rounded up by hand is not imported a second time unless forced', function () {
+    [$user, $account, $statement] = statementSetup();
+    statementTransaction($account, '2024-03-10', 14);
+    $line = statementLine($statement, -13.70);
+
+    actingAs($user)->post(route('statements.import-lines', $statement), ['import_all' => true, 'lines' => []])
+        ->assertSessionHas('inertia.flash_data.toast.message', 'Imported 0 lines. 1 refused: Matches 1 transaction already in the app: ignore it or import it on its own. (1)');
+
+    expect(Transaction::query()->count())->toBe(1)
+        ->and($line->refresh()->match_status)->toBe(StatementLineStatus::Unmatched);
+
+    actingAs($user)->post(route('statements.import-lines', $statement), ['lines' => [['id' => $line->id, 'force' => true]]]);
+
+    expect(Transaction::query()->pluck('amount')->all())->toBe(['14.00', '13.70'])
+        ->and($line->refresh()->match_status)->toBe(StatementLineStatus::Imported);
+});
+
+test('a line with an uncertain sign is not linked to a transaction either', function () {
+    [$user, $account, $statement] = statementSetup();
+    statementTransaction($account, '2024-03-10', 45.30, ['type' => TransactionType::Income]);
+    $line = statementLine($statement, 45.30, ['sign_uncertain' => true]);
+
+    actingAs($user)->post(route('statements.import-lines', $statement), statementImportPayload([$line]));
+
+    expect($line->refresh()->match_status)->toBe(StatementLineStatus::Unmatched)
+        ->and($line->matched_transaction_id)->toBeNull();
+});
+
+test('a line with an uncertain sign is matched only once the owner confirms it', function (string $route) {
+    [$user, $account, $statement] = statementSetup();
+    $income = statementTransaction($account, '2024-03-10', 45.30, ['type' => TransactionType::Income]);
+    $line = statementLine($statement, 45.30, ['sign_uncertain' => true]);
+
+    actingAs($user)->patch(route('statements.update', $statement), ['account_id' => $account->id])->assertSessionHasNoErrors();
+    expect($line->refresh()->match_status)->toBe(StatementLineStatus::Unmatched);
+
+    actingAs($user)->post(route($route, ['statement' => $statement, 'line' => $line]))->assertRedirect();
+    expect($line->refresh()->match_status)->toBe(StatementLineStatus::Matched)
+        ->and($line->matched_transaction_id)->toBe($income->id);
+})->with(['statements.confirm-line-sign', 'statements.confirm-all-signs']);
+
+test('a statement without an account can be imported into two accounts, one line each', function () {
+    [$user, $first, $statement] = statementSetup(linked: false);
+    $second = Account::factory()->create(['user_id' => $user->id, 'currency' => 'EUR', 'balance' => 500]);
+    $toFirst = statementLine($statement, -6.00);
+    $toSecond = statementLine($statement, -6.00);
+
+    actingAs($user)->post(route('statements.import-lines', $statement), statementImportPayload([$toFirst], ['account_id' => $first->id]));
+    actingAs($user)->post(route('statements.import-lines', $statement), statementImportPayload([$toSecond], ['account_id' => $second->id]));
+
+    expect($toFirst->refresh()->matchedTransaction->account_id)->toBe($first->id)
+        ->and($toSecond->refresh()->matchedTransaction->account_id)->toBe($second->id)
+        ->and($first->refresh()->balance)->toBe('994.00')
+        ->and($second->refresh()->balance)->toBe('494.00');
+});
+
+test('every action on a line looks for it in the statement of the address only', function (string $route) {
+    [$user, , $statement] = statementSetup();
+    $line = statementLine(Statement::factory()->create(['user_id' => $user->id]), 6.00, ['sign_uncertain' => true]);
+
+    actingAs($user)->post(route($route, [$statement, $line]))->assertNotFound();
+
+    expect($line->refresh()->amount)->toBe('6.00')
+        ->and($line->sign_uncertain)->toBeTrue()
+        ->and($line->match_status)->toBe(StatementLineStatus::Unmatched);
+})->with(['statements.ignore-line', 'statements.restore-line', 'statements.flip-line-sign', 'statements.confirm-line-sign']);

@@ -5,17 +5,22 @@ namespace App\Http\Controllers\Settings;
 use App\Ai\Agents\ConnectionCheckAgent;
 use App\Enums\AiFeature;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Settings\AiModelsRequest;
 use App\Http\Requests\Settings\AiSettingsUpdateRequest;
 use App\Services\Ai\AiManager;
 use App\Services\Ai\AiSettings;
 use App\Services\Ai\AiUsage;
 use App\Services\Ai\ChatGptConnection;
 use App\Services\Ai\ClaudeCode;
+use App\Services\Ai\ModelCatalog;
+use App\Services\Ai\ProviderFailure;
 use App\Support\FlashToast;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
+use Throwable;
 
 class AiController extends Controller
 {
@@ -46,12 +51,36 @@ class AiController extends Controller
                 'limit_reached' => $ai->isPlanLimitReached(AiSettings::CHATGPT),
             ],
             'claudeCode' => ['installed' => $claudeCode->isInstalled(), 'home' => $claudeCode->home(), 'limit_reached' => $ai->isPlanLimitReached(AiSettings::CLAUDE_CODE)],
-            'chatgptModels' => Inertia::defer(fn () => $chatGpt->isConnected() ? $chatGpt->models() : []),
             'drivers' => AiSettings::DRIVERS,
             'features' => array_map(fn (AiFeature $feature) => $feature->value, AiFeature::cases()),
         ]);
     }
 
+    /**
+     * List the models of the provider in the form, saved or not, or say why that did not work.
+     */
+    public function models(AiModelsRequest $request, AiSettings $settings, ModelCatalog $catalog): JsonResponse
+    {
+        $config = $settings->fromForm($request->validated());
+        $missing = $catalog->missing($config);
+
+        if ($missing !== null) {
+            return response()->json(['models' => [], 'problem' => $missing]);
+        }
+
+        try {
+            return response()->json(['models' => $catalog->models($config), 'problem' => null]);
+        } catch (Throwable $exception) {
+            return response()->json([
+                'models' => [],
+                'problem' => ProviderFailure::describe($exception, $settings->usableKey($config)) ?? 'The provider did not list its models.',
+            ]);
+        }
+    }
+
+    /**
+     * Save the AI settings, and say so when the stored key did not survive a change of provider.
+     */
     public function update(AiSettingsUpdateRequest $request, AiSettings $settings): RedirectResponse
     {
         $hadKey = $settings->hasApiKey();

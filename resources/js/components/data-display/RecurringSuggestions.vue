@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { Badge, Button, Card, CardContent } from '@/components/ui';
-import { useDate } from '@/composables';
+import { useCurrency, useDate } from '@/composables';
 import { intervalLabel } from '@/lib/utils';
 import { dismiss } from '@/routes/planned-payments/suggestions';
 import type { RecurringSuggestion } from '@/types';
 import { router } from '@inertiajs/vue3';
 import { ChevronDown, Lightbulb } from '@lucide/vue';
 import { computed, ref } from 'vue';
-import AmountDisplay from './AmountDisplay.vue';
+import AmountDisplay from '@/components/data-display/AmountDisplay.vue';
 
 interface Props {
     /** Undefined while the deferred prop is still loading. */
@@ -20,21 +20,22 @@ const emit = defineEmits<{
     create: [suggestion: RecurringSuggestion];
 }>();
 
+const { formatCurrency } = useCurrency();
 const { formatDate } = useDate();
 
 const open = ref(false);
 const loading = computed(() => props.suggestions === undefined);
 
-function hide(
+const hide = (
     suggestion: RecurringSuggestion,
     kind: 'not_recurring' | 'temporary',
-) {
+) => {
     router.post(
         dismiss().url,
         { key: suggestion.key, kind },
         { preserveScroll: true },
     );
-}
+};
 </script>
 
 <template>
@@ -111,11 +112,21 @@ function hide(
                         />
                         <p
                             v-if="suggestion.price_jumped"
-                            class="text-sm text-amber-600 dark:text-amber-400"
+                            class="text-sm text-amber-700 dark:text-amber-400"
                         >
-                            Was {{ suggestion.previous_amount }}, last charge
-                            {{ suggestion.amount }}
-                            {{ suggestion.currency }}
+                            Was
+                            {{
+                                formatCurrency(
+                                    suggestion.previous_amount,
+                                    suggestion.currency,
+                                )
+                            }}, last charge
+                            {{
+                                formatCurrency(
+                                    suggestion.amount,
+                                    suggestion.currency,
+                                )
+                            }}
                         </p>
                         <p class="text-sm text-muted-foreground">
                             Last {{ formatDate(suggestion.last_date) }} · next

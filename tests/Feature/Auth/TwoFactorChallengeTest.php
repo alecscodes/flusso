@@ -43,3 +43,22 @@ test('two factor challenge can be rendered', function () {
             ->component('Auth/TwoFactorChallenge')
         );
 });
+
+test('somebody who has the password cannot try more than 20 codes in an hour', function () {
+    $this->freezeTime();
+    $user = User::factory()->create(['two_factor_secret' => encrypt('JBSWY3DPEHPK3PXP'), 'two_factor_recovery_codes' => encrypt('[]'), 'two_factor_confirmed_at' => now()]);
+    $try = fn () => $this->withSession(['login.id' => $user->id])->post(route('two-factor.login.store'), ['code' => '000000']);
+
+    foreach (range(1, 4) as $minute) {
+        foreach (range(1, 5) as $attempt) {
+            $try()->assertRedirect(route('two-factor.login'));
+        }
+
+        $try()->assertTooManyRequests();
+        $this->travel(61)->seconds();
+    }
+
+    $try()->assertTooManyRequests();
+    $this->travel(1)->hours();
+    $try()->assertRedirect(route('two-factor.login'));
+});

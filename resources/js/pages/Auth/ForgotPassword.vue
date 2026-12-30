@@ -10,18 +10,19 @@ setLayoutProps({
 });
 
 interface Props {
-    status?: string;
+    status: string | null;
 }
 
 defineProps<Props>();
 </script>
 
 <template>
-    <Head title="Forgot Password" />
+    <Head title="Forgot password" />
 
     <div
         v-if="status"
-        class="mb-6 rounded-xl bg-emerald-500/10 p-4 text-sm text-emerald-600 dark:text-emerald-400"
+        role="status"
+        class="mb-6 rounded-xl bg-emerald-500/10 p-4 text-sm text-emerald-700 dark:text-emerald-400"
     >
         {{ status }}
     </div>
@@ -46,7 +47,7 @@ defineProps<Props>();
         </div>
 
         <Button type="submit" class="w-full" :loading="processing">
-            Send Reset Link
+            Send reset link
         </Button>
     </Form>
 

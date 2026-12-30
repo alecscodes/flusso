@@ -30,6 +30,8 @@ class TrustedProxies
     ];
 
     /**
+     * List every trusted range, with the ones of the deployment added.
+     *
      * @param  string|null  $extra  comma-separated IPs or CIDR ranges
      * @return list<string>
      */
@@ -40,6 +42,9 @@ class TrustedProxies
         return [...IpUtils::PRIVATE_SUBNETS, ...self::CLOUDFLARE, ...array_values(array_filter($extra))];
     }
 
+    /**
+     * Determine if the headers of this peer are believed.
+     */
     public static function contains(?string $ip): bool
     {
         return $ip !== null && $ip !== '' && IpUtils::checkIp($ip, (array) config('trustedproxy.proxies'));
@@ -58,6 +63,9 @@ class TrustedProxies
         }
     }
 
+    /**
+     * Remember whether Cloudflare is in front of this site.
+     */
     public static function setBehindCloudflare(bool $enabled): void
     {
         Setting::set(self::CLOUDFLARE_KEY, $enabled ? '1' : '0');
@@ -81,12 +89,18 @@ class TrustedProxies
     }
 
     /**
-     * Whether this request really came through Cloudflare, directly or through a proxy that can be believed.
+     * Whether this request really came through Cloudflare. Its own headers prove nothing, because any visitor
+     * can send them: the address that connected to the outermost proxy of this site has to be Cloudflare's.
      */
     public static function cameThroughCloudflare(Request $request): bool
     {
-        $peer = $request->server('REMOTE_ADDR');
+        $address = $request->server('REMOTE_ADDR');
+        $forwardedFor = array_map(trim(...), explode(',', (string) $request->server('HTTP_X_FORWARDED_FOR')));
 
-        return $request->server('HTTP_CF_RAY') !== null && (self::contains($peer) || self::isCloudflare($peer));
+        while (self::contains($address) && ! self::isCloudflare($address)) {
+            $address = array_pop($forwardedFor);
+        }
+
+        return self::isCloudflare($address);
     }
 }

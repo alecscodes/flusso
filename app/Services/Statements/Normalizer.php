@@ -2,6 +2,7 @@
 
 namespace App\Services\Statements;
 
+use App\Support\Money;
 use Illuminate\Support\Str;
 
 /**
@@ -13,8 +14,14 @@ final class Normalizer
     /** A date as printed in a statement line (regex fragment, needs the /u flag). */
     public const DATE_PATTERN = '\d{4}-\d{2}-\d{2}|\d{1,2}[\/.\-]\d{1,2}[\/.\-](?:\d{4}|\d{2})|\d{1,2}[ \-]\p{L}{3,9}\.?[ \-](?:\d{4}|\d{2})|\p{L}{3,9}\.? \d{1,2}, \d{4}';
 
-    /** An amount with two decimals, either 1.234,56 or 1,234.56 (regex fragment, needs the /u and /i flags). */
-    public const AMOUNT_PATTERN = '[-+\x{2212}\x{2013}\x{2014}\x{FE63}\x{FF0D}]?\(?[€$£]?\s?(?:\d{1,3}(?:[.,\']\d{3})+|\d+)[.,]\d{2}\)?(?:[-\x{2212}\x{2013}\x{2014}\x{FE63}\x{FF0D}]|\s?(?:CR|DR)\b)?';
+    /**
+     * An amount with two decimals: 1.234,56, 1,234.56 or 1 234,56 (regex fragment, needs the /u and /i flags).
+     * A plain space groups thousands only where a column gap comes before the amount: "COOP 12 345,00" is 345,00.
+     */
+    public const AMOUNT_PATTERN = '[-+\x{2212}\x{2013}\x{2014}\x{FE63}\x{FF0D}]?\(?[€$£]?\s?(?:\d{1,3}(?:[.,\'\x{00A0}\x{202F}]\d{3})+|(?<=\s{2}|\s{2}\S|\s{2}\S.)\d{1,3}(?: \d{3})+|\d+)[.,]\d{2}\)?(?:[-\x{2212}\x{2013}\x{2014}\x{FE63}\x{FF0D}]|\s?(?:CR|DR)\b)?';
+
+    /** A currency printed after an amount: only real codes, because a word of three letters can follow a number too (regex fragment, needs the /u and /i flags). */
+    public const CURRENCY_PATTERN = 'EUR|RON|LEI|USD|GBP|CHF|CZK|HUF|PLN|SEK|NOK|DKK|BGN|ISK|TRY|MDL|UAH|RSD|ALL|MKD|BAM|GEL|CAD|AUD|NZD|JPY|CNY|HKD|SGD|KRW|THB|IDR|INR|MYR|PHP|VND|AED|SAR|QAR|ILS|EGP|MAD|TND|ZAR|KES|BRL|MXN|ARS|CLP|COP|PEN|€|\$|£';
 
     /** Characters PDFs and spreadsheets print for a minus: U+2212, en dash, em dash, small hyphen-minus, fullwidth hyphen-minus. */
     private const MINUS_CHARACTERS = ["\u{2212}", "\u{2013}", "\u{2014}", "\u{FE63}", "\u{FF0D}"];
@@ -28,9 +35,11 @@ final class Normalizer
 
     /**
      * A signed amount with two decimals ("-1234.56"), from 1.234,56 / 1,234.56 /
-     * (12.50) / 12,50- / 12.50 DR and similar. Null when it is not a number.
+     * (12.50) / 12,50- / 12.50 DR and similar. Null when it is not a number, or has more
+     * than the ten digits a transaction may have. `$dotDecimal` says that a lone dot is
+     * always the decimal one, so that 1.234 is not read as thousands.
      */
-    public static function amount(string $value): ?string
+    public static function amount(string $value, bool $dotDecimal = false): ?string
     {
         $value = trim(str_replace(["\u{00A0}", "\u{2009}", "\u{202F}"], ' ', self::unifyMinus($value)));
         $negative = false;
@@ -57,15 +66,18 @@ final class Normalizer
             return null;
         }
 
-        $value = self::withDotDecimal($value);
+        if (! $dotDecimal || str_contains($value, ',')) {
+            $value = self::withDotDecimal($value);
+        }
 
-        if (preg_match('/^\d{1,12}(\.\d+)?$/', $value) !== 1) {
+        if (preg_match('/^(\d{1,10})(?:\.(\d+))?$/', $value, $matches) !== 1) {
             return null;
         }
 
-        $number = round((float) $value, 2);
+        // Rounded on the third decimal, in whole numbers.
+        $cents = intdiv((int) ($matches[1].str_pad(substr($matches[2] ?? '', 0, 3), 3, '0')) + 5, 10);
 
-        return ($negative && $number != 0 ? '-' : '').number_format($number, 2, '.', '');
+        return Money::decimal($negative ? -$cents : $cents);
     }
 
     /**
@@ -120,17 +132,6 @@ final class Normalizer
     }
 
     /**
-     * Whether the all-numeric dates of a column are day-first: false only when one
-     * of them has a month in first position (e.g. "01/31/2024").
-     *
-     * @param  list<string>  $values
-     */
-    public static function detectDayFirst(array $values): bool
-    {
-        return self::dateOrder($values)['dayFirst'];
-    }
-
-    /**
      * The order of the all-numeric dates ("03/04/2024") of a whole file: any date
      * with a first number above 12 proves day-first, one with a second number above
      * 12 proves month-first. Without proof it is day-first, and `assumed` says that
@@ -176,6 +177,9 @@ final class Normalizer
         return trim((string) preg_replace('/\s+/', ' ', $value));
     }
 
+    /**
+     * The number with a dot for the decimals and nothing between the thousands.
+     */
     private static function withDotDecimal(string $value): string
     {
         $lastComma = strrpos($value, ',');
@@ -204,11 +208,17 @@ final class Normalizer
         return $isThousands ? str_replace($separator, '', $value) : $before.'.'.$after;
     }
 
+    /**
+     * The month of an English, Italian or Romanian name, full or shortened.
+     */
     private static function monthNumber(string $name): ?int
     {
         return self::MONTHS[Str::ascii(mb_strtolower(mb_substr($name, 0, 3)))] ?? null;
     }
 
+    /**
+     * The 'Y-m-d' date of its parts (24 is 2024), or null when there is no such day.
+     */
     private static function buildDate(int $year, int $month, int $day): ?string
     {
         if ($year < 100) {

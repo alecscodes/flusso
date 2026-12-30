@@ -5,41 +5,39 @@ namespace App\Services;
 use App\Models\Transaction;
 use App\Models\TransactionFile;
 use Illuminate\Http\UploadedFile;
-use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use RuntimeException;
-use Throwable;
 
+/**
+ * Stores the attachments of transactions. Call it inside a database transaction:
+ * what it stored is removed again when that rolls back.
+ */
 class FileUploadService
 {
     /**
-     * @param  array<int, mixed>  $files
-     * @return Collection<int, TransactionFile>
+     * Store the uploaded files and attach them to the transaction.
+     *
+     * @param  array<int, UploadedFile>  $files
      */
-    public function handleTransactionFiles(Transaction $transaction, array $files): Collection
+    public function handleTransactionFiles(Transaction $transaction, array $files): void
     {
-        $uploadedFiles = collect();
-
         foreach ($files as $file) {
-            if (! $file instanceof UploadedFile) {
-                continue;
-            }
-
             $path = $file->store('transaction-files', 'local');
 
             throw_unless(is_string($path), RuntimeException::class, 'The attachment could not be stored.');
 
-            $uploadedFiles->push($transaction->files()->create([
+            $this->removeOnRollBack($path);
+
+            $transaction->files()->create([
                 'filename' => basename($path),
                 'original_filename' => $file->getClientOriginalName(),
                 'mime_type' => $file->getMimeType(),
                 'size' => $file->getSize(),
                 'path' => $path,
-            ]));
+            ]);
         }
-
-        return $uploadedFiles;
     }
 
     /**
@@ -53,18 +51,22 @@ class FileUploadService
 
         throw_unless($disk->copy($sourcePath, $path), RuntimeException::class, 'The attachment could not be copied.');
 
-        try {
-            return $transaction->files()->create([
-                'filename' => basename($path),
-                'original_filename' => $originalFilename,
-                'mime_type' => $disk->mimeType($sourcePath) ?: 'application/octet-stream',
-                'size' => $disk->size($sourcePath),
-                'path' => $path,
-            ]);
-        } catch (Throwable $exception) {
-            $disk->delete($path);
+        $this->removeOnRollBack($path);
 
-            throw $exception;
-        }
+        return $transaction->files()->create([
+            'filename' => basename($path),
+            'original_filename' => $originalFilename,
+            'mime_type' => $disk->mimeType($sourcePath) ?: 'application/octet-stream',
+            'size' => $disk->size($sourcePath),
+            'path' => $path,
+        ]);
+    }
+
+    /**
+     * Delete the stored file if the open database transaction rolls back: no row would point to it.
+     */
+    private function removeOnRollBack(string $path): void
+    {
+        DB::afterRollBack(fn () => Storage::disk('local')->delete($path));
     }
 }

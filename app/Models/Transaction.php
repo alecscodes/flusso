@@ -17,6 +17,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 
 /**
@@ -44,41 +45,38 @@ class Transaction extends Model
         'date',
         'to_account_id',
         'to_amount',
-        'counterparty_id',
-        'is_advance',
     ];
 
     /**
-     * Mirrors the column defaults, so a freshly created transaction has the attributes too.
-     *
-     * @var array<string, mixed>
+     * Get the attributes that should be cast.
      */
-    protected $attributes = ['counterparty_id' => null, 'is_advance' => false];
-
     protected function casts(): array
     {
         return [
             'type' => TransactionType::class,
             'amount' => 'decimal:2',
             'to_amount' => 'decimal:2',
-            'is_advance' => 'boolean',
             'date' => DateOnly::class,
         ];
     }
 
+    /**
+     * Register the model's events.
+     */
     protected static function booted(): void
     {
-        // Files go with the row only when it is gone for good, so a soft delete (e.g. marking a payment unpaid) can be restored.
+        // The database deletes the file rows together with the transaction, so they are read before it.
         static::forceDeleting(function (Transaction $transaction) {
-            $transaction->files()->get()->each(function (TransactionFile $file) {
-                $usedElsewhere = TransactionFile::where('path', $file->path)->whereKeyNot($file->id)->exists();
+            $transaction->load('files');
+        });
 
-                if (! $usedElsewhere) {
-                    Storage::disk('local')->delete($file->path);
-                }
+        // Files go only when the row is gone for good, so a soft delete (e.g. marking a payment unpaid) can be restored.
+        static::forceDeleted(function (Transaction $transaction) {
+            $paths = $transaction->files->pluck('path');
 
-                $file->delete();
-            });
+            DB::afterCommit(fn () => Storage::disk('local')->delete(
+                $paths->diff(TransactionFile::whereIn('path', $paths)->pluck('path'))->all(),
+            ));
         });
     }
 
@@ -93,69 +91,71 @@ class Transaction extends Model
         return static::onlyTrashed()->where('deleted_at', '<=', now()->subDays(30));
     }
 
-    /** @return BelongsTo<User, $this> */
+    /**
+     * Get the user that owns the transaction.
+     *
+     * @return BelongsTo<User, $this>
+     */
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
     }
 
-    /** @return BelongsTo<Account, $this> */
+    /**
+     * Get the account the money is booked on, archived or not.
+     *
+     * @return BelongsTo<Account, $this>
+     */
     public function account(): BelongsTo
     {
         return $this->belongsTo(Account::class)->withTrashed();
     }
 
-    /** @return BelongsTo<Account, $this> */
+    /**
+     * Get the account a transfer goes to, archived or not.
+     *
+     * @return BelongsTo<Account, $this>
+     */
     public function toAccount(): BelongsTo
     {
         return $this->belongsTo(Account::class, 'to_account_id')->withTrashed();
     }
 
-    /** @return BelongsTo<Category, $this> */
+    /**
+     * Get the category, deleted or not: history keeps its name.
+     *
+     * @return BelongsTo<Category, $this>
+     */
     public function category(): BelongsTo
     {
-        return $this->belongsTo(Category::class);
+        return $this->belongsTo(Category::class)->withTrashed();
     }
 
-    /** @return BelongsTo<RecurringPayment, $this> */
+    /**
+     * Get the planned payment (rule) the transaction paid.
+     *
+     * @return BelongsTo<RecurringPayment, $this>
+     */
     public function recurringPayment(): BelongsTo
     {
         return $this->belongsTo(RecurringPayment::class);
     }
 
-    /** @return BelongsTo<Counterparty, $this> */
-    public function counterparty(): BelongsTo
-    {
-        return $this->belongsTo(Counterparty::class);
-    }
-
     /**
-     * Settlements that cover this expense (an advance), one per income.
+     * Get the payment (occurrence) the transaction paid.
      *
-     * @return HasMany<TransactionSettlement, $this>
+     * @return HasOne<Payment, $this>
      */
-    public function settlementsAsExpense(): HasMany
-    {
-        return $this->hasMany(TransactionSettlement::class, 'expense_transaction_id');
-    }
-
-    /**
-     * Settlements this income pays, one per expense.
-     *
-     * @return HasMany<TransactionSettlement, $this>
-     */
-    public function settlementsAsIncome(): HasMany
-    {
-        return $this->hasMany(TransactionSettlement::class, 'income_transaction_id');
-    }
-
-    /** @return HasOne<Payment, $this> */
     public function payment(): HasOne
     {
         return $this->hasOne(Payment::class);
     }
 
-    /** @return HasMany<TransactionFile, $this> */
+    /**
+     * Get the files attached to the transaction.
+     *
+     * @return HasMany<TransactionFile, $this>
+     */
     public function files(): HasMany
     {
         return $this->hasMany(TransactionFile::class);
@@ -169,12 +169,14 @@ class Transaction extends Model
      */
     public function scopeForAccount(Builder $query, int $accountId): Builder
     {
-        return $query->where(fn (Builder $q) => $q
+        return $query->where(fn (Builder $query) => $query
             ->where('account_id', $accountId)
             ->orWhere('to_account_id', $accountId));
     }
 
     /**
+     * Transactions in the category.
+     *
      * @param  Builder<Transaction>  $query
      * @return Builder<Transaction>
      */
@@ -205,12 +207,12 @@ class Transaction extends Model
     public function scopeInPeriod(Builder $query, CarbonInterface|string|null $startDate, CarbonInterface|string|null $endDate): Builder
     {
         return $query
-            ->when($startDate, fn (Builder $q) => $q->where('date', '>=', Date::parse($startDate)->toDateString()))
-            ->when($endDate, fn (Builder $q) => $q->where('date', '<=', Date::parse($endDate)->toDateString()));
+            ->when($startDate, fn (Builder $query) => $query->where('date', '>=', Date::parse($startDate)->toDateString()))
+            ->when($endDate, fn (Builder $query) => $query->where('date', '<=', Date::parse($endDate)->toDateString()));
     }
 
     /**
-     * The transaction list filters, shared by the Transactions page and the MCP search.
+     * The transaction list filters (already validated), shared by the Transactions page and the MCP search.
      *
      * @param  Builder<Transaction>  $query
      * @param  array{search?: string|null, account_id?: int|string|null, category_id?: int|string|null, type?: string|null, date_start?: string|null, date_end?: string|null}  $filters
@@ -219,16 +221,13 @@ class Transaction extends Model
     public function scopeFilter(Builder $query, array $filters): Builder
     {
         return $query
-            ->when(is_string($filters['search'] ?? null) && $filters['search'] !== '', fn (Builder $q) => $q->where(function (Builder $q) use ($filters) {
-                $q->where('description', 'like', '%'.$filters['search'].'%');
-
-                if (is_numeric($filters['search'])) {
-                    $q->orWhere('amount', $filters['search'])->orWhere('to_amount', $filters['search']);
-                }
-            }))
-            ->when(filled($filters['account_id'] ?? null), fn ($q) => $q->forAccount((int) $filters['account_id']))
-            ->when(filled($filters['category_id'] ?? null), fn ($q) => $q->forCategory((int) $filters['category_id']))
-            ->when(in_array($filters['type'] ?? null, array_column(TransactionType::cases(), 'value'), true), fn (Builder $q) => $q->where('type', $filters['type']))
+            ->when(filled($filters['search'] ?? null), fn (Builder $query) => $query->where(fn (Builder $query) => $query
+                // % and _ are searched for as typed, not as wildcards.
+                ->whereRaw("description like ? escape '!'", ['%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $filters['search']).'%'])
+                ->when(is_numeric($filters['search']), fn (Builder $query) => $query->orWhere('amount', $filters['search'])->orWhere('to_amount', $filters['search']))))
+            ->when(filled($filters['account_id'] ?? null), fn ($query) => $query->forAccount((int) $filters['account_id']))
+            ->when(filled($filters['category_id'] ?? null), fn ($query) => $query->forCategory((int) $filters['category_id']))
+            ->when(filled($filters['type'] ?? null), fn (Builder $query) => $query->where('type', $filters['type']))
             ->inPeriod($filters['date_start'] ?? null, $filters['date_end'] ?? null);
     }
 }

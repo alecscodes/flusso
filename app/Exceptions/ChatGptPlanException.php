@@ -11,6 +11,9 @@ use RuntimeException;
  */
 class ChatGptPlanException extends RuntimeException
 {
+    /**
+     * Create a new chat gpt plan exception instance.
+     */
     public function __construct(public readonly string $errorCode, public readonly int $status = 0)
     {
         parent::__construct('ChatGPT plan request failed.');
@@ -35,6 +38,9 @@ class ChatGptPlanException extends RuntimeException
         return $this->errorCode === 'subscription_sharing_usage_limit_exceeded';
     }
 
+    /**
+     * The account or plan may not be used in other apps.
+     */
     public function isNotEligible(): bool
     {
         return $this->errorCode === 'subscription_sharing_user_not_eligible';

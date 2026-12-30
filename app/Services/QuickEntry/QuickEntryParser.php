@@ -53,6 +53,8 @@ class QuickEntryParser
     private const TIME_OF_DAY_WORDS = ['seara', 'dimineata', 'noaptea', 'diseara', 'sera', 'mattina', 'morning', 'evening', 'night'];
 
     /**
+     * Read every line (or part between semicolons) into an entry, or hand it back as not understood.
+     *
      * @param  array<int, array{id: int, name: string, currency: string}>  $accounts  the owner's own accounts, nobody else's
      * @return array{entries: list<array{type: string, amount: string, currency: string|null, account_id: int|null, description: string|null, date: string}>, unparsed: list<string>}
      */
@@ -105,6 +107,8 @@ class QuickEntryParser
     }
 
     /**
+     * Read one entry, or null when it has no amount.
+     *
      * @param  array<int, array{id: int, name: string, currency: string}>  $accounts
      * @return array{type: string, amount: string, currency: string|null, account_id: int|null, description: string|null, date: string}|null
      */
@@ -120,7 +124,10 @@ class QuickEntryParser
 
         // Words and unambiguous dates first.
         foreach (array_keys($tokens) as $index) {
-            if ($date === null) {
+            // "abonament 3 luni 40" lasts three months; in "pizza 17 luni" the only number is the amount, so it is Monday.
+            $isMonths = $keys[$index] === 'luni' && ctype_digit($keys[$index - 1] ?? '') && count(preg_grep('/\d/', $keys) ?: []) > 1;
+
+            if ($date === null && ! $isMonths) {
                 $found = $this->dateFromToken($lower[$index], $keys[$index], $today);
 
                 if ($found !== null) {
@@ -297,6 +304,9 @@ class QuickEntryParser
         return null;
     }
 
+    /**
+     * The currency a word names, or null when it names none.
+     */
     private function currencyOf(string $lower, string $key): ?string
     {
         return $lower === '€' ? 'EUR' : (self::CURRENCY_WORDS[$key] ?? null);
@@ -351,6 +361,9 @@ class QuickEntryParser
         return $date !== null && $date->greaterThan($today) ? $this->validDate($today->year - 1, $month, $day) : $date;
     }
 
+    /**
+     * The day in the app timezone, or null when it does not exist.
+     */
     private function validDate(int $year, int $month, int $day): ?CarbonImmutable
     {
         if ($year < 1900 || $year > 2200 || ! checkdate($month, $day, $year)) {
@@ -451,6 +464,8 @@ class QuickEntryParser
     }
 
     /**
+     * Mark words as used, so they stay out of the description.
+     *
      * @param  array<int, bool>  $consumed
      * @param  array<int, int>  $indexes
      */

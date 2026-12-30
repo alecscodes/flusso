@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { inject } from 'vue';
-import { modalFooterId } from './modalFooter';
+import { modalFooterId } from '@/components/ui/modalFooter';
 
 /**
  * Renders its buttons in the surrounding Modal's footer so Save stays visible

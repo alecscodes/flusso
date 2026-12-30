@@ -19,6 +19,41 @@ function dueDates(RecurringPayment $rule): array
     return $rule->payments()->orderBy('occurrence')->get()->map(fn (Payment $payment) => $payment->due_date->toDateString())->all();
 }
 
+/**
+ * The first occurrences as "number date state".
+ *
+ * @return list<string>
+ */
+function scheduleRows(RecurringPayment $rule, int $limit = 50): array
+{
+    return $rule->payments()->orderBy('occurrence')->limit($limit)->get()->map(fn (Payment $payment) => $payment->occurrence.' '.$payment->due_date->toDateString().' '.match (true) {
+        $payment->isPaid() => 'paid',
+        $payment->skipped_at !== null => 'skipped',
+        $payment->is_overridden => 'edited',
+        default => 'due',
+    })->all();
+}
+
+/**
+ * Pays the first occurrences of a rule.
+ */
+function payFirst(RecurringPayment $rule, int $count): void
+{
+    foreach ($rule->payments()->orderBy('occurrence')->limit($count)->get() as $payment) {
+        actingAs($rule->user)->patch(route('payments.mark-paid', $payment))->assertSessionHasNoErrors();
+    }
+}
+
+/**
+ * Edits a rule through the form.
+ *
+ * @param  array<string, mixed>  $overrides
+ */
+function editRule(RecurringPayment $rule, array $overrides): void
+{
+    actingAs($rule->user)->put(route('planned-payments.update', $rule), plannedPaymentInput($rule->fresh(), $overrides))->assertSessionHasNoErrors();
+}
+
 test('an installment plan is generated up front and editing it changes the unpaid payments from today on', function () {
     $this->travelTo('2026-04-15 12:00:00');
     $user = User::factory()->create();
@@ -220,7 +255,7 @@ test('a deleted rule keeps its paid history and loses what is still owed', funct
     $rule = plannedPayment($user, ['start_date' => '2026-01-01', 'installments' => 3]);
     actingAs($user)->patch(route('payments.mark-paid', $rule->payments()->where('occurrence', 0)->first()))->assertRedirect();
 
-    actingAs($user)->delete(route('planned-payments.destroy', $rule))->assertRedirect(route('planned-payments.index'));
+    actingAs($user)->delete(route('planned-payments.destroy', $rule))->assertRedirect(route('planned-payments.index'))->assertInertiaFlash('toast.message', 'Planned payment deleted.');
 
     expect(RecurringPayment::find($rule->id))->toBeNull()
         ->and(Payment::where('recurring_payment_id', $rule->id)->count())->toBe(1)
@@ -320,18 +355,15 @@ test('unpaid past-due occurrences are never deleted when the schedule shrinks', 
     expect(dueDates($rule))->toBe(['2026-03-10', '2026-04-10']);
 });
 
-test('an upcoming occurrence is never moved into the past by a rule edit', function () {
+test('an upcoming occurrence is never moved into the past by a sync', function () {
     $this->travelTo('2026-04-15 12:00:00');
-    $user = User::factory()->create();
-    $rule = plannedPayment($user, ['start_date' => '2026-05-10', 'installments' => 3, 'amount' => 10]);
+    $rule = plannedPayment(User::factory()->create(), ['start_date' => '2026-05-10', 'installments' => 2, 'amount' => 10]);
+    // What a rule edited before schedule changes were numbered can look like.
+    DB::table('recurring_payments')->where('id', $rule->id)->update(['start_date' => '2026-04-10', 'amount' => 12]);
 
-    app(RecurringPaymentService::class)->updateRecurringPayment($rule, [
-        'name' => 'Rent', 'account_id' => $rule->account_id, 'category_id' => $rule->category_id, 'amount' => 12,
-        'interval_type' => 'months', 'interval_value' => 1, 'start_date' => '2026-03-10', 'installments' => 3,
-    ]);
+    app(RecurringPaymentService::class)->sync($rule);
 
-    // Occurrences 0 and 1 would now be 03-10 and 04-10: they keep their dates (but follow the new amount); 2 moves to 05-10.
-    expect($rule->payments()->orderBy('occurrence')->pluck('due_date')->map->toDateString()->all())->toBe(['2026-05-10', '2026-06-10', '2026-05-10'])
+    expect(dueDates($rule))->toBe(['2026-05-10', '2026-05-10'])
         ->and($rule->payments()->pluck('amount')->unique()->all())->toBe(['12.00']);
 });
 
@@ -411,4 +443,153 @@ test('a payment still has its category after the category is deleted', function 
     $payment->category->delete();
 
     expect($payment->fresh()->category)->not->toBeNull();
+});
+
+test('the daily sync works from the rules as they are, not as they were when it started', function () {
+    $this->travelTo('2026-01-15 12:00:00');
+    $user = User::factory()->create();
+    plannedPayment($user, ['name' => 'First', 'start_date' => '2026-01-20']);
+    $deleted = plannedPayment($user, ['name' => 'Deleted', 'start_date' => '2026-01-20']);
+    $edited = plannedPayment($user, ['name' => 'Edited', 'start_date' => '2026-01-20', 'amount' => 10]);
+    $this->travelTo('2026-02-25 08:00:00');
+
+    // While the command extends the first rule, the owner deletes the second and edits the third.
+    $changed = false;
+    Payment::created(function () use (&$changed, $deleted, $edited) {
+        if (! $changed) {
+            $changed = true;
+            app(RecurringPaymentService::class)->deleteRecurringPayment($deleted);
+            app(RecurringPaymentService::class)->updateRecurringPayment($edited, plannedPaymentInput($edited, ['amount' => 25]));
+        }
+    });
+
+    $this->artisan('payments:sync')->assertSuccessful();
+
+    expect($changed)->toBeTrue()
+        ->and($deleted->payments()->count())->toBe(0)
+        ->and($edited->payments()->where('due_date', '>=', '2026-02-25')->pluck('amount')->unique()->all())->toBe(['25.00']);
+});
+
+test('a skipped payment follows the type of its category and the currency of its account', function () {
+    $this->travelTo('2026-04-15 12:00:00');
+    $user = User::factory()->create();
+    $account = Account::factory()->create(['user_id' => $user->id, 'currency' => 'EUR']);
+    $payment = plannedPayment($user, ['start_date' => '2026-04-10', 'installments' => 1], $account)->payments()->first();
+
+    actingAs($user)->patch(route('payments.skip', $payment))->assertSessionHasNoErrors();
+    actingAs($user)->put(route('categories.update', $payment->category_id), ['name' => 'Salary', 'type' => 'income'])->assertSessionHasNoErrors();
+    actingAs($user)->put(route('accounts.update', $account), ['name' => 'Main', 'currency' => 'RON'])->assertSessionHasNoErrors();
+    actingAs($user)->patch(route('payments.unskip', $payment))->assertSessionHasNoErrors();
+
+    expect($payment->fresh())->isPending()->toBeTrue()->type->value->toBe('income')->currency->toBe('RON');
+});
+
+test('a changed schedule replaces the upcoming payments and leaves the history alone', function (array $rule, int $paid, array $change, int $count, array $rows) {
+    $this->travelTo('2026-04-15 12:00:00');
+    $rule = plannedPayment(User::factory()->create(), $rule);
+    payFirst($rule, $paid);
+
+    editRule($rule, $change);
+
+    expect(scheduleRows($rule, count($rows)))->toBe($rows)
+        ->and($rule->payments()->count())->toBe($count);
+
+    $before = scheduleRows($rule);
+    $this->artisan('payments:sync')->assertSuccessful();
+    editRule($rule, ['amount' => 99]);
+
+    expect(scheduleRows($rule))->toBe($before);
+})->with([
+    'a later start' => [
+        ['start_date' => '2026-01-05'], 4, ['start_date' => '2026-05-20'], 15,
+        ['0 2026-01-05 paid', '1 2026-02-05 paid', '2 2026-03-05 paid', '3 2026-04-05 paid', '4 2026-05-20 due', '5 2026-06-20 due'],
+    ],
+    'another day, this month already paid' => [
+        ['start_date' => '2026-01-05'], 4, ['start_date' => '2026-01-20'], 15,
+        ['0 2026-01-05 paid', '1 2026-02-05 paid', '2 2026-03-05 paid', '3 2026-04-05 paid', '4 2026-05-20 due', '5 2026-06-20 due'],
+    ],
+    'another day, paid ahead' => [
+        ['start_date' => '2026-03-05'], 3, ['start_date' => '2026-03-20'], 13,
+        ['0 2026-03-05 paid', '1 2026-04-05 paid', '2 2026-05-05 paid', '3 2026-06-20 due', '4 2026-07-20 due'],
+    ],
+    'another day, this month not paid yet' => [
+        ['start_date' => '2026-01-18'], 3, ['start_date' => '2026-01-25'], 15,
+        ['0 2026-01-18 paid', '1 2026-02-18 paid', '2 2026-03-18 paid', '3 2026-04-25 due', '4 2026-05-25 due'],
+    ],
+    'a single payment, corrected to a past date' => [
+        ['start_date' => '2026-04-20', 'installments' => 1], 0, ['start_date' => '2026-04-10'], 1,
+        ['0 2026-04-10 due'],
+    ],
+    'weekly to monthly, two past due' => [
+        ['start_date' => '2026-03-19', 'interval_type' => 'weeks'], 2, ['interval_type' => 'months'], 16,
+        ['0 2026-03-19 paid', '1 2026-03-26 paid', '2 2026-04-02 due', '3 2026-04-09 due', '4 2026-04-19 due', '5 2026-05-19 due'],
+    ],
+    'monthly to weekly' => [
+        ['start_date' => '2026-01-01', 'end_date' => '2026-05-01'], 4, ['interval_type' => 'weeks'], 7,
+        ['0 2026-01-01 paid', '1 2026-02-01 paid', '2 2026-03-01 paid', '3 2026-04-01 paid', '4 2026-04-16 due', '5 2026-04-23 due', '6 2026-04-30 due'],
+    ],
+    'installments count what is already there' => [
+        ['start_date' => '2026-02-10', 'installments' => 5], 2, ['start_date' => '2026-05-20'], 5,
+        ['0 2026-02-10 paid', '1 2026-03-10 paid', '2 2026-04-10 due', '3 2026-05-20 due', '4 2026-06-20 due'],
+    ],
+    'nothing paid yet, start in the past' => [
+        ['start_date' => '2026-05-10', 'installments' => 3], 0, ['start_date' => '2026-03-10'], 3,
+        ['0 2026-05-10 due', '1 2026-06-10 due', '2 2026-07-10 due'],
+    ],
+]);
+
+test('changing the schedule there and back leaves it as it was', function () {
+    $this->travelTo('2026-04-15 12:00:00');
+    $rule = plannedPayment(User::factory()->create(), ['start_date' => '2026-01-05']);
+    payFirst($rule, 4);
+    $before = scheduleRows($rule);
+
+    editRule($rule, ['interval_type' => 'weeks', 'start_date' => '2026-04-16']);
+    expect(scheduleRows($rule))->not->toBe($before);
+
+    editRule($rule, ['interval_type' => 'months', 'start_date' => '2026-01-05']);
+    expect(scheduleRows($rule))->toBe($before);
+});
+
+test('a payment edited by hand or skipped before a schedule change survives it', function () {
+    $this->travelTo('2026-04-15 12:00:00');
+    $rule = plannedPayment(User::factory()->create(), ['start_date' => '2026-04-20', 'installments' => 5]);
+    [$skipped, $edited] = $rule->payments()->orderBy('occurrence')->get()->all();
+    actingAs($rule->user)->patch(route('payments.skip', $skipped))->assertSessionHasNoErrors();
+    actingAs($rule->user)->patch(route('payments.update', $edited), ['amount' => 350, 'due_date' => '2026-06-12', 'account_id' => $rule->account_id])->assertSessionHasNoErrors();
+
+    editRule($rule, ['start_date' => '2026-06-25']);
+    actingAs($rule->user)->patch(route('payments.unskip', $skipped))->assertSessionHasNoErrors();
+    $this->artisan('payments:sync')->assertSuccessful();
+
+    expect(scheduleRows($rule))->toBe(['0 2026-04-20 due', '1 2026-06-12 edited', '2 2026-06-25 due', '3 2026-07-25 due', '4 2026-08-25 due'])
+        ->and($edited->fresh()->amount)->toBe('350.00');
+});
+
+test('a payment edited far ahead does not cost any instalment when the schedule changes', function () {
+    $this->travelTo('2026-04-15 12:00:00');
+    $rule = plannedPayment(User::factory()->create(), ['start_date' => '2026-02-01', 'installments' => 12]);
+    $november = $rule->payments()->where('due_date', '2026-11-01')->sole();
+    actingAs($rule->user)->patch(route('payments.update', $november), ['amount' => 350, 'due_date' => '2026-11-01', 'account_id' => $rule->account_id])->assertSessionHasNoErrors();
+
+    editRule($rule, ['start_date' => '2026-02-05']);
+
+    expect(scheduleRows($rule))->toBe([
+        '0 2026-02-01 due', '1 2026-03-01 due', '2 2026-04-01 due', '3 2026-11-01 edited',
+        '4 2026-05-05 due', '5 2026-06-05 due', '6 2026-07-05 due', '7 2026-08-05 due',
+        '8 2026-09-05 due', '9 2026-10-05 due', '10 2026-11-05 due', '11 2026-12-05 due',
+    ]);
+});
+
+test('a schedule changed while the rule is paused applies when it resumes', function () {
+    $this->travelTo('2026-04-15 12:00:00');
+    $rule = plannedPayment(User::factory()->create(), ['start_date' => '2026-03-05']);
+    payFirst($rule, 2);
+
+    editRule($rule, ['start_date' => '2026-05-20', 'is_active' => false]);
+    expect(scheduleRows($rule))->toBe(['0 2026-03-05 paid', '1 2026-04-05 paid']);
+
+    $this->travelTo('2026-06-01 12:00:00');
+    editRule($rule, ['is_active' => true]);
+    expect(scheduleRows($rule, 4))->toBe(['0 2026-03-05 paid', '1 2026-04-05 paid', '3 2026-06-20 due', '4 2026-07-20 due']);
 });

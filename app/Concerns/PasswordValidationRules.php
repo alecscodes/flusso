@@ -14,7 +14,8 @@ trait PasswordValidationRules
      */
     protected function passwordRules(): array
     {
-        return ['required', 'string', Password::default(), 'confirmed'];
+        // Bcrypt refuses a NUL byte.
+        return ['required', 'string', 'not_regex:/\x00/', Password::default(), 'confirmed'];
     }
 
     /**

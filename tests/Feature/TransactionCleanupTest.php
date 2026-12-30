@@ -158,7 +158,7 @@ test('applying all only uses confident history matches and never the model or ot
     $otherAccount = Account::factory()->create(['user_id' => $other->id]);
     $theirs = cleanupTransaction($other, $otherAccount, null, 'Lidl');
 
-    actingAs($user)->post(route('cleanup.applyAll'))->assertRedirect();
+    actingAs($user)->post(route('cleanup.apply-all'))->assertRedirect();
 
     expect($lidl->fresh()->category_id)->toBe($groceries->id)
         ->and($bonus->fresh()->category_id)->toBe($salary->id)
@@ -203,7 +203,47 @@ test('applying all reaches older transactions behind many without a suggestion',
     unset($row['id']);
     Transaction::query()->insert(array_map(fn (int $i) => [...$row, 'description' => "Unknown shop {$i}", 'date' => '2026-01-01'], range(1, 205)));
 
-    actingAs($user)->post(route('cleanup.applyAll'))->assertRedirect();
+    actingAs($user)->post(route('cleanup.apply-all'))->assertRedirect();
 
     expect($old->fresh()->category_id)->toBe($category->id);
+});
+
+test('applying all stops at 200 transactions and says that more may be left', function () {
+    $user = User::factory()->create();
+    $account = Account::factory()->create(['user_id' => $user->id]);
+    $category = Category::factory()->create(['user_id' => $user->id, 'type' => 'expense']);
+    cleanupTransaction($user, $account, $category, 'Lidl');
+    $row = cleanupTransaction($user, $account, null, 'Lidl')->getAttributes();
+    unset($row['id']);
+    Transaction::query()->insert(array_fill(0, 200, $row));
+
+    actingAs($user)->post(route('cleanup.apply-all'))
+        ->assertSessionHas('inertia.flash_data.toast.message', 'Category applied to 200 transactions, the most in one go. Apply all again for the rest.');
+    expect($user->transactions()->uncategorized()->count())->toBe(1);
+
+    actingAs($user)->post(route('cleanup.apply-all'))->assertSessionHas('inertia.flash_data.toast.message', 'Category applied to 1 transaction.');
+    actingAs($user)->post(route('cleanup.apply-all'))->assertSessionHas('inertia.flash_data.toast.message', 'Nothing to apply with confidence.');
+    expect($user->transactions()->uncategorized()->count())->toBe(0);
+});
+
+test('giving the last row of the last page a category shows the page before it', function () {
+    $user = User::factory()->create();
+    $account = Account::factory()->create(['user_id' => $user->id]);
+    $groceries = Category::factory()->create(['user_id' => $user->id, 'type' => 'expense']);
+
+    foreach (range(1, 25) as $number) {
+        cleanupTransaction($user, $account, null, "Shop {$number}", ['date' => '2026-03-10']);
+    }
+
+    $oldest = cleanupTransaction($user, $account, null, 'Dentist', ['date' => '2026-03-01']);
+    $lastPage = route('cleanup.index', ['page' => 2]);
+
+    actingAs($user)
+        ->from($lastPage)
+        ->patch(route('cleanup.apply', $oldest), ['category_id' => $groceries->id])
+        ->assertRedirect($lastPage);
+
+    expect($oldest->fresh()->category_id)->toBe($groceries->id);
+
+    actingAs($user)->get($lastPage)->assertRedirect(route('cleanup.index', ['page' => 1]));
 });

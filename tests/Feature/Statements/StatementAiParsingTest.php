@@ -1,59 +1,20 @@
 <?php
 
 use App\Ai\Agents\StatementLinesAgent;
-use App\Enums\AiFeature;
+use App\Enums\StatementParseStatus;
+use App\Http\Controllers\StatementController;
+use App\Jobs\ParseStatementWithAi;
 use App\Models\User;
-use App\Services\Ai\AiSettings;
-use App\Services\Statements\PdfTextExtractor;
+use App\Services\Statements\StatementService;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 
 use function Pest\Laravel\actingAs;
 
-function statementsEnableAi(bool $statementsFeature = true): void
-{
-    app(AiSettings::class)->save([
-        'enabled' => true,
-        'driver' => 'ollama',
-        'url' => 'http://ollama.test:11434',
-        'model' => 'qwen3:4b',
-        'vision' => false,
-        'features' => collect(AiFeature::cases())->mapWithKeys(
-            fn (AiFeature $feature) => [$feature->value => $feature === AiFeature::Statements ? $statementsFeature : true]
-        )->all(),
-    ]);
-}
-
-function statementsProseText(): string
-{
-    return implode("\n", [
-        'Estratto conto marzo',
-        'Operazione del giorno 4 marzo 2024: pagamento carta presso FARMACIA CENTRALE per un importo di 23,40 euro.',
-        'Operazione del giorno 9 marzo 2024: accredito rimborso di 150,00 euro.',
-    ]);
-}
-
-function statementsUploadProsePdf(User $user): void
-{
-    app()->instance(PdfTextExtractor::class, new class(statementsProseText()) extends PdfTextExtractor
-    {
-        public function __construct(private string $text) {}
-
-        public function extract(string $path): ?string
-        {
-            return $this->text;
-        }
-    });
-
-    actingAs($user)->post(route('statements.store'), [
-        'files' => [UploadedFile::fake()->createWithContent('prose.pdf', '%PDF-1.4 prose')],
-    ])->assertSessionHasNoErrors();
-}
-
 beforeEach(fn () => Storage::fake('local'));
 
 test('when the parsers find nothing the model reads the text and every line is validated', function () {
-    statementsEnableAi();
+    enableAi();
     StatementLinesAgent::fake([[
         'lines' => [
             ['date' => '2024-03-04', 'description' => 'FARMACIA CENTRALE', 'amount' => -23.40],
@@ -67,7 +28,7 @@ test('when the parsers find nothing the model reads the text and every line is v
     ]]);
 
     $user = User::factory()->create();
-    statementsUploadProsePdf($user);
+    statementUploadPdf($user, statementProseText());
 
     $statement = $user->statements()->firstOrFail();
     $lines = $statement->lines()->orderBy('posted_on')->get();
@@ -86,13 +47,13 @@ test('when the parsers find nothing the model reads the text and every line is v
 
 test('the model is not asked while AI is off or its statements switch is off', function (bool $enabled) {
     if ($enabled) {
-        statementsEnableAi(false);
+        enableAi(['statements' => false]);
     }
 
     StatementLinesAgent::fake();
 
     $user = User::factory()->create();
-    statementsUploadProsePdf($user);
+    statementUploadPdf($user, statementProseText());
 
     $statement = $user->statements()->firstOrFail();
 
@@ -104,7 +65,7 @@ test('the model is not asked while AI is off or its statements switch is off', f
 })->with([[false], [true]]);
 
 test('the model is not asked when a deterministic parser already read the lines', function () {
-    statementsEnableAi();
+    enableAi();
     StatementLinesAgent::fake();
 
     $user = User::factory()->create();
@@ -119,15 +80,51 @@ test('the model is not asked when a deterministic parser already read the lines'
 });
 
 test('a model that returns nothing usable leaves the statement stored without lines', function () {
-    statementsEnableAi();
+    enableAi();
     StatementLinesAgent::fake([['lines' => []]]);
 
     $user = User::factory()->create();
-    statementsUploadProsePdf($user);
+    statementUploadPdf($user, statementProseText());
 
     $statement = $user->statements()->firstOrFail();
 
     expect($statement->parser)->toBe('none')
         ->and($statement->lines()->count())->toBe(0)
         ->and($statement->extracted_text)->not->toBeNull();
+});
+
+test('lines read directly while the model was still working are not replaced by its own', function () {
+    [$user, $statement] = statementWaitingForAi();
+
+    StatementLinesAgent::fake(function () use ($user, $statement) {
+        // The owner reads the file again meanwhile, and now it can be read directly.
+        statementFakePdfText('15/03/2024 COOP    -2,00');
+        app()->forgetInstance(StatementController::class);
+        app('router')->getRoutes()->getByName('statements.reparse')->flushController();
+        actingAs($user)->post(route('statements.reparse', $statement))->assertRedirect();
+
+        return ['lines' => [['date' => '2024-03-04', 'description' => 'FARMACIA CENTRALE', 'amount' => -23.40]]];
+    });
+
+    (new ParseStatementWithAi($statement->id))->handle(app(StatementService::class));
+
+    expect($statement->refresh()->parse_status)->toBe(StatementParseStatus::Done)
+        ->and($statement->parser)->toBe('pdf')
+        ->and($statement->lines()->pluck('description')->all())->toBe(['COOP']);
+});
+
+test('details typed while the model was working are kept', function () {
+    [$user, $statement] = statementWaitingForAi();
+
+    StatementLinesAgent::fake(function () use ($user, $statement) {
+        actingAs($user)->patch(route('statements.update', $statement), ['period_start' => '2024-03-01', 'period_end' => '2024-03-31']);
+
+        return ['lines' => [['date' => '2024-03-04', 'description' => 'FARMACIA CENTRALE', 'amount' => -23.40]]];
+    });
+
+    (new ParseStatementWithAi($statement->id))->handle(app(StatementService::class));
+
+    expect($statement->refresh()->parser)->toBe('ai')
+        ->and($statement->period_start->toDateString())->toBe('2024-03-01')
+        ->and($statement->period_end->toDateString())->toBe('2024-03-31');
 });

@@ -12,11 +12,17 @@ use Illuminate\Validation\Rule;
  */
 class RecurringSuggestionDismissalRequest extends FormRequest
 {
+    /**
+     * Determine if the user is authorized to make this request.
+     */
     public function authorize(): bool
     {
         return $this->user()->can('viewAny', RecurringPayment::class);
     }
 
+    /**
+     * Prepare the data for validation.
+     */
     protected function prepareForValidation(): void
     {
         if ($this->route('key') !== null) {
@@ -25,6 +31,8 @@ class RecurringSuggestionDismissalRequest extends FormRequest
     }
 
     /**
+     * Get the validation rules that apply to the request.
+     *
      * @return array<string, mixed>
      */
     public function rules(): array

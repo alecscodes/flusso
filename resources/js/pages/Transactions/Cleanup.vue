@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { AmountDisplay } from '@/components/data-display';
+import { AmountDisplay, Pagination } from '@/components/data-display';
 import {
     Button,
     Card,
@@ -20,7 +20,7 @@ import type { Category, PaginatedData } from '@/types';
 import type { CategorySuggestion, CleanupRow } from '@/types/suggestions';
 import { Head, Link, router, useHttp } from '@inertiajs/vue3';
 import { ArrowLeft, CheckCheck, Sparkles } from '@lucide/vue';
-import { computed, ref, watch } from 'vue';
+import { ref, watch } from 'vue';
 
 interface Props {
     transactions: PaginatedData<CleanupRow>;
@@ -38,6 +38,7 @@ const choices = ref<Record<number, string>>({});
 // What the model suggested for a row on request (history suggestions come with the page).
 const aiSuggestions = ref<Record<number, CategorySuggestion | null>>({});
 const asking = ref<number | null>(null);
+const failed = ref<number | null>(null);
 const confirmingAll = ref(false);
 const working = ref(false);
 
@@ -53,25 +54,22 @@ watch(
     { immediate: true },
 );
 
-const historyMatches = computed(
-    () => props.transactions.data.filter((row) => row.suggestion).length,
-);
-
-function optionsFor(row: CleanupRow) {
+const optionsFor = (row: CleanupRow) => {
     return [
         { value: '', label: 'Choose a category' },
         ...props.categories
             .filter((c) => c.type === row.type)
             .map((c) => ({ value: c.id.toString(), label: c.name })),
     ];
-}
+};
 
-function suggestionFor(row: CleanupRow): CategorySuggestion | null {
+const suggestionFor = (row: CleanupRow): CategorySuggestion | null => {
     return row.suggestion ?? aiSuggestions.value[row.id] ?? null;
-}
+};
 
-async function askAi(row: CleanupRow) {
+const askAi = async (row: CleanupRow) => {
     asking.value = row.id;
+    failed.value = null;
 
     try {
         const response = (await http.submit(
@@ -84,18 +82,17 @@ async function askAi(row: CleanupRow) {
         )) as { suggestion: CategorySuggestion | null };
 
         aiSuggestions.value[row.id] = response.suggestion;
-
-        if (response.suggestion) {
-            choices.value[row.id] = response.suggestion.category_id.toString();
-        }
+        // A category picked by hand while the AI was answering stays.
+        choices.value[row.id] ||=
+            response.suggestion?.category_id.toString() ?? '';
     } catch {
-        aiSuggestions.value[row.id] = null;
+        failed.value = row.id;
     } finally {
         asking.value = null;
     }
-}
+};
 
-function apply(row: CleanupRow) {
+const apply = (row: CleanupRow) => {
     const categoryId = choices.value[row.id];
 
     if (!categoryId) {
@@ -105,24 +102,28 @@ function apply(row: CleanupRow) {
     router.patch(
         cleanupApply.url(row.id),
         { category_id: Number(categoryId) },
-        { preserveScroll: true },
+        {
+            preserveScroll: true,
+            onStart: () => (working.value = true),
+            onFinish: () => (working.value = false),
+        },
     );
-}
+};
 
-function applyAll() {
-    working.value = true;
+const applyAll = () => {
     router.post(
         cleanupApplyAll.url(),
         {},
         {
             preserveScroll: true,
+            onStart: () => (working.value = true),
             onFinish: () => {
                 working.value = false;
                 confirmingAll.value = false;
             },
         },
     );
-}
+};
 </script>
 
 <template>
@@ -133,7 +134,9 @@ function applyAll() {
             class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"
         >
             <div>
-                <h1 class="text-3xl font-bold tracking-tight text-foreground">
+                <h1
+                    class="text-3xl font-semibold tracking-tight text-foreground"
+                >
                     Clean up
                 </h1>
                 <p class="mt-1 text-muted-foreground">
@@ -150,8 +153,12 @@ function applyAll() {
                     <ArrowLeft class="h-4 w-4" />
                     Transactions
                 </Button>
-                <template v-if="historyMatches > 0">
-                    <Button v-if="!confirmingAll" @click="confirmingAll = true">
+                <template v-if="transactions.total > 0">
+                    <Button
+                        v-if="!confirmingAll"
+                        :disabled="working"
+                        @click="confirmingAll = true"
+                    >
                         <CheckCheck class="h-4 w-4" />
                         Apply all high-confidence
                     </Button>
@@ -218,6 +225,19 @@ function applyAll() {
                                     : ''
                             }}{{ suggestionFor(row)?.reason }}
                         </p>
+                        <p
+                            v-else-if="aiSuggestions[row.id] === null"
+                            class="text-xs text-muted-foreground"
+                        >
+                            No suggestion
+                        </p>
+                        <p
+                            v-else-if="failed === row.id"
+                            class="text-xs text-destructive"
+                            role="alert"
+                        >
+                            The AI did not answer. Try again.
+                        </p>
                     </div>
                     <div class="flex gap-2">
                         <Button
@@ -229,7 +249,7 @@ function applyAll() {
                             "
                             variant="outline"
                             size="sm"
-                            :disabled="asking === row.id"
+                            :disabled="asking !== null"
                             @click="askAi(row)"
                         >
                             <Sparkles class="h-4 w-4" />
@@ -237,7 +257,7 @@ function applyAll() {
                         </Button>
                         <Button
                             size="sm"
-                            :disabled="!choices[row.id]"
+                            :disabled="!choices[row.id] || working"
                             @click="apply(row)"
                         >
                             Apply
@@ -245,38 +265,7 @@ function applyAll() {
                     </div>
                 </div>
 
-                <div
-                    v-if="transactions.last_page > 1"
-                    class="flex items-center justify-between pt-4"
-                >
-                    <p class="text-sm text-muted-foreground">
-                        Showing {{ transactions.from }} to
-                        {{ transactions.to }} of
-                        {{ transactions.total }} transactions
-                    </p>
-                    <div class="flex gap-2">
-                        <Button
-                            v-if="transactions.prev_page_url"
-                            :as="Link"
-                            :href="transactions.prev_page_url"
-                            preserve-scroll
-                            variant="outline"
-                            size="sm"
-                        >
-                            Previous
-                        </Button>
-                        <Button
-                            v-if="transactions.next_page_url"
-                            :as="Link"
-                            :href="transactions.next_page_url"
-                            preserve-scroll
-                            variant="outline"
-                            size="sm"
-                        >
-                            Next
-                        </Button>
-                    </div>
-                </div>
+                <Pagination :paginator="transactions" label="transactions" />
             </CardContent>
         </Card>
     </div>

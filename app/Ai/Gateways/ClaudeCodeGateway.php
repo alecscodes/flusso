@@ -28,8 +28,14 @@ class ClaudeCodeGateway implements StepTextGateway
 
     private const int TIMEOUT_SECONDS = 90;
 
+    /**
+     * Create a new claude code gateway instance.
+     */
     public function __construct(private readonly ClaudeCode $claudeCode) {}
 
+    /**
+     * Ask the program and return its whole answer as one step.
+     */
     public function generateTextStep(
         TextProvider $provider,
         string $model,
@@ -70,6 +76,9 @@ class ClaudeCodeGateway implements StepTextGateway
         );
     }
 
+    /**
+     * Refuse to stream: Flusso only asks single questions.
+     */
     public function generateStreamStep(
         string $invocationId,
         TextProvider $provider,

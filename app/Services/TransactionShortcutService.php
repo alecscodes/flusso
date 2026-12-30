@@ -6,7 +6,6 @@ use App\Enums\TransactionType;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Support\DescriptionMatcher;
-use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
 
 /**
@@ -36,17 +35,19 @@ class TransactionShortcutService
     public const TIME_BOOST = 1.25;
 
     /**
+     * Get the user's shortcuts, the most used first.
+     *
      * @return Collection<int, array{account_id: int, category_id: int|null, type: string, amount: string, description: string|null, count: int, boosted: bool}>
      */
-    public function shortcutsFor(User $user, ?CarbonInterface $now = null): Collection
+    public function shortcutsFor(User $user): Collection
     {
-        $now ??= now();
-        $recentSince = $now->copy()->subDays(self::RECENT_DAYS)->toDateString();
-        $currentHour = $now->copy()->timezone(config('app.timezone'))->hour;
+        $now = now();
+        $recentSince = $now->subDays(self::RECENT_DAYS)->toDateString();
+        $currentHour = $now->timezone(config('app.timezone'))->hour;
 
         $transactions = $user->transactions()
             ->whereIn('type', [TransactionType::Expense->value, TransactionType::Income->value])
-            ->where('date', '>=', $now->copy()->subDays(self::HISTORY_DAYS)->toDateString())
+            ->where('date', '>=', $now->subDays(self::HISTORY_DAYS)->toDateString())
             ->whereIn('account_id', $user->accounts()->select('id'))
             ->where(fn ($query) => $query
                 ->whereNull('category_id')
@@ -55,6 +56,7 @@ class TransactionShortcutService
             ->orderByDesc('id')
             ->get(['id', 'account_id', 'category_id', 'type', 'amount', 'description', 'date', 'created_at']);
 
+        /** @var Collection<int, array{account_id: int, category_id: int|null, type: string, amount: string, description: string|null, count: int, boosted: bool}> $shortcuts */
         $shortcuts = $transactions
             ->groupBy(fn (Transaction $transaction) => implode('|', [
                 $transaction->account_id,
@@ -82,22 +84,9 @@ class TransactionShortcutService
             ->filter(fn (array $shortcut) => $shortcut['count'] >= self::MIN_OCCURRENCES)
             ->sortByDesc(fn (array $shortcut) => $shortcut['count'] * ($shortcut['boosted'] ? self::TIME_BOOST : 1))
             ->take(self::MAX_SHORTCUTS)
-            ->values()
-            ->all();
+            ->values();
 
-        return $this->shortcutRows($shortcuts);
-    }
-
-    /**
-     * Keeps the declared shape: a collection's value type is invariant, so the narrower
-     * types PHPStan infers (e.g. a count of at least 5) would not match the declared return type.
-     *
-     * @param  array<int, array{account_id: int, category_id: int|null, type: string, amount: string, description: string|null, count: int, boosted: bool}>  $shortcuts
-     * @return Collection<int, array{account_id: int, category_id: int|null, type: string, amount: string, description: string|null, count: int, boosted: bool}>
-     */
-    private function shortcutRows(array $shortcuts): Collection
-    {
-        return new Collection($shortcuts);
+        return $shortcuts;
     }
 
     /**

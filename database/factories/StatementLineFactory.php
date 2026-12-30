@@ -26,7 +26,6 @@ class StatementLineFactory extends Factory
             'amount' => -12.50,
             'currency' => 'EUR',
             'description' => fake()->words(3, true),
-            'raw_line' => null,
             'parsed_by' => 'csv',
             'matched_transaction_id' => null,
             'match_status' => StatementLineStatus::Unmatched,

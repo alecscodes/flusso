@@ -11,6 +11,9 @@ class SyncPayments extends Command
 
     protected $description = 'Bring every planned payment\'s occurrences in line with its rule (extends open-ended rules)';
 
+    /**
+     * Execute the console command.
+     */
     public function handle(RecurringPaymentService $service): int
     {
         $this->info("Synced {$service->syncAll()} planned payment(s).");

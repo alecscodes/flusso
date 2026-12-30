@@ -19,7 +19,7 @@ use Laravel\Ai\Providers\Provider;
  */
 class ChatGptPlanGateway extends OpenAiGateway
 {
-    private const UNSUPPORTED = ['include', 'max_output_tokens', 'metadata', 'previous_response_id', 'temperature', 'top_p', 'truncation', 'user'];
+    private const array UNSUPPORTED = ['include', 'max_output_tokens', 'metadata', 'previous_response_id', 'temperature', 'top_p', 'truncation', 'user'];
 
     /**
      * Read the stream to its end: the answer counts only once `response.completed` arrives.
@@ -69,6 +69,8 @@ class ChatGptPlanGateway extends OpenAiGateway
     }
 
     /**
+     * Build the request without what the plan refuses, with the instructions outside the messages.
+     *
      * @param  array<int, mixed>  $messages
      * @param  array<int, mixed>  $tools
      * @param  array<string, mixed>|null  $schema

@@ -18,6 +18,9 @@ class ClaudeCodeException extends RuntimeException
 
     public const string FAILED = 'failed';
 
+    /**
+     * Create a new claude code exception instance.
+     */
     public function __construct(public readonly string $reason)
     {
         parent::__construct('Claude Code gave no answer.');

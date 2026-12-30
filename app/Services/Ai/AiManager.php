@@ -28,7 +28,7 @@ use Throwable;
 class AiManager
 {
     /** Drivers that work without an API key (local models and gateways). */
-    private const KEYLESS_DRIVERS = ['ollama', 'openai-compatible'];
+    private const array KEYLESS_DRIVERS = ['ollama', 'openai-compatible'];
 
     private const string PLAN_LIMIT_REACHED = 'Your ChatGPT plan, or the limit you set for Flusso in ChatGPT, is used up for now.';
 
@@ -42,6 +42,9 @@ class AiManager
     /** Why the last prompt() returned nothing, in words for the owner. */
     private ?string $problem = null;
 
+    /**
+     * Create a new ai manager instance.
+     */
     public function __construct(
         private readonly AiSettings $settings,
         private readonly ChatGptConnection $chatGpt,
@@ -72,7 +75,7 @@ class AiManager
             if (! $this->isClaudeCodeAvailableTo(Auth::user())) {
                 return false;
             }
-        } elseif (! in_array($config['driver'], self::KEYLESS_DRIVERS, true) && $this->apiKey($config) === null) {
+        } elseif (! in_array($config['driver'], self::KEYLESS_DRIVERS, true) && $this->settings->usableKey($config) === null) {
             return false;
         }
 
@@ -87,6 +90,9 @@ class AiManager
         return $this->settings->all()['vision'];
     }
 
+    /**
+     * Build the SDK provider for the saved settings.
+     */
     public function provider(): Provider
     {
         $config = $this->settings->all();
@@ -109,7 +115,7 @@ class AiManager
         return Ai::build([
             ...$base,
             'driver' => $config['driver'],
-            'key' => $this->apiKey($config) ?? '',
+            'key' => $this->settings->usableKey($config) ?? '',
             ...($config['url'] !== null ? ['url' => $config['url']] : []),
             'models' => ['text' => ['default' => $config['model']]],
         ]);
@@ -144,33 +150,6 @@ class AiManager
         ]);
 
         return $provider->useTextGateway(new ChatGptPlanGateway(app(Dispatcher::class)));
-    }
-
-    /**
-     * The key saved in the settings, else the one the deployment sets for the provider in its
-     * environment. That one belongs to the URL of the environment (or the provider's own): it never
-     * goes to another URL. Only "openai-compatible" has no URL of its own, so there it follows the saved one.
-     *
-     * @param  array{driver: string, url: string|null, api_key: string|null, ...}  $config
-     */
-    private function apiKey(array $config): ?string
-    {
-        if ($config['api_key'] !== null) {
-            return $config['api_key'];
-        }
-
-        $ownUrl = config("ai.providers.{$config['driver']}.url");
-        $hasOwnUrl = is_string($ownUrl) && $ownUrl !== '';
-        $isOwnUrl = $config['url'] === null
-            || ($hasOwnUrl ? rtrim($config['url'], '/') === rtrim($ownUrl, '/') : $config['driver'] === 'openai-compatible');
-
-        if (! $isOwnUrl) {
-            return null;
-        }
-
-        $fromConfig = config("ai.providers.{$config['driver']}.key");
-
-        return is_string($fromConfig) && $fromConfig !== '' ? $fromConfig : null;
     }
 
     /**
@@ -221,11 +200,14 @@ class AiManager
 
             return null;
         } catch (Throwable $exception) {
-            // Only the class: the message can carry the request URL (and a key in it) or an echo of the prompt.
+            // Never the message: it can carry the request URL (and a key in it) or an echo of the prompt.
             Log::warning('AI request failed.', [
                 'agent' => $agent::class,
                 'exception' => $exception::class,
+                'status' => ProviderFailure::status($exception),
             ]);
+
+            $this->problem = ProviderFailure::describe($exception, $this->settings->usableKey($this->settings->all()));
 
             return null;
         }
@@ -255,16 +237,25 @@ class AiManager
         Cache::forget($this->limitPauseKey());
     }
 
+    /**
+     * Leave the used up plan alone for a while.
+     */
     private function pauseForPlanLimit(): void
     {
         Cache::put($this->limitPauseKey(), true, now()->addMinutes(self::LIMIT_PAUSE_MINUTES));
     }
 
+    /**
+     * Get the cache key of the pause of a plan (the one in use, unless named).
+     */
     private function limitPauseKey(?string $driver = null): string
     {
         return self::LIMIT_PAUSE_KEY.($driver ?? $this->settings->all()['driver']);
     }
 
+    /**
+     * Log a failed Claude Code request and put its reason in words for the owner.
+     */
     private function handleClaudeFailure(ClaudeCodeException $exception, Agent $agent): void
     {
         Log::warning('AI request through Claude Code failed.', ['agent' => $agent::class, 'reason' => $exception->reason]);
@@ -281,6 +272,9 @@ class AiManager
         };
     }
 
+    /**
+     * Log a failed ChatGPT plan request and put its reason in words for the owner.
+     */
     private function handlePlanFailure(ChatGptPlanException $exception, Agent $agent): void
     {
         Log::warning('AI request on the ChatGPT plan failed.', [

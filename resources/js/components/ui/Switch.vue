@@ -4,13 +4,10 @@ import { computed } from 'vue';
 
 interface Props {
     modelValue?: boolean;
-    disabled?: boolean;
-    class?: string;
 }
 
 const props = withDefaults(defineProps<Props>(), {
     modelValue: false,
-    disabled: false,
 });
 
 const emit = defineEmits<{
@@ -20,25 +17,19 @@ const emit = defineEmits<{
 const switchClasses = computed(() =>
     cn(
         'peer inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors duration-200',
-        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20 focus-visible:ring-offset-2',
-        'disabled:cursor-not-allowed disabled:opacity-50',
-        props.modelValue ? 'bg-primary' : 'bg-muted-foreground/40',
-        props.class
-    )
+        'focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none',
+        props.modelValue ? 'bg-primary' : 'bg-muted-foreground',
+    ),
 );
 
 const thumbClasses = computed(() =>
     cn(
-        'pointer-events-none block h-5 w-5 rounded-full bg-white shadow-lg ring-0 transition-transform duration-200',
-        props.modelValue ? 'translate-x-5' : 'translate-x-0'
-    )
+        'pointer-events-none block h-5 w-5 rounded-full bg-card shadow-lg ring-0 transition-transform duration-200',
+        props.modelValue ? 'translate-x-5' : 'translate-x-0',
+    ),
 );
 
-function toggle() {
-    if (!props.disabled) {
-        emit('update:modelValue', !props.modelValue);
-    }
-}
+const toggle = () => emit('update:modelValue', !props.modelValue);
 </script>
 
 <template>
@@ -46,7 +37,6 @@ function toggle() {
         type="button"
         role="switch"
         :aria-checked="modelValue"
-        :disabled="disabled"
         :class="switchClasses"
         @click="toggle"
     >

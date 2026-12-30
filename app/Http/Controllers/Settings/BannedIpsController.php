@@ -9,6 +9,7 @@ use App\Support\FlashToast;
 use App\Support\TrustedProxies;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -23,11 +24,12 @@ class BannedIpsController extends Controller
         $peer = $request->server('REMOTE_ADDR');
         $bannedIps = DB::table('banned_ips')
             ->orderBy('created_at', 'desc')
-            ->get()
-            ->map(fn ($ip) => [
+            ->orderBy('id', 'desc')
+            ->paginate(50)
+            ->through(fn ($ip) => [
                 'ip' => $ip->ip,
                 'reason' => $ip->reason,
-                'banned_at' => $ip->created_at,
+                'banned_at' => Date::parse($ip->created_at)->toIso8601String(),
             ]);
 
         return Inertia::render('Settings/BannedIps', [

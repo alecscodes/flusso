@@ -13,7 +13,7 @@ use Illuminate\Support\Str;
 
 /**
  * The optional plain-language paragraph of the Insights page. The model only receives
- * aggregated figures and category names (never descriptions, people, accounts or balances),
+ * aggregated figures and category names (never descriptions, accounts or balances),
  * its answer is cached per user, period and input, and the deterministic sentence
  * is used whenever AI is off, fails or answers with nothing usable.
  *
@@ -29,9 +29,14 @@ class InsightsNarrationService
 
     private const LANGUAGES = ['ro' => 'Romanian', 'it' => 'Italian', 'en' => 'English'];
 
+    /**
+     * Create a new insights narration service instance.
+     */
     public function __construct(private AiManager $ai) {}
 
     /**
+     * The paragraph for the period, from the model when it is on and answers, else the plain sentence.
+     *
      * @param  Insights  $insights
      * @return array{text: string, source: 'ai'|'template'}
      */
@@ -43,7 +48,7 @@ class InsightsNarrationService
             return $template;
         }
 
-        $language = self::LANGUAGES[$locale] ?? self::LANGUAGES['en'];
+        $language = self::LANGUAGES[$locale];
         $input = $this->input($insights);
         $key = sprintf(
             'insights:narrative:%d:%s:%s',
@@ -66,7 +71,7 @@ class InsightsNarrationService
     }
 
     /**
-     * The only data that ever reaches the model.
+     * The only data that ever reaches the model; for a running period what was spent so far, not what is booked for later.
      *
      * @param  Insights  $insights
      * @return array<string, mixed>
@@ -78,17 +83,14 @@ class InsightsNarrationService
             'is_running' => $insights['period']['is_current'],
             'currency' => $insights['currency'],
             'is_estimate' => $insights['is_estimate'],
-            'income' => $insights['summary']['income'],
-            'expenses' => $insights['summary']['expenses'],
-            'net' => $insights['summary']['net'],
-            'transaction_count' => $insights['summary']['transaction_count'],
+            'expenses' => $insights['spent'],
             'previous_period_expenses' => $insights['previous_summary']['expenses'],
             'expenses_change_percent' => $insights['expense_change']['percent'],
             'top_categories' => array_map(fn (array $category): array => [
                 'name' => $category['name'],
-                'total' => $category['total'],
+                'total' => $category['spent'],
                 'change_percent' => $category['change_percent'],
-            ], $insights['top_categories']),
+            ], array_values(array_filter($insights['top_categories'], fn (array $category): bool => $category['spent'] > 0))),
             'unusual_categories' => array_map(fn (array $category): array => [
                 'name' => $category['name'],
                 'total' => $category['total'],

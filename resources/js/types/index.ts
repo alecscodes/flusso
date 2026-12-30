@@ -4,8 +4,6 @@ export interface User {
     email: string;
     email_verified_at: string | null;
     reset_date: number | null;
-    /** Opt-in: totals count advances only until they are settled. */
-    count_advances_until_settled?: boolean;
     two_factor_confirmed_at: string | null;
     created_at: string;
     updated_at: string;
@@ -52,17 +50,12 @@ export interface Transaction {
     to_account_id: number | null;
     /** What arrived in the destination account (transfers only), in its currency. */
     to_amount: string | null;
-    /** The person this was paid for (an advance) or came from (a repayment). */
-    counterparty_id?: number | null;
-    /** An expense paid for the counterparty: they owe it back. */
-    is_advance?: boolean;
     created_at: string;
     updated_at: string;
     deleted_at: string | null;
     account?: Account;
     category?: Category;
     to_account?: Account;
-    counterparty?: { id: number; name: string } | null;
     files?: TransactionFile[];
 }
 
@@ -88,7 +81,12 @@ export interface RecurringPayment {
     status?: 'active' | 'paused' | 'finished';
     account?: Account;
     category?: Category;
+    /** Only on the planned payment's own page. */
     payments?: Payment[];
+    /** Only in the planned payments list: its payments, how many are paid and the earliest one still owed. */
+    payments_count?: number;
+    paid_payments_count?: number;
+    next_due_date?: string | null;
     /** Only on the planned payments pages: the latest paid amount strays from the rule's by more than 10%. */
     price_change?: { rule_amount: string; last_paid_amount: string } | null;
 }
@@ -113,8 +111,8 @@ export interface RecurringSuggestion {
 
 /** A suggestion the owner hid and can bring back. */
 export interface DismissedSuggestion {
+    /** The merchant, normalised: also what is shown. */
     key: string;
-    label: string;
     kind: 'not_recurring' | 'temporary';
     /** Only for a temporary one: the day it comes back. */
     snooze_until: string | null;
@@ -150,9 +148,9 @@ export interface Payment {
     skipped_at: string | null;
     created_at: string;
     updated_at: string;
-    account?: Account;
-    category?: Category;
-    recurring_payment?: RecurringPayment;
+    account?: Pick<Account, 'id' | 'name'>;
+    category?: Pick<Category, 'id' | 'name' | 'icon' | 'color'>;
+    recurring_payment?: Pick<RecurringPayment, 'id' | 'name' | 'installments'>;
     transaction?: Transaction | null;
 }
 
@@ -192,48 +190,11 @@ export interface PaymentSummary {
     primary_currency: string;
 }
 
-export interface LiquidityPaymentLine {
-    id: number;
-    name: string;
-    due_date: string;
-    amount: number;
-    currency: string;
-    overdue: boolean;
-    is_estimate: boolean;
-    rate_missing: boolean;
-}
-
-export interface LiquidityForecast {
+/** An account that cannot pay what is due, or is at its alert threshold. */
+export interface AccountAtRisk {
     account_id: number;
     account_name: string;
-    currency: string;
-    balance: number;
-    balance_after: number;
-    alert_threshold: number | null;
-    below_threshold: boolean;
-    due_total: number;
-    shortfall: number;
-    needed_by: string | null;
-    negative_on: string | null;
-    threshold_crossed_on: string | null;
-    is_at_risk: boolean;
-    is_estimate: boolean;
-    has_unconverted_payments: boolean;
-    days: number;
     message: string;
-    payments: LiquidityPaymentLine[];
-}
-
-export interface LiquidityAlert {
-    id: string;
-    message: string;
-    created_at: string;
-}
-
-export interface Liquidity {
-    at_risk: LiquidityForecast[];
-    alerts: LiquidityAlert[];
-    days: number;
 }
 
 export interface CategorySpending {
@@ -242,42 +203,11 @@ export interface CategorySpending {
     count: number;
 }
 
-/** Per currency: what was advanced, settled and paid back. `balance` > 0 means they owe the owner, < 0 that they overpaid. */
-export interface CounterpartyBalanceRow {
-    currency: string;
-    advanced: number;
-    settled: number;
-    outstanding: number;
-    received: number;
-    unallocated: number;
-    balance: number;
-}
-
-export interface CounterpartyBalance {
-    id: number;
-    name: string;
-    over_settled_count: number;
-    balances: CounterpartyBalanceRow[];
-}
-
-export interface InsightsChange {
-    amount: number;
-    percent: number | null;
-}
-
-export interface InsightsSummary {
-    income: number;
-    expenses: number;
-    net: number;
-    transaction_count: number;
-}
-
 export interface InsightsCard {
     period: Period & { is_current: boolean };
     currency: string;
     is_estimate: boolean;
-    summary: InsightsSummary;
-    expense_change: InsightsChange;
+    summary: Summary;
     sentence: string;
 }
 
@@ -286,7 +216,6 @@ export interface InsightsTopCategory {
     name: string;
     color: string | null;
     total: number;
-    previous_total: number;
     change_amount: number;
     change_percent: number | null;
 }
@@ -306,7 +235,6 @@ export interface InsightsExpense {
     category: string | null;
     amount: number;
     currency: string;
-    amount_primary: number;
 }
 
 export interface InsightsPaymentLine {
@@ -315,20 +243,12 @@ export interface InsightsPaymentLine {
     due_date: string;
     amount: number;
     currency: string;
-    type: string;
-}
-
-export interface InsightsPerson {
-    name: string;
-    currency: string;
-    balance: number;
+    type: 'income' | 'expense';
 }
 
 export interface Insights extends InsightsCard {
-    previous_period: Period;
-    compared_until: string;
     navigation: { previous: string; next: string | null };
-    previous_summary: InsightsSummary;
+    previous_summary: Summary;
     top_categories: InsightsTopCategory[];
     unusual_categories: InsightsUnusualCategory[];
     biggest_expenses: InsightsExpense[];
@@ -339,7 +259,6 @@ export interface Insights extends InsightsCard {
         overdue_total: number;
         upcoming_total: number;
     };
-    people: InsightsPerson[];
     liquidity: string | null;
 }
 
@@ -358,8 +277,9 @@ export interface ChatGptStatus {
     limit_reached: boolean;
 }
 
-export interface ChatGptModel {
+/** `vision` is null when the provider does not say whether the model reads images. */
+export interface AiModel {
     slug: string;
     name: string;
-    vision: boolean;
+    vision: boolean | null;
 }

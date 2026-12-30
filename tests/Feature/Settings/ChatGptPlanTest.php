@@ -17,6 +17,7 @@ use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Sleep;
 use Inertia\Testing\AssertableInertia as Assert;
 use Laravel\Ai\Files\Base64Image;
 
@@ -172,8 +173,10 @@ test('pasting the address connects the plan and starts using its first model', f
     $response->assertInertia(fn (Assert $page) => $page
         ->where('chatgpt.connected', true)
         ->where('chatgpt.email', 'me@example.test')
-        ->where('chatgpt.sign_in_url', null)
-        ->loadDeferredProps(fn (Assert $page) => $page->has('chatgptModels', 2)));
+        ->where('chatgpt.sign_in_url', null));
+
+    actingAs($this->owner)->postJson(route('settings.ai.models'), ['driver' => 'chatgpt'])
+        ->assertOk()->assertJsonCount(2, 'models')->assertJsonPath('models.0', ['slug' => 'gpt-small', 'name' => 'GPT Small', 'vision' => true]);
 
     expect($response->getContent())->not->toContain('access-1')->not->toContain('refresh-1');
 });
@@ -363,6 +366,16 @@ test('a token that still works is used when renewing it fails for now', function
     expect($ai->prompt(new ConnectionCheckAgent, 'Ping'))->toBeNull()->and($ai->problem())->toContain('right now');
 });
 
+test('a token that still works is used while another request is busy with the connection', function () {
+    chatGptSignIn($this->owner);
+    $this->travel(57)->minutes();
+    chatGptFake(['api.openai.com/v1/responses' => Http::response(chatGptAnswer())]);
+    Sleep::fake(syncWithCarbon: true);
+    Cache::lock('chatgpt_connection', 300)->get();
+
+    expect(chatGptAsk()['ok'])->toBeTrue();
+});
+
 test('a server clock that is a little behind does not stop the sign-in', function () {
     chatGptSignIn($this->owner, ['iat' => time() + 30])->assertSessionHasNoErrors();
 
@@ -462,4 +475,28 @@ test('the monthly limit has a default and can be removed', function () {
     app()->forgetInstance(AiSettings::class);
 
     expect(app(AiSettings::class)->monthlyLimit())->toBeNull();
+});
+
+test('a second request while the first still talks to OpenAI is told to wait', function () {
+    chatGptSignIn($this->owner);
+    Sleep::fake(syncWithCarbon: true);
+    Cache::lock('chatgpt_connection', 300)->get();
+
+    actingAs($this->owner)->delete(route('settings.ai.chatgpt.destroy'))
+        ->assertRedirect(route('settings.ai.edit'))
+        ->assertInertiaFlash('toast.type', 'error')
+        ->assertInertiaFlash('toast.message', 'ChatGPT is busy with another request. Try again in a minute.');
+    expect(app(ChatGptConnection::class)->isConnected())->toBeTrue();
+
+    Http::swap(new Factory);
+    chatGptSignIn($this->owner)->assertSessionHasErrors(['address' => 'ChatGPT is busy with another request. Try again in a minute.']);
+});
+
+test('connecting again lists the models of the plan as it is now', function () {
+    chatGptSignIn($this->owner);
+    Http::swap(new Factory);
+    Http::fake(['api.openai.com/v1/models' => Http::response(['models' => [['slug' => 'gpt-large', 'visibility' => 'list']]])]);
+    chatGptSignIn($this->owner);
+
+    expect(array_column(app(ChatGptConnection::class)->models(), 'slug'))->toBe(['gpt-large']);
 });

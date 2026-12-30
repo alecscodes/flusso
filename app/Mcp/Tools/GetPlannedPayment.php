@@ -15,8 +15,14 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 #[IsReadOnly]
 class GetPlannedPayment extends FlussoTool
 {
+    /**
+     * Create a new get planned payment instance.
+     */
     public function __construct(private RecurringPaymentService $plannedPayments) {}
 
+    /**
+     * Handle the tool request.
+     */
     public function handle(Request $request): Response
     {
         $rule = $this->owned($request, $this->user($request)->recurringPayments()->with(['account', 'category', 'payments.account', 'payments.category']), 'Planned payment');
@@ -25,17 +31,20 @@ class GetPlannedPayment extends FlussoTool
             return $rule;
         }
 
-        return $this->json([
+        return Response::json([
             ...$this->plannedPayment($rule),
             'statistics' => $this->plannedPayments->getStatistics($rule),
             'payments' => $rule->payments->sortBy('occurrence')->map(fn ($payment) => $this->payment($payment))->values()->all(),
         ]);
     }
 
+    /**
+     * Get the tool's input schema.
+     */
     public function schema(JsonSchema $schema): array
     {
         return [
-            'id' => $schema->integer()->required(),
+            'id' => $schema->integer()->description('The planned payment id (see list_planned_payments).')->required(),
         ];
     }
 }

@@ -11,9 +11,8 @@ class CloudflareClientIp
 {
     /**
      * Traefik replaces X-Forwarded-For with the Cloudflare edge IP, so $request->ip()
-     * would return Cloudflare. The server firewall only lets Cloudflare reach 80/443,
-     * which makes CF-Connecting-IP trustworthy. Without Cloudflare nobody removes that
-     * header from what a visitor sends, so there it must not count.
+     * would return Cloudflare. CF-Connecting-IP has the visitor's address, but only
+     * counts when Cloudflare itself sent the request: from anybody else it is a claim.
      */
     public function handle(Request $request, Closure $next): Response
     {
@@ -23,7 +22,9 @@ class CloudflareClientIp
             return $next($request);
         }
 
-        if ($ip = $request->header('CF-Connecting-IP')) {
+        $ip = $request->header('CF-Connecting-IP');
+
+        if ($ip !== null && TrustedProxies::cameThroughCloudflare($request)) {
             $request->headers->set('X-Forwarded-For', $ip);
         }
 

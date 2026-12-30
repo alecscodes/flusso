@@ -2,11 +2,16 @@
 
 namespace App\Models;
 
+use Database\Factories\TransactionFileFactory;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class TransactionFile extends Model
 {
+    /** @use HasFactory<TransactionFileFactory> */
+    use HasFactory;
+
     protected $fillable = [
         'transaction_id',
         'filename',
@@ -16,6 +21,9 @@ class TransactionFile extends Model
         'path',
     ];
 
+    /**
+     * Get the attributes that should be cast.
+     */
     protected function casts(): array
     {
         return [
@@ -23,7 +31,11 @@ class TransactionFile extends Model
         ];
     }
 
-    /** @return BelongsTo<Transaction, $this> */
+    /**
+     * Get the transaction the file is attached to.
+     *
+     * @return BelongsTo<Transaction, $this>
+     */
     public function transaction(): BelongsTo
     {
         return $this->belongsTo(Transaction::class);

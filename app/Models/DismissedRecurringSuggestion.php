@@ -23,6 +23,9 @@ class DismissedRecurringSuggestion extends Model
 
     protected $fillable = ['user_id', 'normalized_key', 'kind', 'snooze_until'];
 
+    /**
+     * Get the attributes that should be cast.
+     */
     protected function casts(): array
     {
         return [
@@ -31,7 +34,11 @@ class DismissedRecurringSuggestion extends Model
         ];
     }
 
-    /** @return BelongsTo<User, $this> */
+    /**
+     * The owner who dismissed it.
+     *
+     * @return BelongsTo<User, $this>
+     */
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);

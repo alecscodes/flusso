@@ -6,8 +6,12 @@ use App\Enums\StatementLineStatus;
 use App\Enums\TransactionType;
 use App\Models\Account;
 use App\Models\Payment;
+use App\Models\RecurringPayment;
+use App\Models\Statement;
 use App\Models\StatementLine;
 use App\Models\Transaction;
+use App\Services\Statements\StatementMatcher;
+use Illuminate\Database\Eloquent\Builder;
 use RuntimeException;
 
 /**
@@ -16,19 +20,18 @@ use RuntimeException;
  */
 class TransactionObserver
 {
+    /**
+     * Create a new transaction observer instance.
+     */
+    public function __construct(private StatementMatcher $matcher) {}
+
+    /**
+     * Clear the fields that the type cannot have and complete the amount received of a transfer.
+     */
     public function saving(Transaction $transaction): void
     {
         $account = Account::withTrashed()->findOrFail($transaction->account_id);
         $transaction->currency = $account->currency;
-
-        // Only an expense can be an advance, only for someone, and a transfer is nobody's.
-        if ($transaction->type === TransactionType::Transfer) {
-            $transaction->counterparty_id = null;
-        }
-
-        if ($transaction->type !== TransactionType::Expense || $transaction->counterparty_id === null) {
-            $transaction->is_advance = false;
-        }
 
         if ($transaction->type !== TransactionType::Transfer) {
             $transaction->to_account_id = null;
@@ -55,6 +58,9 @@ class TransactionObserver
         );
     }
 
+    /**
+     * Bring the balances of the accounts up to date with the new transaction.
+     */
     public function created(Transaction $transaction): void
     {
         $this->recalculate($transaction);
@@ -62,6 +68,7 @@ class TransactionObserver
 
     /**
      * Only a change to what the ledger sums needs the balances redone, and on the accounts it used to touch as well.
+     * A statement line matched to the transaction as it was is matched anew; an imported one keeps the owner's decision.
      */
     public function updated(Transaction $transaction): void
     {
@@ -71,6 +78,15 @@ class TransactionObserver
                 $transaction->getOriginal('to_account_id'),
             ]);
         }
+
+        if ($transaction->wasChanged(['account_id', 'to_account_id', 'type', 'amount', 'to_amount', 'date'])) {
+            $statements = Statement::whereHas('lines', fn (Builder $lines) => $lines
+                ->where('matched_transaction_id', $transaction->id)
+                ->where('match_status', StatementLineStatus::Matched))->get();
+
+            $this->reopenLines($transaction, [StatementLineStatus::Matched]);
+            $statements->each(fn (Statement $statement) => $this->matcher->match($statement));
+        }
     }
 
     /**
@@ -79,28 +95,38 @@ class TransactionObserver
      */
     public function deleting(Transaction $transaction): void
     {
-        StatementLine::where('matched_transaction_id', $transaction->id)
-            ->whereIn('match_status', [StatementLineStatus::Imported->value, StatementLineStatus::Matched->value])
-            ->update(['match_status' => StatementLineStatus::Unmatched->value, 'matched_transaction_id' => null]);
+        $this->reopenLines($transaction, [StatementLineStatus::Imported, StatementLineStatus::Matched]);
     }
 
     /**
-     * Fires for soft and force deletes: a payment whose transaction is gone is open again.
+     * Fires for soft and force deletes: a payment whose transaction is gone is open again, or gone as well when its rule was deleted, since nothing is owed any more.
      */
     public function deleted(Transaction $transaction): void
     {
+        Payment::where('transaction_id', $transaction->id)->whereIn('recurring_payment_id', RecurringPayment::onlyTrashed()->select('id'))->delete();
         Payment::where('transaction_id', $transaction->id)->update(['transaction_id' => null]);
 
         $this->recalculate($transaction);
     }
 
     /**
-     * Its settlements count again as they were: any over-settlement this causes is
-     * shown to the owner (see CounterpartyService::overSettled), never fixed silently.
+     * Bring the balances up to date with the transaction that is back.
      */
     public function restored(Transaction $transaction): void
     {
         $this->recalculate($transaction);
+    }
+
+    /**
+     * Open again the statement lines with one of the statuses that point at the transaction.
+     *
+     * @param  list<StatementLineStatus>  $statuses
+     */
+    private function reopenLines(Transaction $transaction, array $statuses): void
+    {
+        StatementLine::where('matched_transaction_id', $transaction->id)
+            ->whereIn('match_status', $statuses)
+            ->update(['match_status' => StatementLineStatus::Unmatched, 'matched_transaction_id' => null]);
     }
 
     /**

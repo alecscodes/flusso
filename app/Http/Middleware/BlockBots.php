@@ -5,25 +5,22 @@ namespace App\Http\Middleware;
 use App\Services\IpBanService;
 use Closure;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\Response;
 
 class BlockBots
 {
     private const array BOT_PATTERNS = [
-        'bot', 'crawler', 'spider', 'scraper', 'crawl',
-        'googlebot', 'bingbot', 'slurp', 'duckduckbot', 'baiduspider',
-        'yandexbot', 'sogou', 'exabot', 'facebot', 'ia_archiver',
-        'ahrefs', 'semrush', 'mj12bot', 'dotbot', 'blexbot',
-        'petalbot', 'applebot', 'facebookexternalhit', 'twitterbot',
-        'rogerbot', 'linkedinbot', 'embedly', 'quora', 'pinterest',
-        'slackbot', 'redditbot', 'applebot', 'whatsapp', 'flipboard',
-        'tumblr', 'bitlybot', 'skypeuripreview', 'nuzzel', 'discordbot',
-        'qwantify', 'pinterestbot', 'bitrix', 'wget', 'curl',
-        'python', 'java', 'php', 'ruby', 'go-http', 'scrapy',
-        'okhttp', 'http', 'libwww', 'lwp-trivial', 'wget',
-        'python-requests', 'apache-httpclient', 'rest-client',
+        'bot', 'spider', 'scraper', 'crawl', 'slurp', 'sogou', 'ia_archiver',
+        'ahrefs', 'semrush', 'facebookexternalhit', 'embedly', 'quora', 'pinterest', 'whatsapp',
+        'flipboard', 'tumblr', 'skypeuripreview', 'nuzzel', 'qwantify', 'bitrix', 'wget',
+        'curl', 'python', 'java', 'php', 'ruby', 'scrapy', 'http',
+        'libwww', 'lwp-trivial', 'rest-client',
     ];
 
+    /**
+     * Handle an incoming request.
+     */
     public function handle(Request $request, Closure $next): Response
     {
         if ($request->is(IpBanService::CONNECTOR_PATHS)) {
@@ -32,21 +29,11 @@ class BlockBots
 
         $userAgent = strtolower($request->userAgent() ?? '');
 
-        // Block requests without User-Agent (many bots don't send one)
-        if (empty($userAgent)) {
-            abort(403, 'Access denied');
-        }
-
-        // Block known bot patterns
-        foreach (self::BOT_PATTERNS as $pattern) {
-            if (str_contains($userAgent, $pattern)) {
-                abort(403, 'Access denied');
-            }
-        }
+        // Many bots send no user agent at all.
+        abort_if($userAgent === '' || Str::contains($userAgent, self::BOT_PATTERNS), 403, 'Access denied');
 
         $response = $next($request);
 
-        // Add X-Robots-Tag header to all responses
         $response->headers->set('X-Robots-Tag', 'noindex, nofollow, noarchive, nosnippet, noimageindex');
 
         return $response;

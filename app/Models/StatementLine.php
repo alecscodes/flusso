@@ -25,7 +25,6 @@ class StatementLine extends Model
         'amount',
         'currency',
         'description',
-        'raw_line',
         'parsed_by',
         'sign_uncertain',
         'sign_reviewed',
@@ -33,6 +32,9 @@ class StatementLine extends Model
         'match_status',
     ];
 
+    /**
+     * Get the attributes that should be cast.
+     */
     protected function casts(): array
     {
         return [
@@ -44,13 +46,21 @@ class StatementLine extends Model
         ];
     }
 
-    /** @return BelongsTo<Statement, $this> */
+    /**
+     * The statement the line was read from.
+     *
+     * @return BelongsTo<Statement, $this>
+     */
     public function statement(): BelongsTo
     {
         return $this->belongsTo(Statement::class);
     }
 
-    /** @return BelongsTo<Transaction, $this> */
+    /**
+     * The transaction the line matched or was imported as, deleted or not.
+     *
+     * @return BelongsTo<Transaction, $this>
+     */
     public function matchedTransaction(): BelongsTo
     {
         return $this->belongsTo(Transaction::class, 'matched_transaction_id')->withTrashed();

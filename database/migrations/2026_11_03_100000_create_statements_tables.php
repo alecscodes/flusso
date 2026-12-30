@@ -30,6 +30,7 @@ return new class extends Migration
             $table->string('parser')->nullable();
             $table->boolean('lines_truncated')->default(false);
             $table->boolean('text_truncated')->default(false);
+            $table->unsignedInteger('skipped_rows')->default(0);
             $table->boolean('date_order_assumed')->default(false);
             $table->string('parse_status', 16)->default('done');
             $table->timestamp('parsed_at')->nullable();
@@ -48,7 +49,6 @@ return new class extends Migration
             $table->decimal('amount', 14, 2);
             $table->string('currency', 3)->nullable();
             $table->text('description');
-            $table->text('raw_line')->nullable();
             $table->string('parsed_by', 16)->default('csv');
             $table->boolean('sign_uncertain')->default(false);
             $table->boolean('sign_reviewed')->default(false);
@@ -64,6 +64,9 @@ return new class extends Migration
         $this->createSearchIndex();
     }
 
+    /**
+     * Reverse the migrations.
+     */
     public function down(): void
     {
         if (DB::connection()->getDriverName() === 'sqlite') {

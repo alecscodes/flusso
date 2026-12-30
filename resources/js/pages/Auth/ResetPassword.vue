@@ -2,7 +2,6 @@
 import { Button, Input, Label } from '@/components/ui';
 import { update } from '@/routes/password';
 import { Form, Head, setLayoutProps } from '@inertiajs/vue3';
-import { ref } from 'vue';
 
 setLayoutProps({
     title: 'Reset your password',
@@ -14,17 +13,15 @@ interface Props {
     token: string;
 }
 
-const props = defineProps<Props>();
-
-const inputEmail = ref(props.email);
+defineProps<Props>();
 </script>
 
 <template>
-    <Head title="Reset Password" />
+    <Head title="Reset password" />
 
     <Form
         v-bind="update.form()"
-        :transform="(data) => ({ ...data, token, email })"
+        :transform="(data) => ({ ...data, token })"
         :reset-on-success="['password', 'password_confirmation']"
         v-slot="{ errors, processing }"
         class="space-y-5"
@@ -34,9 +31,9 @@ const inputEmail = ref(props.email);
             <Input
                 id="email"
                 name="email"
-                v-model="inputEmail"
                 type="email"
                 autocomplete="email"
+                :default-value="email"
                 :error="errors.email"
                 required
                 readonly
@@ -44,7 +41,7 @@ const inputEmail = ref(props.email);
         </div>
 
         <div class="space-y-2">
-            <Label for="password" required>New Password</Label>
+            <Label for="password" required>New password</Label>
             <Input
                 id="password"
                 name="password"
@@ -59,7 +56,7 @@ const inputEmail = ref(props.email);
         </div>
 
         <div class="space-y-2">
-            <Label for="password_confirmation" required>Confirm Password</Label>
+            <Label for="password_confirmation" required>Confirm password</Label>
             <Input
                 id="password_confirmation"
                 name="password_confirmation"
@@ -73,7 +70,7 @@ const inputEmail = ref(props.email);
         </div>
 
         <Button type="submit" class="w-full" :loading="processing">
-            Reset Password
+            Reset password
         </Button>
     </Form>
 </template>

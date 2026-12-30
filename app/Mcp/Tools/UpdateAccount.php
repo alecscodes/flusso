@@ -19,8 +19,14 @@ use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 #[IsIdempotent]
 class UpdateAccount extends FlussoTool
 {
+    /**
+     * Create a new update account instance.
+     */
     public function __construct(private AccountService $accounts) {}
 
+    /**
+     * Handle the tool request.
+     */
     public function handle(Request $request): Response
     {
         $account = $this->owned($request, $this->user($request)->accounts(), 'Account');
@@ -30,16 +36,24 @@ class UpdateAccount extends FlussoTool
         }
 
         $input = [
-            ...['name' => $account->name, 'currency' => $account->currency, 'is_savings' => $account->is_savings],
+            'name' => $account->name,
+            'currency' => $account->currency,
+            'is_savings' => $account->is_savings,
             ...$request->all(['name', 'currency', 'is_savings', 'alert_threshold']),
         ];
-        $input['currency'] = strtoupper((string) $input['currency']);
+
+        if (is_string($input['currency'])) {
+            $input['currency'] = strtoupper($input['currency']);
+        }
 
         $data = Validator::validate($input, AccountUpdateRequest::rulesFor($account));
 
-        return $this->json($this->account($this->accounts->updateAccount($account, $data)));
+        return Response::json($this->account($this->accounts->updateAccount($account, $data)));
     }
 
+    /**
+     * Get the tool's input schema.
+     */
     public function schema(JsonSchema $schema): array
     {
         return [

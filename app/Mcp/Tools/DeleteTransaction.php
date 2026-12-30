@@ -15,8 +15,14 @@ use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 #[IsDestructive]
 class DeleteTransaction extends FlussoTool
 {
+    /**
+     * Create a new delete transaction instance.
+     */
     public function __construct(private TransactionService $transactions) {}
 
+    /**
+     * Handle the tool request.
+     */
     public function handle(Request $request): Response
     {
         $user = $this->user($request);
@@ -29,9 +35,12 @@ class DeleteTransaction extends FlussoTool
         $accountIds = [$transaction->account_id, $transaction->to_account_id];
         $this->transactions->deleteTransaction($transaction);
 
-        return $this->json(['deleted' => $transaction->id, 'balances' => $this->balances($user, $accountIds)]);
+        return Response::json(['deleted' => $transaction->id, 'balances' => $this->balances($user, $accountIds)]);
     }
 
+    /**
+     * Get the tool's input schema.
+     */
     public function schema(JsonSchema $schema): array
     {
         return [

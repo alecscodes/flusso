@@ -16,6 +16,9 @@ use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 #[IsIdempotent]
 class UpdatePlannedPayment extends PlannedPaymentTool
 {
+    /**
+     * Handle the tool request.
+     */
     public function handle(Request $request): Response
     {
         $user = $this->user($request);
@@ -25,12 +28,22 @@ class UpdatePlannedPayment extends PlannedPaymentTool
             return $rule;
         }
 
-        $input = $this->mergeInput($this->currentInput($rule), $request->all());
-        $rule = $this->plannedPayments->updateRecurringPayment($rule, $this->validatedInput($user, $input));
+        $args = $request->all();
+        $input = $this->mergeInput($this->currentInput($rule), $args);
 
-        return $this->json($this->present($rule));
+        // The old amount is in the wrong currency: the amount rule asks for a new one.
+        if (isset($args['account_id']) && ! isset($args['amount']) && $user->accounts()->whereKey($args['account_id'])->value('currency') !== $rule->currency) {
+            unset($input['amount']);
+        }
+
+        $rule = $this->plannedPayments->updateRecurringPayment($rule, $this->validatedInput($user, $input, $rule));
+
+        return Response::json($this->present($rule));
     }
 
+    /**
+     * Get the tool's input schema.
+     */
     public function schema(JsonSchema $schema): array
     {
         return ['id' => $schema->integer()->description('The planned payment id (see list_planned_payments).')->required(), ...$this->fields($schema)];

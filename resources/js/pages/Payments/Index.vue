@@ -64,42 +64,57 @@ const stats = computed(() => [
         title: `Overdue (${props.totals.overdue_count})`,
         amount: props.totals.overdue_amount,
         icon: AlertCircle,
-        iconClass: 'bg-rose-500/10 text-rose-600 dark:text-rose-400',
+        iconClass: 'bg-rose-500/10 text-rose-700 dark:text-rose-400',
         class: 'border-rose-200 dark:border-rose-900/50',
     },
     {
         title: `Upcoming (${props.totals.upcoming_count})`,
         amount: props.totals.upcoming_amount,
         icon: Calendar,
-        iconClass: 'bg-amber-500/10 text-amber-600 dark:text-amber-400',
+        iconClass: 'bg-amber-500/10 text-amber-700 dark:text-amber-400',
         class: 'border-amber-200 dark:border-amber-900/50',
     },
     {
         title: 'Balance after planned',
         amount: props.totals.balance_after_planned,
         icon: CircleDollarSign,
-        iconClass: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
+        iconClass: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
         class: 'border-emerald-200 dark:border-emerald-900/50',
     },
 ]);
 
-const laterByMonth = computed(() => {
+const sections = computed(() => {
     const months: Record<string, Payment[]> = {};
 
     props.laterPayments.forEach((payment) => {
         (months[payment.due_date.slice(0, 7)] ??= []).push(payment);
     });
 
-    return Object.entries(months);
+    return [
+        {
+            title: 'Overdue',
+            icon: AlertCircle,
+            titleClass: 'text-rose-700 dark:text-rose-400',
+            amount: props.totals.overdue_amount,
+            payments: props.overduePayments,
+        },
+        {
+            title: 'This period',
+            icon: Calendar,
+            iconClass: 'text-primary',
+            amount: props.totals.period_amount,
+            payments: props.periodPayments,
+        },
+        ...Object.entries(months).map(([month, payments]) => ({
+            title: formatMonthYear(`${month}-01`),
+            icon: Calendar,
+            iconClass: 'text-muted-foreground',
+            // A month with only paid or income payments has nothing left to pay.
+            amount: props.monthlyTotals[month] ?? 0,
+            payments,
+        })),
+    ].filter((section) => section.payments.length > 0);
 });
-
-const isEmpty = computed(
-    () =>
-        props.overduePayments.length +
-            props.periodPayments.length +
-            props.laterPayments.length ===
-        0,
-);
 </script>
 
 <template>
@@ -112,7 +127,9 @@ const isEmpty = computed(
             class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"
         >
             <div>
-                <h1 class="text-3xl font-bold tracking-tight text-foreground">
+                <h1
+                    class="text-3xl font-semibold tracking-tight text-foreground"
+                >
                     Payments
                 </h1>
                 <p class="mt-1 text-muted-foreground">
@@ -137,23 +154,26 @@ const isEmpty = computed(
             />
         </div>
 
-        <Card v-if="overduePayments.length > 0">
+        <Card v-for="section in sections" :key="section.title">
             <CardHeader>
                 <CardTitle
                     class="flex flex-wrap items-center justify-between gap-2"
                 >
                     <span
-                        class="flex items-center gap-2 text-rose-600 dark:text-rose-400"
+                        :class="['flex items-center gap-2', section.titleClass]"
                     >
-                        <AlertCircle class="h-5 w-5" />
-                        Overdue
+                        <component
+                            :is="section.icon"
+                            :class="['h-5 w-5', section.iconClass]"
+                        />
+                        {{ section.title }}
                     </span>
                     <span
                         class="rounded-lg bg-muted px-3 py-1 text-base font-semibold text-foreground"
                     >
                         {{
                             formatCurrency(
-                                totals.overdue_amount,
+                                section.amount,
                                 totals.primary_currency,
                             )
                         }}
@@ -165,75 +185,7 @@ const isEmpty = computed(
                     class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3"
                 >
                     <PaymentCard
-                        v-for="payment in overduePayments"
-                        :key="payment.id"
-                        :payment="payment"
-                    />
-                </div>
-            </CardContent>
-        </Card>
-
-        <Card v-if="periodPayments.length > 0">
-            <CardHeader>
-                <CardTitle
-                    class="flex flex-wrap items-center justify-between gap-2"
-                >
-                    <span class="flex items-center gap-2">
-                        <Calendar class="h-5 w-5 text-primary" />
-                        This period
-                    </span>
-                    <span
-                        class="rounded-lg bg-muted px-3 py-1 text-base font-semibold text-foreground"
-                    >
-                        {{
-                            formatCurrency(
-                                totals.period_amount,
-                                totals.primary_currency,
-                            )
-                        }}
-                    </span>
-                </CardTitle>
-            </CardHeader>
-            <CardContent>
-                <div
-                    class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3"
-                >
-                    <PaymentCard
-                        v-for="payment in periodPayments"
-                        :key="payment.id"
-                        :payment="payment"
-                    />
-                </div>
-            </CardContent>
-        </Card>
-
-        <Card v-for="[month, payments] in laterByMonth" :key="month">
-            <CardHeader>
-                <CardTitle
-                    class="flex flex-wrap items-center justify-between gap-2"
-                >
-                    <span class="flex items-center gap-2">
-                        <Calendar class="h-5 w-5 text-muted-foreground" />
-                        {{ formatMonthYear(`${month}-01`) }}
-                    </span>
-                    <span
-                        class="rounded-lg bg-muted px-3 py-1 text-base font-semibold text-foreground"
-                    >
-                        {{
-                            formatCurrency(
-                                monthlyTotals[month] ?? 0,
-                                totals.primary_currency,
-                            )
-                        }}
-                    </span>
-                </CardTitle>
-            </CardHeader>
-            <CardContent>
-                <div
-                    class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3"
-                >
-                    <PaymentCard
-                        v-for="payment in payments"
+                        v-for="payment in section.payments"
                         :key="payment.id"
                         :payment="payment"
                     />
@@ -242,7 +194,7 @@ const isEmpty = computed(
         </Card>
 
         <EmptyState
-            v-if="isEmpty"
+            v-if="sections.length === 0"
             title="Nothing planned"
             description="Add a planned payment for a bill, a subscription or a one-off you need to remember"
             :icon="Receipt"

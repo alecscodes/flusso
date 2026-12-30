@@ -46,6 +46,9 @@ class CurrencyService
     /** @var array<int, string> */
     private array $primaryCurrencies = [];
 
+    /** @var array<string, string> */
+    private array $missingRates = [];
+
     /**
      * Exchange rate between two currencies: today's, from the cache, the database or the API.
      * When there is none, the latest stored rate stands in (display only: pass
@@ -77,6 +80,9 @@ class CurrencyService
         return $this->rates[$key] = $rate;
     }
 
+    /**
+     * Get today's rate from the cache, the database or the API, in that order.
+     */
     private function todaysRate(string $fromCurrency, string $toCurrency): ?float
     {
         $date = now()->toDateString();
@@ -120,6 +126,9 @@ class CurrencyService
         return $rate;
     }
 
+    /**
+     * Get the most recent rate in the database, however old.
+     */
     private function latestStoredRate(string $fromCurrency, string $toCurrency): ?float
     {
         $rate = CurrencyExchangeRate::where('from_currency', $fromCurrency)
@@ -152,26 +161,25 @@ class CurrencyService
             return null;
         }
 
-        // Extract rate from response
         // Response format: {"date":"2025-12-05","ron":{"eur":0.2,"usd":0.22,...}}
-        $baseCurrency = $fromCurrency;
-        if (! isset($response[$baseCurrency][$toCurrency])) {
+        $rate = $response[$fromCurrency][$toCurrency] ?? null;
+
+        if (! is_numeric($rate)) {
             Log::warning('Currency rate not found in API response', [
                 'from' => $fromCurrency,
                 'to' => $toCurrency,
-                'response_keys' => array_keys($response[$baseCurrency] ?? []),
             ]);
 
             return null;
         }
 
-        return (float) $response[$baseCurrency][$toCurrency];
+        // As precise as the database keeps it, so every conversion of the day uses the same rate.
+        return round((float) $rate, 6);
     }
 
     /**
-     * Fetch from a specific endpoint
-     */
-    /**
+     * Fetch from a specific endpoint. Null when it fails or answers anything but a JSON object.
+     *
      * @return array<string, mixed>|null
      */
     private function fetchFromEndpoint(string $url): ?array
@@ -183,11 +191,13 @@ class CurrencyService
                 return null;
             }
 
-            return $response->json();
-        } catch (\Exception $e) {
+            $rates = $response->json();
+
+            return is_array($rates) ? $rates : null;
+        } catch (\Exception $exception) {
             Log::error('Currency API request failed', [
                 'url' => $url,
-                'error' => $e->getMessage(),
+                'error' => $exception->getMessage(),
             ]);
 
             return null;
@@ -209,7 +219,7 @@ class CurrencyService
     }
 
     /**
-     * Get the primary currency for a user
+     * Get the primary currency for a user:
      * EUR when the user has an EUR account, otherwise the currency of the account with the highest balance.
      */
     public function getPrimaryCurrency(User $user): string
@@ -220,41 +230,8 @@ class CurrencyService
     }
 
     /**
-     * Convert amount to user's primary currency
-     */
-    public function convertToPrimaryCurrency(float $amount, string $fromCurrency, User $user): ?float
-    {
-        $primaryCurrency = $this->getPrimaryCurrency($user);
-
-        return $this->convert($amount, $fromCurrency, $primaryCurrency);
-    }
-
-    /**
-     * Convert a collection of amounts with different currencies to primary currency
-     *
-     * @template TItem of object
-     *
-     * @param  Collection<int, TItem>  $items
-     * @return Collection<int, mixed>
-     */
-    public function convertCollectionToPrimaryCurrency(Collection $items, string $amountField, string $currencyField, User $user): Collection
-    {
-        $primaryCurrency = $this->getPrimaryCurrency($user);
-
-        return $items->map(function ($item) use ($amountField, $currencyField, $primaryCurrency) {
-            $amount = $item->{$amountField};
-            $currency = $item->{$currencyField};
-
-            if ($currency === $primaryCurrency) {
-                return $amount;
-            }
-
-            return $this->convert($amount, $currency, $primaryCurrency) ?? 0;
-        });
-    }
-
-    /**
-     * Sum amounts in different currencies by converting to primary currency first
+     * Sum amounts in different currencies by converting to primary currency first.
+     * An amount without a usable rate counts as 0 and its currency is reported by missingRates().
      *
      * @template TItem of object
      *
@@ -262,6 +239,27 @@ class CurrencyService
      */
     public function sumInPrimaryCurrency(Collection $items, string $amountField, string $currencyField, User $user): float
     {
-        return $this->convertCollectionToPrimaryCurrency($items, $amountField, $currencyField, $user)->sum();
+        $primaryCurrency = $this->getPrimaryCurrency($user);
+
+        return round($items->sum(function (object $item) use ($amountField, $currencyField, $primaryCurrency): float {
+            $currency = $item->{$currencyField};
+            $converted = $this->convert((float) $item->{$amountField}, $currency, $primaryCurrency);
+
+            if ($converted === null) {
+                $this->missingRates[$currency] = $currency;
+            }
+
+            return $converted ?? 0.0;
+        }), 2);
+    }
+
+    /**
+     * The currencies that counted as 0 in this request's totals because no rate was usable.
+     *
+     * @return list<string>
+     */
+    public function missingRates(): array
+    {
+        return array_values($this->missingRates);
     }
 }

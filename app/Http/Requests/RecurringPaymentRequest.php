@@ -6,10 +6,10 @@ use App\Enums\IntervalType;
 use App\Models\RecurringPayment;
 use App\Models\User;
 use Closure;
-use Illuminate\Contracts\Validation\DataAwareRule;
-use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\Arr;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\Validator;
 
 /**
  * Create and update share one set of rules. A planned payment ends never, on a
@@ -17,6 +17,9 @@ use Illuminate\Validation\Rule;
  */
 class RecurringPaymentRequest extends FormRequest
 {
+    /**
+     * Determine if the user is authorized to make this request.
+     */
     public function authorize(): bool
     {
         $rule = $this->route('recurring_payment');
@@ -27,6 +30,8 @@ class RecurringPaymentRequest extends FormRequest
     }
 
     /**
+     * Get the validation rules that apply to the request.
+     *
      * @return array<string, mixed>
      */
     public function rules(): array
@@ -48,13 +53,16 @@ class RecurringPaymentRequest extends FormRequest
             'amount' => ['required', 'numeric', 'min:0.01', 'max:9999999999.99', 'decimal:0,2'],
             'interval_type' => ['required', Rule::enum(IntervalType::class)],
             'interval_value' => ['required', 'integer', 'min:1', 'max:1000'],
-            'start_date' => ['required', 'date_format:Y-m-d', 'before_or_equal:2100-12-31'],
+            'start_date' => ['required', 'date_format:Y-m-d', 'after_or_equal:2000-01-01', 'before_or_equal:2100-12-31'],
             'end_date' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:start_date', 'before_or_equal:2100-12-31', 'prohibits:installments'],
-            'installments' => ['nullable', 'integer', 'min:1', 'max:600', self::endsBefore2101()],
+            'installments' => ['nullable', 'integer', 'min:1', 'max:600'],
             'is_active' => ['sometimes', 'boolean'],
         ];
     }
 
+    /**
+     * Get the error messages for the defined validation rules.
+     */
     public function messages(): array
     {
         return [
@@ -63,44 +71,31 @@ class RecurringPaymentRequest extends FormRequest
     }
 
     /**
-     * The last installment must still fall in this century (interval x installments can run away).
+     * Get the "after" validation callables for the request.
+     *
+     * @return array<int, Closure>
      */
-    private static function endsBefore2101(): ValidationRule
+    public function after(): array
     {
-        return new class implements DataAwareRule, ValidationRule
-        {
-            /** @var array<string, mixed> */
-            private array $data = [];
+        return [self::endsBefore2101(...)];
+    }
 
-            /**
-             * @param  array<string, mixed>  $data
-             */
-            public function setData(array $data): static
-            {
-                $this->data = $data;
+    /**
+     * The last installment must still fall in this century (interval x installments can run away).
+     * Also used by the MCP tools.
+     */
+    public static function endsBefore2101(Validator $validator): void
+    {
+        $input = $validator->getData();
 
-                return $this;
-            }
+        if ($validator->errors()->isNotEmpty() || ! isset($input['installments'])) {
+            return;
+        }
 
-            public function validate(string $attribute, mixed $value, Closure $fail): void
-            {
-                $interval = IntervalType::tryFrom((string) ($this->data['interval_type'] ?? ''));
-                $start = $this->data['start_date'] ?? null;
+        $rule = (new RecurringPayment)->forceFill(Arr::only($input, ['interval_type', 'interval_value', 'start_date']));
 
-                if ($interval === null || ! is_string($start) || ! preg_match('/^\d{4}-\d{2}-\d{2}$/', $start) || ! is_numeric($this->data['interval_value'] ?? null)) {
-                    return;
-                }
-
-                $rule = (new RecurringPayment)->forceFill([
-                    'interval_type' => $interval,
-                    'interval_value' => (int) $this->data['interval_value'],
-                    'start_date' => $start,
-                ]);
-
-                if ($rule->dateFor((int) $value - 1)->year > 2100) {
-                    $fail('The last payment would fall after 2100.');
-                }
-            }
-        };
+        if ($rule->dateFor((int) $input['installments'] - 1)->year > 2100) {
+            $validator->errors()->add('installments', 'The last payment would fall after 2100.');
+        }
     }
 }

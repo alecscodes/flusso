@@ -1,9 +1,12 @@
 <script setup lang="ts">
+import { Pagination } from '@/components/data-display';
 import { Badge, Button, Switch } from '@/components/ui';
+import { useDate } from '@/composables';
 import {
     cloudflare as cloudflareRoute,
     destroy as unbanIpRoute,
 } from '@/routes/settings/banned-ips';
+import type { PaginatedData } from '@/types';
 import { Head, router } from '@inertiajs/vue3';
 import { ShieldOff, Trash2 } from '@lucide/vue';
 
@@ -14,7 +17,7 @@ interface BannedIp {
 }
 
 interface Props {
-    bannedIps: BannedIp[];
+    bannedIps: PaginatedData<BannedIp>;
     access: {
         behind_cloudflare: boolean;
         through_cloudflare: boolean;
@@ -25,25 +28,20 @@ interface Props {
 
 defineProps<Props>();
 
-function unbanIp(ip: string): void {
+const { formatDate } = useDate();
+
+const unbanIp = (ip: string): void => {
     if (confirm(`Are you sure you want to unban IP address ${ip}?`)) {
         router.delete(unbanIpRoute.url(), {
             data: { ip },
             preserveScroll: true,
-            onSuccess: () => {
-                router.reload({ only: ['bannedIps'] });
-            },
         });
     }
-}
+};
 
-function setCloudflare(enabled: boolean): void {
+const setCloudflare = (enabled: boolean): void => {
     router.patch(cloudflareRoute.url(), { enabled }, { preserveScroll: true });
-}
-
-function formatDate(dateString: string): string {
-    return new Date(dateString).toLocaleString();
-}
+};
 </script>
 
 <template>
@@ -52,7 +50,7 @@ function formatDate(dateString: string): string {
     <div class="space-y-8">
         <div>
             <h2 class="text-xl font-semibold text-foreground">
-                Banned IP Addresses ({{ bannedIps.length }})
+                Banned IP addresses ({{ bannedIps.total }})
             </h2>
             <p class="mt-1 text-sm text-muted-foreground">
                 View and manage IP addresses that have been automatically banned
@@ -71,9 +69,10 @@ function formatDate(dateString: string): string {
                         This site is behind Cloudflare
                     </p>
                     <p class="text-sm text-muted-foreground">
-                        Turn it off if you do not use Cloudflare: otherwise a
-                        visitor could pretend to have another IP address and
-                        avoid a ban, or get somebody else banned.
+                        When on, Flusso reads the visitor's IP address from
+                        Cloudflare's headers, but only when Cloudflare itself
+                        sent the request. Turn it off if you do not use
+                        Cloudflare.
                     </p>
                 </div>
                 <Switch
@@ -127,12 +126,12 @@ function formatDate(dateString: string): string {
         </div>
 
         <div
-            v-if="bannedIps.length === 0"
+            v-if="bannedIps.data.length === 0"
             class="rounded-2xl border border-border bg-muted/30 p-6"
         >
             <div class="flex items-center gap-2 text-muted-foreground">
                 <ShieldOff class="h-5 w-5" />
-                <span class="font-medium">No Banned IPs</span>
+                <span class="font-medium">No banned IPs</span>
             </div>
             <p class="mt-2 text-sm text-muted-foreground">
                 There are currently no banned IP addresses.
@@ -141,7 +140,7 @@ function formatDate(dateString: string): string {
 
         <div v-else class="space-y-4">
             <div
-                v-for="bannedIp in bannedIps"
+                v-for="bannedIp in bannedIps.data"
                 :key="bannedIp.ip"
                 class="flex flex-col gap-4 rounded-2xl border border-border bg-card p-4 sm:flex-row sm:items-start sm:justify-between sm:p-6"
             >
@@ -164,7 +163,13 @@ function formatDate(dateString: string): string {
                         </span>
                     </div>
                     <p class="text-sm text-muted-foreground">
-                        Banned at: {{ formatDate(bannedIp.banned_at) }}
+                        Banned on
+                        {{
+                            formatDate(bannedIp.banned_at, {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                            })
+                        }}
                     </p>
                 </div>
                 <Button
@@ -177,6 +182,7 @@ function formatDate(dateString: string): string {
                     Unban
                 </Button>
             </div>
+            <Pagination :paginator="bannedIps" label="banned IPs" />
         </div>
     </div>
 </template>

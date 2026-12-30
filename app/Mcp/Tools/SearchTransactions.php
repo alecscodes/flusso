@@ -16,6 +16,9 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 #[IsReadOnly]
 class SearchTransactions extends FlussoTool
 {
+    /**
+     * Handle the tool request.
+     */
     public function handle(Request $request): Response
     {
         $user = $this->user($request);
@@ -44,13 +47,16 @@ class SearchTransactions extends FlussoTool
             ->orderByDesc('date')->orderByDesc('id')
             ->limit($input['limit'] ?? 50)->get();
 
-        return $this->json([
+        return Response::json([
             'total_matching' => $total,
             'returned' => $transactions->count(),
             'transactions' => $transactions->map(fn ($transaction) => $this->transaction($transaction))->all(),
         ]);
     }
 
+    /**
+     * Get the tool's input schema.
+     */
     public function schema(JsonSchema $schema): array
     {
         return [

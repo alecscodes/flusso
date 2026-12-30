@@ -44,7 +44,7 @@ class AppServiceProvider extends ServiceProvider
         $this->configureDefaults();
         $this->configurePassport();
 
-        // The first user owns the instance: registration and banned IPs are theirs to manage.
+        // The first user owns the instance: registration, AI, banned IPs and Cloudflare are theirs to manage.
         Gate::define('manage-instance', fn (User $user) => $user->id === User::min('id'));
 
         RateLimiter::for('oauth-register', fn (Request $request) => Limit::perMinute(20)->by($request->ip()));

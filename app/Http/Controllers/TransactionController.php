@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Enums\AiFeature;
+use App\Enums\TransactionType;
 use App\Http\Requests\TransactionRequest;
 use App\Models\Transaction;
 use App\Models\TransactionFile;
@@ -15,12 +16,16 @@ use App\Support\FlashToast;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class TransactionController extends Controller
 {
+    /**
+     * Create a new transaction controller instance.
+     */
     public function __construct(
         private TransactionService $transactionService,
         private AccountService $accountService,
@@ -28,28 +33,37 @@ class TransactionController extends Controller
         private CurrencyService $currencyService,
     ) {}
 
+    /**
+     * Show the transactions that match the filters, newest first.
+     */
     public function index(Request $request, AiManager $ai): Response
     {
         $this->authorize('viewAny', Transaction::class);
 
         $user = $request->user();
 
-        $request->validate([
+        $filters = $request->validate([
+            'search' => ['nullable', 'string', 'max:255'],
+            'account_id' => ['nullable', 'integer'],
+            'category_id' => ['nullable', 'integer'],
+            'type' => ['nullable', Rule::enum(TransactionType::class)],
             'date_start' => ['nullable', 'date_format:Y-m-d'],
             'date_end' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:date_start'],
         ]);
 
-        $query = $user->transactions()
-            ->with(['account', 'category', 'toAccount', 'files', 'counterparty'])
-            ->orderBy('date', 'desc')
-            ->orderBy('created_at', 'desc');
-
-        $query->filter($request->only(['search', 'account_id', 'category_id', 'type', 'date_start', 'date_end']));
+        $transactions = $user->transactions()
+            ->filter($filters)
+            ->with(['account', 'category', 'toAccount', 'files'])
+            ->orderByDesc('date')
+            ->orderByDesc('id')
+            ->paginate(50)
+            ->withQueryString();
+        $this->redirectPastLastPage($transactions);
 
         $hasDateFilters = $request->filled('date_start') || $request->filled('date_end');
 
         return Inertia::render('Transactions/Index', [
-            'transactions' => $query->paginate(50)->withQueryString(),
+            'transactions' => $transactions,
             'accounts' => $this->accountService->getAccountsForUser($user),
             'categories' => $this->categoryService->getCategoriesForUser($user),
             'categorySpending' => $hasDateFilters
@@ -58,7 +72,7 @@ class TransactionController extends Controller
                     $request->date('date_start'),
                     $request->date('date_end'),
                     limit: 100,
-                    filters: $request->only(['search', 'account_id', 'category_id', 'type']),
+                    filters: $filters,
                 )
                 : [],
             'hasDateFilters' => $hasDateFilters,
@@ -68,40 +82,51 @@ class TransactionController extends Controller
         ]);
     }
 
+    /**
+     * Book a new transaction.
+     */
     public function store(TransactionRequest $request): RedirectResponse
     {
         $this->transactionService->createTransaction($request->user(), $request->validated());
 
-        FlashToast::success('Transaction created successfully.');
+        FlashToast::success('Transaction created.');
 
         return redirect()->back(fallback: route('transactions.index'));
     }
 
+    /**
+     * Replace the data of a transaction.
+     */
     public function update(TransactionRequest $request, Transaction $transaction): RedirectResponse
     {
         $this->transactionService->updateTransaction($transaction, $request->validated());
 
-        FlashToast::success('Transaction updated successfully.');
+        FlashToast::success('Transaction updated.');
 
         return redirect()->back(fallback: route('transactions.index'));
     }
 
+    /**
+     * Delete a transaction.
+     */
     public function destroy(Transaction $transaction): RedirectResponse
     {
         $this->authorize('delete', $transaction);
 
         $this->transactionService->deleteTransaction($transaction);
 
-        FlashToast::success('Transaction deleted successfully.');
+        FlashToast::success('Transaction deleted.');
 
         return redirect()->back(fallback: route('transactions.index'));
     }
 
+    /**
+     * Download a file attached to a transaction.
+     */
     public function downloadFile(Transaction $transaction, TransactionFile $file): BinaryFileResponse
     {
         $this->authorize('view', $transaction);
 
-        abort_if($file->transaction_id !== $transaction->id, 404);
         abort_if(! Storage::disk('local')->exists($file->path), 404);
 
         return response()->download(

@@ -3,10 +3,13 @@
 namespace App\Services;
 
 use App\Models\User;
-use App\Notifications\LiquidityAlert;
+use Illuminate\Support\Arr;
 
 class DashboardService
 {
+    /**
+     * Create a new dashboard service instance.
+     */
     public function __construct(
         private TransactionService $transactionService,
         private PaymentService $paymentService,
@@ -46,34 +49,9 @@ class DashboardService
             'availableBalance' => $balances['availableBalance'],
             'totalBalance' => $balances['totalBalance'],
             'savingsBalance' => $balances['savingsBalance'],
-            'liquidity' => $this->getLiquidityData($user),
-        ];
-    }
-
-    /**
-     * The "Heads up" section: accounts at risk in the next 30 days (each with its sentence)
-     * and the unread alerts.
-     *
-     * @return array{at_risk: list<array<string, mixed>>, alerts: list<array{id: string, message: string, created_at: string}>, days: int}
-     */
-    private function getLiquidityData(User $user): array
-    {
-        return [
-            'at_risk' => $this->liquidityService->atRisk($user)
-                ->map(fn (array $row) => [...$row, 'message' => $this->liquidityService->describe($row)])
+            'atRisk' => $this->liquidityService->atRisk($user)
+                ->map(fn (array $row): array => [...Arr::only($row, ['account_id', 'account_name']), 'message' => $this->liquidityService->describe($row)])
                 ->all(),
-            'alerts' => $user->unreadNotifications()
-                ->where('type', LiquidityAlert::class)
-                ->latest()
-                ->limit(5)
-                ->get()
-                ->map(fn ($notification) => [
-                    'id' => $notification->id,
-                    'message' => (string) ($notification->data['message'] ?? ''),
-                    'created_at' => $notification->created_at->toDateString(),
-                ])
-                ->all(),
-            'days' => LiquidityService::DEFAULT_DAYS,
         ];
     }
 }

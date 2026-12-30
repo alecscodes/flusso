@@ -66,6 +66,7 @@ test('a question goes to the program without tools and its usage is counted', fu
             && $content[0]['text'] === 'Ping' && $content[1]['source']['data'] === 'cG5n'
             && $process->environment['HOME'] === $this->home
             && $process->environment['FLUSSO_TEST_SECRET'] === false
+            && $process->environment['CLAUDE_CODE_DISABLE_ATTACHMENTS'] === '1'
             && ! array_key_exists('PATH', $process->environment);
     });
     putenv('FLUSSO_TEST_SECRET');

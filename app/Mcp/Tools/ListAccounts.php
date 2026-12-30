@@ -15,13 +15,22 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 #[IsReadOnly]
 class ListAccounts extends FlussoTool
 {
+    /**
+     * Create a new list accounts instance.
+     */
     public function __construct(private AccountService $accounts) {}
 
+    /**
+     * Handle the tool request.
+     */
     public function handle(Request $request): Response
     {
-        return $this->json($this->accounts->getAccountsForUser($this->user($request))->map(fn ($account) => $this->account($account))->all());
+        return Response::json($this->accounts->getAccountsForUser($this->user($request))->map(fn ($account) => $this->account($account))->all());
     }
 
+    /**
+     * Get the tool's input schema.
+     */
     public function schema(JsonSchema $schema): array
     {
         return [];

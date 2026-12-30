@@ -11,7 +11,7 @@ setLayoutProps({
 </script>
 
 <template>
-    <Head title="Create Account" />
+    <Head title="Create account" />
 
     <Form
         v-bind="store.form()"
@@ -20,7 +20,7 @@ setLayoutProps({
         class="space-y-5"
     >
         <div class="space-y-2">
-            <Label for="name" required>Full Name</Label>
+            <Label for="name" required>Full name</Label>
             <Input
                 id="name"
                 name="name"
@@ -61,7 +61,7 @@ setLayoutProps({
         </div>
 
         <div class="space-y-2">
-            <Label for="password_confirmation" required>Confirm Password</Label>
+            <Label for="password_confirmation" required>Confirm password</Label>
             <Input
                 id="password_confirmation"
                 name="password_confirmation"
@@ -75,7 +75,7 @@ setLayoutProps({
         </div>
 
         <Button type="submit" class="w-full" :loading="processing">
-            Create Account
+            Create account
         </Button>
     </Form>
 

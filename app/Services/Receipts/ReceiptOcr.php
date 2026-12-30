@@ -11,6 +11,9 @@ use Throwable;
  */
 class ReceiptOcr
 {
+    /**
+     * The text on the image, or null when none could be read.
+     */
     public function read(string $imagePath): ?string
     {
         try {

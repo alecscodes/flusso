@@ -13,7 +13,7 @@ use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
- * The model-assisted read of a statement the deterministic parsers could not read.
+ * The model-assisted read of a statement the deterministic parsers could not read for sure.
  * It can take minutes (one model call per chunk of text), so it never runs in the
  * upload request. One try only: a failed read shows as "AI could not read this
  * file" and the owner decides whether to read it again.
@@ -30,13 +30,22 @@ class ParseStatementWithAi implements ShouldBeUnique, ShouldQueue
     /** Longer than the timeout, so the lock outlives a job that is still running. */
     public int $uniqueFor = 700;
 
+    /**
+     * Create a new parse statement with ai instance.
+     */
     public function __construct(public readonly int $statementId) {}
 
+    /**
+     * One job per statement at a time.
+     */
     public function uniqueId(): string
     {
         return (string) $this->statementId;
     }
 
+    /**
+     * Execute the job.
+     */
     public function handle(StatementService $statements): void
     {
         $statement = Statement::query()->find($this->statementId);
@@ -56,6 +65,9 @@ class ParseStatementWithAi implements ShouldBeUnique, ShouldQueue
         }
     }
 
+    /**
+     * Show on the statement that the AI could not read it.
+     */
     public function failed(?Throwable $exception): void
     {
         app(StatementService::class)->markAiFailed($this->statementId);
