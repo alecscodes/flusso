@@ -20,6 +20,9 @@ final class Normalizer
      */
     public const AMOUNT_PATTERN = '[-+\x{2212}\x{2013}\x{2014}\x{FE63}\x{FF0D}]?\(?[€$£]?\s?(?:\d{1,3}(?:[.,\'\x{00A0}\x{202F}]\d{3})+|(?<=\s{2}|\s{2}\S|\s{2}\S.)\d{1,3}(?: \d{3})+|\d+)[.,]\d{2}\)?(?:[-\x{2212}\x{2013}\x{2014}\x{FE63}\x{FF0D}]|\s?(?:CR|DR)\b)?';
 
+    /** A currency printed after an amount: only real codes, because a word of three letters can follow a number too (regex fragment, needs the /u and /i flags). */
+    public const CURRENCY_PATTERN = 'EUR|RON|LEI|USD|GBP|CHF|CZK|HUF|PLN|SEK|NOK|DKK|BGN|ISK|TRY|MDL|UAH|RSD|ALL|MKD|BAM|GEL|CAD|AUD|NZD|JPY|CNY|HKD|SGD|KRW|THB|IDR|INR|MYR|PHP|VND|AED|SAR|QAR|ILS|EGP|MAD|TND|ZAR|KES|BRL|MXN|ARS|CLP|COP|PEN|€|\$|£';
+
     /** Characters PDFs and spreadsheets print for a minus: U+2212, en dash, em dash, small hyphen-minus, fullwidth hyphen-minus. */
     private const MINUS_CHARACTERS = ["\u{2212}", "\u{2013}", "\u{2014}", "\u{FE63}", "\u{FF0D}"];
 

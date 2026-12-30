@@ -6,6 +6,7 @@ use App\Models\User;
 use App\Services\Statements\CsvReader;
 use App\Services\Statements\GenericCsvParser;
 use App\Services\Statements\Normalizer;
+use App\Services\Statements\ParsedLine;
 use App\Services\Statements\PdfLineParser;
 use App\Services\Statements\RevolutCsvParser;
 use App\Services\Statements\StatementParser;
@@ -332,4 +333,85 @@ test('a PDF line of megabytes is skipped at once, and the rest is read', functio
 
     expect((hrtime(true) - $startedAt) / 1e9)->toBeLessThan(5)
         ->and(array_column(statementStoredLines($statement), 1))->toBe(['COOP']);
+});
+
+/**
+ * @return list<string>
+ */
+function statementPdfLines(string $text): array
+{
+    return array_map(
+        fn (ParsedLine $line) => "{$line->date} {$line->amount} {$line->currency} {$line->description}".($line->signUncertain ? ' ?' : ''),
+        (new PdfLineParser)->parse($text)->lines ?? [],
+    );
+}
+
+test('a Romanian Revolut statement knows money out from money in by its columns', function () {
+    $text = <<<'TXT'
+        Extras EUR
+        Revolut Bank UAB Vilnius Sucursala Bucuresti
+         Produs                    Sold inițial     Sume retrase     Sume adăugate      Sold final
+         Cont (Contul Curent)        100,00€           37,78€            1.015,00€       1.077,22€
+        Tranzacții din cont de la 1 noiembrie 2026 până la 30 noiembrie 2026
+         Dată                Descriere                      Sume retrase     Sume adăugate          Sold
+         1 nov. 2026         Restaurant Exemplu                37,78€                              62,22€
+         2 nov. 2026         Transfer de la Ana Pop                            1.015,00€        1.077,22€
+        TXT;
+
+    expect(statementPdfLines($text))->toBe([
+        '2026-11-01 -37.78 EUR Restaurant Exemplu',
+        '2026-11-02 1015.00 EUR Transfer de la Ana Pop',
+    ]);
+});
+
+test('reverted Revolut payments never moved the balance, and every currency is read', function () {
+    $text = <<<'TXT'
+        CZK Statement                                                            Revolut Bank UAB
+        Account transactions from July 1, 2026 to July 31, 2026
+        Date              Description                 Money out         Money in          Balance
+        Jul 26, 2026      Exchanged to CZK                              2,380.47 CZK      2,380.47 CZK
+        Jul 27, 2026      Example Shop                1,000.00 CZK                        1,380.47 CZK
+        Reverted from July 1, 2026 to July 31, 2026
+        Start date        Description                 Money out         Money in
+        Jul 28, 2026      Example Hotel               500.00 CZK
+        SEK Statement
+        Account transactions from July 1, 2026 to July 31, 2026
+        Date              Description                 Money out         Money in          Balance
+        Jul 29, 2026      Example Cafe                45.50 SEK                           10.00 SEK
+        TXT;
+
+    expect(statementPdfLines($text))->toBe([
+        '2026-07-26 2380.47 CZK Exchanged to CZK',
+        '2026-07-27 -1000.00 CZK Example Shop',
+        '2026-07-29 -45.50 SEK Example Cafe',
+    ]);
+});
+
+test('a statement with the date once a day keeps every movement and none of the totals', function () {
+    $text = <<<'TXT'
+        BANCA TRANSILVANIA S.A.
+        EXTRAS CONT                                                 Valuta
+        Numarul: 11 din 01/11/2026 - 30/11/2026                     RON
+        Data          Descriere                                             Debit            Credit
+                      SOLD ANTERIOR                                                          500.00
+        02/11/2026    Pachet Exemplu                                        29.00
+                      REF: 000AAA0000000001
+        02/11/2026    RULAJ ZI                                              29.00              0.00
+                      SOLD FINAL ZI                                                          471.00
+        12/11/2026    Incasare OP - canal electronic                                         150.00
+                      Factura 12;Firma Exemplu SRL;RO49AAAA1B31007593840000;AAAAROBU
+                      REF: 000AAA0000000002
+                      Plata OP intra - canal electronic                    100.00
+                      Servicii noiembrie;Alta Firma SRL
+                      REF: 000AAA0000000003
+                      RULAJ ZI                                             100.00            150.00
+                      SOLD FINAL ZI                                                          521.00
+                      RULAJ TOTAL CONT                                     129.00            150.00
+        TXT;
+
+    expect(statementPdfLines($text))->toBe([
+        '2026-11-02 -29.00 RON Pachet Exemplu',
+        '2026-11-12 150.00 RON Incasare OP - canal electronic Factura 12;Firma Exemplu SRL',
+        '2026-11-12 -100.00 RON Plata OP intra - canal electronic Servicii noiembrie;Alta Firma SRL',
+    ])->and((new PdfLineParser)->parse($text)?->institution)->toBe('Banca Transilvania');
 });
