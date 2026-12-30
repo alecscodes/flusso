@@ -1,10 +1,12 @@
 <?php
 
+use App\Http\Middleware\AddSecurityHeaders;
 use App\Http\Middleware\BlockBots;
 use App\Http\Middleware\CheckBannedIp;
 use App\Http\Middleware\CloudflareClientIp;
 use App\Http\Middleware\HandleAppearance;
 use App\Http\Middleware\HandleInertiaRequests;
+use App\Http\Middleware\RejectMalformedInput;
 use App\Services\IpBanService;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -22,9 +24,10 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        $middleware->trustProxies(at: '*');
-        $middleware->prepend(CloudflareClientIp::class);
-        $middleware->encryptCookies(except: ['appearance', 'sidebar_state']);
+        // Trusted proxies come from config/trustedproxy.php.
+        $middleware->prepend([AddSecurityHeaders::class, CloudflareClientIp::class]);
+        $middleware->append(RejectMalformedInput::class);
+        $middleware->encryptCookies(except: ['appearance']);
 
         $middleware->web(prepend: [
             BlockBots::class,
@@ -37,16 +40,19 @@ return Application::configure(basePath: dirname(__DIR__))
             AddLinkHeadersForPreloadedAssets::class,
         ]);
 
-        $middleware->api(prepend: [
-            BlockBots::class,
-            CheckBannedIp::class,
-        ]);
+        // A changed password signs out every other session.
+        $middleware->authenticateSessions();
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         // MCP clients get a 401 they can act on, never a redirect to the login page.
         $exceptions->shouldRenderJsonWhen(fn (Request $request, Throwable $e) => $request->is(IpBanService::JSON_PATHS) || $request->expectsJson());
 
         $exceptions->render(function (Throwable $e, Request $request) {
+            // Probes end in an HTTP error (404, or 403 from the storage route's signature check); a crash is not a probe.
+            if (! ($e instanceof HttpExceptionInterface)) {
+                return null;
+            }
+
             $service = app(IpBanService::class);
 
             // If IP is already banned, return 403 immediately
@@ -54,8 +60,9 @@ return Application::configure(basePath: dirname(__DIR__))
                 return response('Access denied', 403);
             }
 
-            // Probes end in an HTTP error (404, or 403 from the storage route's signature check); a crash is not a probe.
-            if (! ($e instanceof HttpExceptionInterface)) {
+            // Only browsers send this header, and any website, mail or chat can make its readers' browser open an
+            // address here. The value says little: behind the service worker of this app it is always "same-origin".
+            if ($request->hasHeader('Sec-Fetch-Site')) {
                 return null;
             }
 

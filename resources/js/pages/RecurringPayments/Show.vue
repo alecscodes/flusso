@@ -16,15 +16,15 @@ import {
     EmptyState,
     Modal,
 } from '@/components/ui';
-import { useDate } from '@/composables';
+import { useCurrency, useDate } from '@/composables';
+import { deletePlannedPayment } from '@/lib/plannedPayments';
 import { intervalLabel } from '@/lib/utils';
 import {
-    destroy as destroyRecurringPayment,
     index as recurringPaymentsIndex,
     update as recurringPaymentUpdate,
 } from '@/routes/planned-payments';
 import type { Account, Category, Payment, RecurringPayment } from '@/types';
-import { Head, Link, router } from '@inertiajs/vue3';
+import { Head, Link } from '@inertiajs/vue3';
 import {
     ArrowLeft,
     Calendar,
@@ -50,6 +50,7 @@ interface Props {
 
 const props = defineProps<Props>();
 
+const { formatCurrency } = useCurrency();
 const { formatDate } = useDate();
 
 const showEditModal = ref(false);
@@ -80,16 +81,6 @@ const statusLabel = computed(
             props.recurringPayment.status ?? 'active'
         ],
 );
-
-function deleteRule() {
-    if (
-        confirm(
-            `Delete "${props.recurringPayment.name}"? Unpaid payments are removed, what you already paid stays in your transactions.`,
-        )
-    ) {
-        router.delete(destroyRecurringPayment.url(props.recurringPayment));
-    }
-}
 </script>
 
 <template>
@@ -99,13 +90,19 @@ function deleteRule() {
         <PaymentDialogs :accounts="accounts" />
 
         <div class="flex items-center gap-4">
-            <Link :href="recurringPaymentsIndex().url">
-                <Button variant="ghost" size="icon">
-                    <ArrowLeft class="h-5 w-5" />
-                </Button>
-            </Link>
+            <Button
+                :as="Link"
+                :href="recurringPaymentsIndex().url"
+                variant="ghost"
+                size="icon"
+                aria-label="Back to planned payments"
+            >
+                <ArrowLeft class="h-5 w-5" />
+            </Button>
             <div>
-                <h1 class="text-3xl font-bold tracking-tight text-foreground">
+                <h1
+                    class="text-3xl font-semibold tracking-tight text-foreground"
+                >
                     {{ recurringPayment.name }}
                 </h1>
                 <p class="mt-1 text-muted-foreground">
@@ -156,6 +153,26 @@ function deleteRule() {
                                 size="xl"
                                 :show-sign="false"
                             />
+                            <p
+                                v-if="recurringPayment.price_change"
+                                class="mt-1 text-sm text-amber-700 dark:text-amber-400"
+                            >
+                                Price changed: was
+                                {{
+                                    formatCurrency(
+                                        recurringPayment.price_change
+                                            .rule_amount,
+                                        recurringPayment.currency,
+                                    )
+                                }}, last paid
+                                {{
+                                    formatCurrency(
+                                        recurringPayment.price_change
+                                            .last_paid_amount,
+                                        recurringPayment.currency,
+                                    )
+                                }}
+                            </p>
                             <p class="text-sm text-muted-foreground">
                                 {{
                                     recurringPayment.installments === 1
@@ -282,8 +299,10 @@ function deleteRule() {
                                 </Button>
                                 <Button
                                     variant="ghost"
-                                    class="text-destructive hover:text-destructive"
-                                    @click="deleteRule"
+                                    class="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                                    @click="
+                                        deletePlannedPayment(recurringPayment)
+                                    "
                                 >
                                     Delete
                                 </Button>

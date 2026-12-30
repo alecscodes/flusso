@@ -14,11 +14,17 @@ use Illuminate\Database\Eloquent\Model;
  */
 class DateOnly implements CastsAttributes
 {
+    /**
+     * Read the stored value as a date without a time.
+     */
     public function get(Model $model, string $key, mixed $value, array $attributes): ?CalendarDate
     {
         return $value === null ? null : CalendarDate::parse($value);
     }
 
+    /**
+     * Store the value as 'Y-m-d'; an empty string means no date.
+     */
     public function set(Model $model, string $key, mixed $value, array $attributes): ?string
     {
         return $value === null || $value === '' ? null : CalendarDate::parse($value)->toDateString();

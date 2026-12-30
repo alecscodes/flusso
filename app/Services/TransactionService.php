@@ -8,27 +8,34 @@ use App\Models\Category;
 use App\Models\Transaction;
 use App\Models\User;
 use Carbon\CarbonInterface;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 class TransactionService
 {
+    /**
+     * Create a new transaction service instance.
+     */
     public function __construct(
         private CurrencyService $currencyService,
-        private FileUploadService $fileUploadService
+        private FileUploadService $fileUploadService,
     ) {}
 
     /**
      * Create an expense, income or transfer.
      *
-     * @param  array{account_id: int, type: string|TransactionType, amount: numeric, date?: string|null, description?: string|null, category_id?: int|null, to_account_id?: int|null, to_amount?: numeric|null, recurring_payment_id?: int|null, files?: array<int, mixed>}  $data
+     * @param  array{account_id: int, type: string|TransactionType, amount: numeric, date?: string|null, description?: string|null, category_id?: int|null, to_account_id?: int|null, to_amount?: numeric|null, recurring_payment_id?: int|null, files?: array<int, UploadedFile>|null}  $data
      */
     public function createTransaction(User $user, array $data): Transaction
     {
-        return DB::transaction(function () use ($user, $data) {
+        // Before the write lock: it may ask an outside service for the exchange rate.
+        $attributes = $this->attributes($user, $data);
+
+        return DB::transaction(function () use ($user, $data, $attributes) {
             $transaction = $user->transactions()->create([
-                ...$this->attributes($user, $data),
+                ...$attributes,
                 'recurring_payment_id' => $data['recurring_payment_id'] ?? null,
             ]);
 
@@ -43,12 +50,17 @@ class TransactionService
     /**
      * Replace a transaction's data. Nullable fields that are absent are cleared.
      *
-     * @param  array{account_id: int, type: string|TransactionType, amount: numeric, date?: string|null, description?: string|null, category_id?: int|null, to_account_id?: int|null, to_amount?: numeric|null, files?: array<int, mixed>}  $data
+     * @param  array{account_id: int, type: string|TransactionType, amount: numeric, date?: string|null, description?: string|null, category_id?: int|null, to_account_id?: int|null, to_amount?: numeric|null, files?: array<int, UploadedFile>|null}  $data
      */
     public function updateTransaction(Transaction $transaction, array $data): Transaction
     {
-        return DB::transaction(function () use ($transaction, $data) {
-            $transaction->update($this->attributes($transaction->user, $data));
+        // Before the write lock: it may ask an outside service for the exchange rate.
+        $attributes = $this->attributes($transaction->user, $data);
+
+        return DB::transaction(function () use ($transaction, $data, $attributes) {
+            // The accounts it is on now, not when it was loaded: the observer recalculates those too.
+            $transaction->refresh();
+            $transaction->update($attributes);
 
             if (isset($data['files'])) {
                 $this->fileUploadService->handleTransactionFiles($transaction, $data['files']);
@@ -59,11 +71,22 @@ class TransactionService
     }
 
     /**
+     * Set only the category, leaving an edit made meanwhile to the rest of the transaction alone.
+     */
+    public function setCategory(Transaction $transaction, int $categoryId): void
+    {
+        $transaction->update(['category_id' => $categoryId]);
+    }
+
+    /**
      * Delete a transaction; the observer recalculates the affected balances.
      */
     public function deleteTransaction(Transaction $transaction): void
     {
-        DB::transaction(fn () => $transaction->delete());
+        DB::transaction(function () use ($transaction) {
+            $transaction->refresh();
+            $transaction->delete();
+        });
     }
 
     /**
@@ -76,7 +99,7 @@ class TransactionService
      */
     private function attributes(User $user, array $data): array
     {
-        $type = TransactionType::from($data['type'] instanceof TransactionType ? $data['type']->value : $data['type']);
+        $type = $data['type'] instanceof TransactionType ? $data['type'] : TransactionType::from($data['type']);
         $account = $user->accounts()->withTrashed()->findOrFail($data['account_id']);
 
         $attributes = [
@@ -116,7 +139,15 @@ class TransactionService
             ]);
         }
 
-        return round($amount * $rate, 2);
+        $received = round($amount * $rate, 2);
+
+        if ($received < 0.01) {
+            throw ValidationException::withMessages([
+                'to_amount' => 'At today\'s exchange rate less than 0.01 would arrive. Enter the amount received.',
+            ]);
+        }
+
+        return $received;
     }
 
     /**
@@ -145,7 +176,7 @@ class TransactionService
         return [
             'income' => $income,
             'expenses' => $expenses,
-            'net' => $income - $expenses,
+            'net' => round($income - $expenses, 2),
             'transaction_count' => (int) $rows->sum('aggregate'),
         ];
     }
@@ -176,7 +207,7 @@ class TransactionService
             ->groupBy('category_id')
             ->map(fn (Collection $group, int $categoryId) => [
                 'category' => $categories->get($categoryId),
-                'total' => (float) $this->currencyService->sumInPrimaryCurrency($group, 'total', 'currency', $user),
+                'total' => $this->currencyService->sumInPrimaryCurrency($group, 'total', 'currency', $user),
                 'count' => (int) $group->sum('aggregate'),
             ])
             ->sortByDesc('total')

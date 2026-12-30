@@ -1,5 +1,10 @@
 <script setup lang="ts">
-import { AmountDisplay, CategoryBadge } from '@/components/data-display';
+import {
+    AmountDisplay,
+    CategoryBadge,
+    DismissedSuggestions,
+    RecurringSuggestions,
+} from '@/components/data-display';
 import { RecurringPaymentForm } from '@/components/forms';
 import {
     Badge,
@@ -9,16 +14,22 @@ import {
     EmptyState,
     Modal,
 } from '@/components/ui';
-import { useDate, useLastValue } from '@/composables';
+import { useCurrency, useDate, useLastValue } from '@/composables';
+import { deletePlannedPayment } from '@/lib/plannedPayments';
 import { intervalLabel } from '@/lib/utils';
 import {
-    destroy as destroyRecurringPayment,
     show as showRecurringPayment,
     store as recurringPaymentStore,
     update as recurringPaymentUpdate,
 } from '@/routes/planned-payments';
-import type { Account, Category, RecurringPayment } from '@/types';
-import { Head, Link, router } from '@inertiajs/vue3';
+import type {
+    Account,
+    Category,
+    DismissedSuggestion,
+    RecurringPayment,
+    RecurringSuggestion,
+} from '@/types';
+import { Head, Link } from '@inertiajs/vue3';
 import { Calendar, ChevronDown, Plus, RefreshCw } from '@lucide/vue';
 import { computed, ref } from 'vue';
 
@@ -26,17 +37,43 @@ interface Props {
     recurringPayments: RecurringPayment[];
     accounts: Account[];
     categories: Category[];
+    /** Deferred: undefined until it has loaded. */
+    suggestions?: RecurringSuggestion[];
+    dismissedSuggestions: DismissedSuggestion[];
 }
 
 const props = defineProps<Props>();
 
-const { formatDate } = useDate();
+const { formatCurrency } = useCurrency();
+const { formatDate, toInputFormat } = useDate();
 
 const showCreateModal = ref(false);
 const editingRule = ref<RecurringPayment | null>(null);
 // A closing dialog keeps its content until it has faded out.
 const lastEditingRule = useLastValue(editingRule);
 const showFinished = ref(false);
+const creatingFrom = ref<RecurringSuggestion | null>(null);
+const lastCreatingFrom = useLastValue(creatingFrom);
+
+// A suggestion's next charge may already be due: the plan then starts today.
+const suggestionPrefill = computed(() => {
+    const suggestion = lastCreatingFrom.value;
+
+    if (!suggestion) return null;
+
+    const today = toInputFormat(new Date());
+
+    return {
+        name: suggestion.label,
+        account_id: suggestion.account_id,
+        category_id: suggestion.category_id ?? undefined,
+        amount: suggestion.amount,
+        interval_type: suggestion.interval_type,
+        interval_value: suggestion.interval_value,
+        start_date:
+            suggestion.next_expected > today ? suggestion.next_expected : today,
+    };
+});
 
 const current = computed(() =>
     props.recurringPayments.filter((rule) => rule.status !== 'finished'),
@@ -45,50 +82,31 @@ const finished = computed(() =>
     props.recurringPayments.filter((rule) => rule.status === 'finished'),
 );
 
-function scheduleLabel(rule: RecurringPayment): string {
+const scheduleLabel = (rule: RecurringPayment): string => {
     return rule.installments === 1
         ? 'Once'
         : intervalLabel(rule.interval_value, rule.interval_type);
-}
+};
 
-function nextDue(rule: RecurringPayment): string | null {
-    return (
-        rule.payments
-            ?.filter((p) => p.transaction_id === null && p.skipped_at === null)
-            .map((p) => p.due_date)
-            .sort()[0] ?? null
-    );
-}
-
-function progress(rule: RecurringPayment): string | null {
+const progress = (rule: RecurringPayment): string | null => {
     if (!rule.installments || rule.installments === 1) return null;
 
-    const paid = rule.payments?.filter((p) => p.transaction_id !== null);
-
-    return `${paid?.length ?? 0} of ${rule.installments} paid`;
-}
-
-function deleteRule(rule: RecurringPayment) {
-    if (
-        confirm(
-            `Delete "${rule.name}"? Unpaid payments are removed, what you already paid stays in your transactions.`,
-        )
-    ) {
-        router.delete(destroyRecurringPayment.url(rule));
-    }
-}
+    return `${rule.paid_payments_count} of ${rule.installments} paid`;
+};
 </script>
 
 <template>
-    <Head title="Planned Payments" />
+    <Head title="Planned payments" />
 
     <div class="space-y-6">
         <div
             class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"
         >
             <div>
-                <h1 class="text-3xl font-bold tracking-tight text-foreground">
-                    Planned Payments
+                <h1
+                    class="text-3xl font-semibold tracking-tight text-foreground"
+                >
+                    Planned payments
                 </h1>
                 <p class="mt-1 text-muted-foreground">
                     Your bills, subscriptions and one-off payments
@@ -100,6 +118,13 @@ function deleteRule(rule: RecurringPayment) {
             </Button>
         </div>
 
+        <RecurringSuggestions
+            :suggestions="suggestions"
+            @create="creatingFrom = $event"
+        />
+
+        <DismissedSuggestions :dismissed="dismissedSuggestions" />
+
         <div
             v-if="current.length > 0"
             class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3"
@@ -107,11 +132,7 @@ function deleteRule(rule: RecurringPayment) {
             <Card
                 v-for="rule in current"
                 :key="rule.id"
-                :class="
-                    rule.status === 'paused'
-                        ? 'group opacity-60 transition-all duration-300'
-                        : 'group transition-all duration-300'
-                "
+                :class="rule.status === 'paused' ? 'bg-muted/50' : ''"
                 hover
             >
                 <CardContent class="pt-6">
@@ -172,17 +193,40 @@ function deleteRule(rule: RecurringPayment) {
                             size="sm"
                         />
                         <div
-                            v-if="nextDue(rule)"
+                            v-if="rule.next_due_date"
                             class="flex items-center gap-2 text-sm text-muted-foreground"
                         >
                             <Calendar class="h-4 w-4" />
-                            Next {{ formatDate(nextDue(rule)!) }}
+                            Next {{ formatDate(rule.next_due_date) }}
                         </div>
                         <div
                             v-if="rule.account"
                             class="text-sm text-muted-foreground"
                         >
-                            From: {{ rule.account.name }}
+                            {{
+                                rule.category?.type === 'income'
+                                    ? 'To'
+                                    : 'From'
+                            }}:
+                            {{ rule.account.name }}
+                        </div>
+                        <div
+                            v-if="rule.price_change"
+                            class="text-sm text-amber-700 dark:text-amber-400"
+                        >
+                            Price changed: was
+                            {{
+                                formatCurrency(
+                                    rule.price_change.rule_amount,
+                                    rule.currency,
+                                )
+                            }}, last paid
+                            {{
+                                formatCurrency(
+                                    rule.price_change.last_paid_amount,
+                                    rule.currency,
+                                )
+                            }}
                         </div>
                         <div
                             v-if="progress(rule)"
@@ -195,14 +239,15 @@ function deleteRule(rule: RecurringPayment) {
                     <div
                         class="mt-4 flex flex-wrap gap-2 border-t border-border pt-4"
                     >
-                        <Link
+                        <Button
+                            :as="Link"
                             :href="showRecurringPayment.url(rule)"
+                            variant="outline"
+                            size="sm"
                             class="min-w-24 flex-1"
                         >
-                            <Button variant="outline" size="sm" class="w-full">
-                                Details
-                            </Button>
-                        </Link>
+                            Details
+                        </Button>
                         <Button
                             variant="outline"
                             size="sm"
@@ -213,8 +258,8 @@ function deleteRule(rule: RecurringPayment) {
                         <Button
                             variant="ghost"
                             size="sm"
-                            class="text-destructive hover:text-destructive"
-                            @click="deleteRule(rule)"
+                            class="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                            @click="deletePlannedPayment(rule)"
                         >
                             Delete
                         </Button>
@@ -260,7 +305,7 @@ function deleteRule(rule: RecurringPayment) {
                 <Card
                     v-for="rule in finished"
                     :key="rule.id"
-                    class="opacity-70"
+                    class="bg-muted/50"
                 >
                     <CardContent
                         class="flex items-center justify-between gap-3 py-4"
@@ -274,14 +319,14 @@ function deleteRule(rule: RecurringPayment) {
                             </Link>
                             <p class="text-sm text-muted-foreground">
                                 {{ scheduleLabel(rule) }} ·
-                                {{ rule.payments?.length ?? 0 }} paid or skipped
+                                {{ rule.payments_count }} paid or skipped
                             </p>
                         </div>
                         <Button
                             variant="ghost"
                             size="sm"
-                            class="text-destructive hover:text-destructive"
-                            @click="deleteRule(rule)"
+                            class="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                            @click="deletePlannedPayment(rule)"
                         >
                             Delete
                         </Button>
@@ -303,6 +348,25 @@ function deleteRule(rule: RecurringPayment) {
                 :action="recurringPaymentStore.url()"
                 @success="showCreateModal = false"
                 @cancel="showCreateModal = false"
+            />
+        </Modal>
+
+        <Modal
+            :open="!!creatingFrom"
+            title="Add planned payment"
+            description="Review what we found before you plan it"
+            size="lg"
+            @close="creatingFrom = null"
+        >
+            <RecurringPaymentForm
+                v-if="lastCreatingFrom"
+                :key="lastCreatingFrom.key"
+                :prefill="suggestionPrefill"
+                :accounts="accounts"
+                :categories="categories"
+                :action="recurringPaymentStore.url()"
+                @success="creatingFrom = null"
+                @cancel="creatingFrom = null"
             />
         </Modal>
 

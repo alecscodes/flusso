@@ -4,23 +4,17 @@ import { computed } from 'vue';
 
 interface Props {
     class?: string;
-    as?: string;
 }
 
-const props = withDefaults(defineProps<Props>(), {
-    as: 'h3',
-});
+const props = defineProps<Props>();
 
 const classes = computed(() =>
-    cn('text-xl font-semibold leading-none tracking-tight', props.class)
+    cn('text-xl leading-none font-semibold tracking-tight', props.class),
 );
 </script>
 
 <template>
-    <component
-        :is="as"
-        :class="classes"
-    >
+    <h3 :class="classes">
         <slot />
-    </component>
+    </h3>
 </template>

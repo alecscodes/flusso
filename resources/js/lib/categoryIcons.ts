@@ -1,12 +1,12 @@
 import { icons } from '@lucide/vue';
 import type { Component } from 'vue';
 
-function pascalToKebab(str: string): string {
+const pascalToKebab = (str: string): string => {
     return str
         .replace(/([A-Z])/g, (_, c) => `-${c.toLowerCase()}`)
         .replace(/([0-9])/g, (_, c) => `-${c}`)
         .replace(/^-/, '');
-}
+};
 
 const iconEntries = Object.entries(icons as Record<string, Component>).map(
     ([pascal, component]) => ({

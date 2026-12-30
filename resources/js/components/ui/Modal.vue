@@ -10,14 +10,13 @@ import {
     useId,
     watch,
 } from 'vue';
-import { modalFooterId } from './modalFooter';
+import { modalFooterId } from '@/components/ui/modalFooter';
 
 interface Props {
     open: boolean;
     title?: string;
     description?: string;
-    size?: 'sm' | 'md' | 'lg' | 'xl' | 'full';
-    class?: string;
+    size?: 'sm' | 'md' | 'lg';
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -47,21 +46,18 @@ const sizeClasses = {
     sm: 'sm:max-w-sm',
     md: 'sm:max-w-lg',
     lg: 'sm:max-w-2xl',
-    xl: 'sm:max-w-4xl',
-    full: 'sm:max-w-[calc(100vw-2rem)]',
 };
 
 const contentClasses = computed(() =>
     cn(
         'relative flex w-full flex-col overflow-hidden bg-card shadow-2xl',
         'max-h-[90dvh] rounded-t-2xl sm:max-h-[calc(100dvh-2rem)] sm:rounded-2xl',
-        'animate-in fade-in-0 slide-in-from-bottom-8 duration-200 sm:slide-in-from-bottom-0 sm:zoom-in-95',
+        'animate-in duration-200 fade-in-0 slide-in-from-bottom-8 sm:slide-in-from-bottom-0 sm:zoom-in-95',
         sizeClasses[props.size],
-        props.class,
     ),
 );
 
-function focusables(root: HTMLElement | null): HTMLElement[] {
+const focusables = (root: HTMLElement | null): HTMLElement[] => {
     return Array.from(
         root?.querySelectorAll<HTMLElement>(
             FOCUSABLE.split(', ')
@@ -69,10 +65,10 @@ function focusables(root: HTMLElement | null): HTMLElement[] {
                 .join(', '),
         ) ?? [],
     ).filter((el) => el.getClientRects().length > 0);
-}
+};
 
 /** Keeps Tab and Shift+Tab inside the dialog. */
-function trapFocus(event: KeyboardEvent) {
+const trapFocus = (event: KeyboardEvent) => {
     const panel = panelRef.value;
     const items = focusables(panel);
     const first = items[0];
@@ -91,7 +87,7 @@ function trapFocus(event: KeyboardEvent) {
         event.preventDefault();
         first.focus();
     }
-}
+};
 
 watch(
     () => props.open,
@@ -129,7 +125,7 @@ onUnmounted(() => releaseScroll?.());
             leave-active-class="duration-150 ease-in"
             leave-from-class="opacity-100"
             leave-to-class="opacity-0"
-            @after-leave="rendered = false"
+            @after-leave="rendered = open"
         >
             <div
                 v-if="rendered"
@@ -152,24 +148,22 @@ onUnmounted(() => releaseScroll?.());
                     @keydown.tab="trapFocus"
                 >
                     <div
-                        v-if="title || $slots.header"
-                        class="flex shrink-0 items-start justify-between px-6 pt-6 pb-4"
+                        v-if="title"
+                        class="flex shrink-0 items-start justify-between px-6 pt-6 pb-3"
                     >
                         <div>
-                            <slot name="header">
-                                <h2
-                                    :id="titleId"
-                                    class="text-xl font-semibold text-foreground"
-                                >
-                                    {{ title }}
-                                </h2>
-                                <p
-                                    v-if="description"
-                                    class="mt-1 text-sm text-muted-foreground"
-                                >
-                                    {{ description }}
-                                </p>
-                            </slot>
+                            <h2
+                                :id="titleId"
+                                class="text-xl font-semibold text-foreground"
+                            >
+                                {{ title }}
+                            </h2>
+                            <p
+                                v-if="description"
+                                class="mt-1 text-sm text-muted-foreground"
+                            >
+                                {{ description }}
+                            </p>
                         </div>
                         <button
                             type="button"
@@ -182,7 +176,7 @@ onUnmounted(() => releaseScroll?.());
                     </div>
                     <div
                         ref="bodyRef"
-                        class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pb-6"
+                        class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pt-1 pb-6"
                     >
                         <slot />
                     </div>

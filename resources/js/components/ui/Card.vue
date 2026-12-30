@@ -15,9 +15,9 @@ const cardClasses = computed(() =>
     cn(
         'rounded-2xl border border-border bg-card text-card-foreground shadow-sm',
         props.hover &&
-            'transition-all duration-300 hover:shadow-lg hover:shadow-primary/5 hover:-translate-y-1',
-        props.class
-    )
+            'transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:shadow-primary/5',
+        props.class,
+    ),
 );
 </script>
 

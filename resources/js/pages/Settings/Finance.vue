@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import FinanceController from '@/actions/App/Http/Controllers/Settings/FinanceController';
 import { Button, Input, Label } from '@/components/ui';
+import { useDate } from '@/composables';
 import { Form, Head } from '@inertiajs/vue3';
 
 interface Props {
@@ -12,16 +13,16 @@ interface Props {
 }
 
 defineProps<Props>();
+
+const { formatDate } = useDate();
 </script>
 
 <template>
-    <Head title="Finance Settings" />
+    <Head title="Finance" />
 
     <div class="space-y-8">
         <div>
-            <h2 class="text-xl font-semibold text-foreground">
-                Finance Settings
-            </h2>
+            <h2 class="text-xl font-semibold text-foreground">Finance</h2>
             <p class="mt-1 text-sm text-muted-foreground">
                 Configure how your financial data is calculated and displayed.
             </p>
@@ -36,17 +37,19 @@ defineProps<Props>();
             <div class="space-y-2">
                 <Label for="reset_date">Salary / period start day</Label>
                 <div class="flex max-w-xs items-center gap-3">
-                    <Input
-                        id="reset_date"
-                        name="reset_date"
-                        type="number"
-                        min="1"
-                        max="31"
-                        class="w-20 text-center tabular-nums"
-                        :default-value="resetDate ?? 1"
-                        :error="errors.reset_date"
-                        aria-describedby="reset_date_hint"
-                    />
+                    <div class="w-20 shrink-0">
+                        <Input
+                            id="reset_date"
+                            name="reset_date"
+                            type="number"
+                            min="1"
+                            max="31"
+                            class="text-center tabular-nums"
+                            :default-value="resetDate ?? 1"
+                            :error="errors.reset_date"
+                            aria-describedby="reset_date_hint"
+                        />
+                    </div>
                     <span
                         id="reset_date_hint"
                         class="text-sm text-muted-foreground"
@@ -69,24 +72,23 @@ defineProps<Props>();
                     will run from the 15th of each month to the 14th of the next
                     month. This is useful if your salary arrives mid-month.
                 </p>
-                <p
-                    v-if="currentPeriod"
-                    class="mt-3 text-sm text-muted-foreground"
-                >
+                <p class="mt-3 text-sm text-muted-foreground">
                     Current period:
-                    {{ currentPeriod.start }} — {{ currentPeriod.end }}
+                    {{ formatDate(currentPeriod.start) }} to
+                    {{ formatDate(currentPeriod.end) }}
                 </p>
             </div>
 
             <div class="flex items-center justify-end gap-4">
                 <p
                     v-show="recentlySuccessful"
+                    role="status"
                     class="text-sm text-muted-foreground"
                 >
                     Saved.
                 </p>
                 <Button type="submit" :loading="processing">
-                    Save Settings
+                    Save settings
                 </Button>
             </div>
         </Form>

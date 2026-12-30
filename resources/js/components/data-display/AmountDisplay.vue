@@ -9,7 +9,6 @@ interface Props {
     type?: 'income' | 'expense' | 'transfer' | 'neutral';
     size?: 'sm' | 'md' | 'lg' | 'xl';
     showSign?: boolean;
-    compact?: boolean;
     class?: string;
 }
 
@@ -18,21 +17,12 @@ const props = withDefaults(defineProps<Props>(), {
     type: 'neutral',
     size: 'md',
     showSign: true,
-    compact: false,
 });
 
-const { formatCurrency, formatCompact } = useCurrency();
-
-const numericAmount = computed(() => {
-    return typeof props.amount === 'string'
-        ? parseFloat(props.amount)
-        : props.amount;
-});
+const { formatCurrency } = useCurrency();
 
 const formattedAmount = computed(() => {
-    const value = props.compact
-        ? formatCompact(numericAmount.value, props.currency)
-        : formatCurrency(numericAmount.value, props.currency);
+    const value = formatCurrency(props.amount, props.currency);
 
     if (
         props.showSign &&
@@ -48,12 +38,12 @@ const sizeClasses = {
     sm: 'text-sm',
     md: 'text-base',
     lg: 'text-xl font-semibold',
-    xl: 'text-3xl font-bold',
+    xl: 'text-3xl font-semibold',
 };
 
 const typeColors = {
-    income: 'text-emerald-600 dark:text-emerald-400',
-    expense: 'text-rose-600 dark:text-rose-400',
+    income: 'text-emerald-700 dark:text-emerald-400',
+    expense: 'text-rose-700 dark:text-rose-400',
     transfer: 'text-blue-600 dark:text-blue-400',
     neutral: 'text-foreground',
 };

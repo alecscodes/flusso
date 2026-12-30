@@ -2,6 +2,7 @@
 
 namespace App\Mcp\Tools;
 
+use App\Services\RecurringPaymentService;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
@@ -14,6 +15,14 @@ use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 #[IsDestructive]
 class DeletePlannedPayment extends FlussoTool
 {
+    /**
+     * Create a new delete planned payment instance.
+     */
+    public function __construct(private RecurringPaymentService $plannedPayments) {}
+
+    /**
+     * Handle the tool request.
+     */
     public function handle(Request $request): Response
     {
         $rule = $this->owned($request, $this->user($request)->recurringPayments(), 'Planned payment');
@@ -22,15 +31,18 @@ class DeletePlannedPayment extends FlussoTool
             return $rule;
         }
 
-        $rule->delete();
+        $this->plannedPayments->deleteRecurringPayment($rule);
 
-        return $this->json(['deleted' => $rule->id]);
+        return Response::json(['deleted' => $rule->id]);
     }
 
+    /**
+     * Get the tool's input schema.
+     */
     public function schema(JsonSchema $schema): array
     {
         return [
-            'id' => $schema->integer()->required(),
+            'id' => $schema->integer()->description('The planned payment id (see list_planned_payments).')->required(),
         ];
     }
 }

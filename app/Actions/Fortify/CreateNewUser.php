@@ -6,6 +6,7 @@ use App\Concerns\PasswordValidationRules;
 use App\Concerns\ProfileValidationRules;
 use App\Models\Setting;
 use App\Models\User;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 use Laravel\Fortify\Contracts\CreatesNewUsers;
@@ -21,32 +22,39 @@ class CreateNewUser implements CreatesNewUsers
      */
     public function create(array $input): User
     {
-        // Check if registration is allowed
-        if (! Setting::isRegistrationAllowed()) {
-            throw ValidationException::withMessages([
-                'email' => __('Registration is currently disabled.'),
-            ]);
-        }
+        $this->ensureRegistrationIsAllowed();
 
         Validator::make($input, [
             ...$this->profileRules(),
             'password' => $this->passwordRules(),
         ])->validate();
 
-        // Check if this is the first user before creating
-        $isFirstUser = User::count() === 0;
+        return DB::transaction(function () use ($input): User {
+            // Again, now that nobody else can write: two people may open a new instance at the same moment.
+            $this->ensureRegistrationIsAllowed();
 
-        $user = User::create([
-            'name' => $input['name'],
-            'email' => $input['email'],
-            'password' => $input['password'],
-        ]);
+            // The first user closes the registration behind them.
+            if (User::doesntExist()) {
+                Setting::set('registration_enabled', '0');
+            }
 
-        // Automatically disable registration after first user is created
-        if ($isFirstUser) {
-            Setting::set('registration_enabled', '0');
+            return User::create([
+                'name' => $input['name'],
+                'email' => $input['email'],
+                'password' => $input['password'],
+            ]);
+        });
+    }
+
+    /**
+     * Refuse the registration while it is closed.
+     *
+     * @throws ValidationException
+     */
+    private function ensureRegistrationIsAllowed(): void
+    {
+        if (! Setting::isRegistrationAllowed()) {
+            throw ValidationException::withMessages(['email' => __('Registration is currently disabled.')]);
         }
-
-        return $user;
     }
 }

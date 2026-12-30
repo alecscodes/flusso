@@ -49,6 +49,7 @@ function consentProps(string $url): array
     $props = [];
 
     test()->get($url, ['User-Agent' => 'Mozilla/5.0'])->assertOk()
+        ->assertHeader('X-Frame-Options', 'DENY')
         ->assertInertia(function ($page) use (&$props) {
             $props = $page->toArray()['props'];
         });
@@ -106,6 +107,7 @@ test('the discovery documents are public and point at this app', function () {
 });
 
 test('404s on connector paths never ban the caller, other 404s still do', function () {
+    $this->withServerVariables(['REMOTE_ADDR' => '172.64.0.1']);
     $headers = ['CF-Connecting-IP' => '203.0.113.50', 'CF-Ray' => 'abc', 'User-Agent' => 'python-httpx/0.27'];
 
     $this->get('/.well-known/openid-configuration', $headers)->assertNotFound();

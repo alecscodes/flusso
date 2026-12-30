@@ -48,6 +48,21 @@ test('a payment can be paid with another amount, date and account', function () 
         ->and(Transaction::first()->date->toDateString())->toBe('2026-05-03');
 });
 
+test('a paid payment is shown with the account it was paid from', function () {
+    $this->travelTo('2026-05-10 12:00:00');
+    $user = User::factory()->create();
+    $rule = plannedPayment($user, ['start_date' => '2026-05-12', 'installments' => 1]);
+    $cash = Account::factory()->create(['user_id' => $user->id, 'name' => 'Cash', 'currency' => 'EUR']);
+
+    actingAs($user)->patch(route('payments.mark-paid', $rule->payments()->first()), ['account_id' => $cash->id])->assertRedirect();
+
+    actingAs($user)->get(route('payments.index'))->assertInertia(fn ($page) => $page
+        ->where('periodPayments.0.account_id', $rule->account_id)
+        ->where('periodPayments.0.transaction.account.name', 'Cash'));
+    actingAs($user)->get(route('planned-payments.show', $rule))->assertInertia(fn ($page) => $page
+        ->where('recurringPayment.payments.0.transaction.account.name', 'Cash'));
+});
+
 test('an income payment books an income', function () {
     $user = User::factory()->create();
     $account = Account::factory()->create(['user_id' => $user->id, 'currency' => 'EUR', 'balance' => 0]);
@@ -237,7 +252,7 @@ test('paying from an account in another currency needs the amount', function () 
     $payment = plannedPayment($user, ['installments' => 1, 'start_date' => '2026-05-12', 'amount' => 20])->payments()->first();
 
     actingAs($user)->patch(route('payments.mark-paid', $payment), ['account_id' => $ron->id])->assertSessionHasErrors('amount');
-    FlussoServer::actingAs($user)->tool(Tools\MarkPaymentPaid::class, ['id' => $payment->id, 'account_id' => $ron->id])->assertHasErrors(['amount field is required']);
+    FlussoServer::actingAs($user)->tool(Tools\MarkPaymentPaid::class, ['id' => $payment->id, 'account_id' => $ron->id])->assertHasErrors(['Enter the amount in the currency of the account you pay from.']);
     expect(Transaction::count())->toBe(0);
 
     actingAs($user)->patch(route('payments.mark-paid', $payment), ['account_id' => $ron->id, 'amount' => 100])->assertSessionHasNoErrors();
@@ -266,4 +281,100 @@ test('paying, skipping and unskipping the same stale payment twice only works on
     $service->unskip($second);
     expect(fn () => $service->unskip($staleCopy))->toThrow(ValidationException::class)
         ->and($second->fresh()->skipped_at)->toBeNull();
+});
+
+test('a skipped payment the schedule no longer has stays skipped when it is restored', function (array $change) {
+    $this->travelTo('2026-04-15 12:00:00');
+    $user = User::factory()->create();
+    $rule = plannedPayment($user, ['start_date' => '2026-05-10', 'installments' => 3]);
+    $payment = $rule->payments()->where('occurrence', 2)->first();
+    actingAs($user)->patch(route('payments.skip', $payment))->assertRedirect();
+    actingAs($user)->put(route('planned-payments.update', $rule), plannedPaymentInput($rule, $change))->assertSessionHasNoErrors();
+
+    $message = 'The planned payment is paused or no longer has this date. Resume or change it first.';
+    actingAs($user)->patch(route('payments.unskip', $payment))->assertSessionHasErrors(['payment' => $message]);
+    FlussoServer::actingAs($user)->tool(Tools\UnskipPayment::class, ['id' => $payment->id])->assertHasErrors([$message]);
+
+    expect($payment->fresh()->skipped_at)->not->toBeNull();
+})->with([
+    'paused' => [['is_active' => false]],
+    'shortened' => [['installments' => 2]],
+]);
+
+test('deleting the payment of a rule shortened to one leaves the others it still owes', function () {
+    $this->travelTo('2026-04-15 12:00:00');
+    $user = User::factory()->create();
+    $rule = plannedPayment($user, ['start_date' => '2026-03-10', 'installments' => 4]);
+    actingAs($user)->put(route('planned-payments.update', $rule), plannedPaymentInput($rule, ['installments' => 1]))->assertSessionHasNoErrors();
+
+    actingAs($user)->delete(route('payments.destroy', $rule->payments()->first()))
+        ->assertSessionHasErrors(['payment' => 'A repeating payment cannot be deleted. Skip it instead.']);
+
+    expect($rule->payments()->orderBy('due_date')->pluck('due_date')->map->toDateString()->all())->toBe(['2026-03-10', '2026-04-10'])
+        ->and(RecurringPayment::find($rule->id))->not->toBeNull();
+});
+
+test('a payment planned on an archived account is only paid from an account chosen for it', function () {
+    $this->travelTo('2026-04-15 12:00:00');
+    $user = User::factory()->create();
+    $rule = plannedPayment($user, ['start_date' => '2026-04-10', 'installments' => 1, 'amount' => 30]);
+    $payment = $rule->payments()->first();
+    $cash = Account::factory()->create(['user_id' => $user->id, 'currency' => 'EUR', 'balance' => 50]);
+    actingAs($user)->delete(route('accounts.destroy', $rule->account_id))->assertRedirect();
+
+    $message = 'Choose an account: the planned one is archived.';
+    actingAs($user)->patch(route('payments.mark-paid', $payment))->assertSessionHasErrors(['account_id' => $message]);
+    FlussoServer::actingAs($user)->tool(Tools\MarkPaymentPaid::class, ['id' => $payment->id])->assertHasErrors([$message]);
+    expect(Transaction::count())->toBe(0);
+
+    actingAs($user)->patch(route('payments.mark-paid', $payment), ['account_id' => $cash->id])->assertSessionHasNoErrors();
+    expect($cash->fresh()->balance)->toBe('20.00')
+        ->and($payment->fresh()->isPaid())->toBeTrue();
+});
+
+test('undoing a paid payment of a deleted rule leaves nothing owed behind', function (string $how) {
+    $user = User::factory()->create();
+    $rule = plannedPayment($user, ['installments' => 1, 'amount' => 100]);
+    $payment = $rule->payments()->first();
+    actingAs($user)->patch(route('payments.mark-paid', $payment))->assertRedirect();
+    actingAs($user)->delete(route('planned-payments.destroy', $rule))->assertRedirect();
+
+    match ($how) {
+        'list' => actingAs($user)->delete(route('transactions.destroy', Transaction::first()))->assertRedirect(),
+        'unpay' => actingAs($user)->patch(route('payments.mark-unpaid', $payment))->assertSessionHasNoErrors(),
+        'tool' => FlussoServer::actingAs($user)->tool(Tools\MarkPaymentUnpaid::class, ['id' => $payment->id])->assertOk()->assertSee('"payment":null'),
+    };
+
+    expect(Payment::count())->toBe(0)
+        ->and(Transaction::count())->toBe(0)
+        ->and($rule->account->fresh()->balance)->toBe('1000.00');
+})->with(['list', 'unpay', 'tool']);
+
+test('the dates of a payment stay between 1900 and 2100 and its account is one id', function () {
+    $user = User::factory()->create();
+    $payment = plannedPayment($user, ['installments' => 1])->payments()->first();
+    $edit = fn (string $date) => ['amount' => 12, 'due_date' => $date, 'account_id' => $payment->account_id];
+
+    foreach (['1899-12-31', '2101-01-01'] as $date) {
+        actingAs($user)->patch(route('payments.update', $payment), $edit($date))->assertSessionHasErrors('due_date');
+        actingAs($user)->patch(route('payments.mark-paid', $payment), ['date' => $date])->assertSessionHasErrors('date');
+    }
+
+    actingAs($user)->patch(route('payments.mark-paid', $payment), ['account_id' => [[$payment->account_id]]])->assertSessionHasErrors('account_id');
+
+    expect($payment->fresh())->isPending()->toBeTrue()->is_overridden->toBeFalse();
+});
+
+test('what is left after the planned payments is rounded to cents', function () {
+    $this->travelTo('2026-04-15 12:00:00');
+    $user = User::factory()->create();
+    $account = Account::factory()->create(['user_id' => $user->id, 'currency' => 'EUR', 'balance' => 100.30]);
+
+    foreach (['One', 'Two', 'Three'] as $name) {
+        plannedPayment($user, ['name' => $name, 'start_date' => '2026-04-20', 'installments' => 1, 'amount' => 13.70], $account);
+    }
+
+    actingAs($user)->get(route('payments.index'))->assertInertia(fn ($page) => $page
+        ->where('totals.period_amount', 41.1)
+        ->where('totals.balance_after_planned', 59.2));
 });

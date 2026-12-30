@@ -44,6 +44,9 @@ class Payment extends Model
         'skipped_at',
     ];
 
+    /**
+     * Get the attributes that should be cast.
+     */
     protected function casts(): array
     {
         return [
@@ -56,37 +59,59 @@ class Payment extends Model
         ];
     }
 
-    /** @return BelongsTo<User, $this> */
+    /**
+     * The owner of the payment.
+     *
+     * @return BelongsTo<User, $this>
+     */
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
     }
 
-    /** @return BelongsTo<Account, $this> */
+    /**
+     * The account it is paid from or received on, archived or not.
+     *
+     * @return BelongsTo<Account, $this>
+     */
     public function account(): BelongsTo
     {
         return $this->belongsTo(Account::class)->withTrashed();
     }
 
-    /** @return BelongsTo<Category, $this> */
+    /**
+     * Its category, archived or not.
+     *
+     * @return BelongsTo<Category, $this>
+     */
     public function category(): BelongsTo
     {
         return $this->belongsTo(Category::class)->withTrashed();
     }
 
-    /** @return BelongsTo<RecurringPayment, $this> */
+    /**
+     * The rule it is an occurrence of, deleted or not.
+     *
+     * @return BelongsTo<RecurringPayment, $this>
+     */
     public function recurringPayment(): BelongsTo
     {
         return $this->belongsTo(RecurringPayment::class)->withTrashed();
     }
 
-    /** @return BelongsTo<Transaction, $this> */
+    /**
+     * The transaction that paid it.
+     *
+     * @return BelongsTo<Transaction, $this>
+     */
     public function transaction(): BelongsTo
     {
         return $this->belongsTo(Transaction::class);
     }
 
     /**
+     * Not paid; a skipped payment counts as unpaid too.
+     *
      * @param  Builder<Payment>  $query
      * @return Builder<Payment>
      */
@@ -132,6 +157,8 @@ class Payment extends Model
     }
 
     /**
+     * Listed, still owed and due before today.
+     *
      * @param  Builder<Payment>  $query
      * @return Builder<Payment>
      */
@@ -141,6 +168,8 @@ class Payment extends Model
     }
 
     /**
+     * Due between two dates (inclusive).
+     *
      * @param  Builder<Payment>  $query
      * @return Builder<Payment>
      */
@@ -149,11 +178,17 @@ class Payment extends Model
         return $query->where('due_date', '>=', $startDate)->where('due_date', '<=', $endDate);
     }
 
+    /**
+     * Whether a transaction paid it.
+     */
     public function isPaid(): bool
     {
         return $this->transaction_id !== null;
     }
 
+    /**
+     * Whether it is still owed; scopePending() mirrors this in SQL.
+     */
     public function isPending(): bool
     {
         return $this->transaction_id === null && $this->skipped_at === null;

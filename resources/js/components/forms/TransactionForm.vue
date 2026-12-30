@@ -8,10 +8,20 @@ import {
     Textarea,
 } from '@/components/ui';
 import { useDate } from '@/composables';
+import { accountOptions } from '@/lib/accounts';
 import { rates } from '@/routes/currency';
 import type { Account, Category, Transaction } from '@/types';
-import { useForm, useHttp } from '@inertiajs/vue3';
-import { computed, ref, useId, watch } from 'vue';
+import type {
+    QuickEntry,
+    QuickEntryResult,
+    TransactionShortcut,
+} from '@/types/suggestions';
+import { parseText } from '@/routes/transactions';
+import { router, useForm, useHttp } from '@inertiajs/vue3';
+import { computed, nextTick, ref, useId, watch } from 'vue';
+import CategorySuggestion from '@/components/forms/CategorySuggestion.vue';
+import QuickEntryList from '@/components/forms/QuickEntryList.vue';
+import TransactionShortcuts from '@/components/forms/TransactionShortcuts.vue';
 
 type TransactionType = Transaction['type'];
 
@@ -49,13 +59,13 @@ const types: Array<{
     {
         value: 'expense',
         label: 'Expense',
-        active: 'border-rose-500 bg-rose-500/10 text-rose-600',
+        active: 'border-rose-500 bg-rose-500/10 text-rose-700 dark:text-rose-400',
         hover: 'hover:border-rose-300 hover:bg-rose-500/5',
     },
     {
         value: 'income',
         label: 'Income',
-        active: 'border-emerald-500 bg-emerald-500/10 text-emerald-600',
+        active: 'border-emerald-500 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
         hover: 'hover:border-emerald-300 hover:bg-emerald-500/5',
     },
     {
@@ -131,27 +141,24 @@ const destinationAccount = computed(() =>
     accounts.value.find((a) => a.id.toString() === form.to_account_id),
 );
 
-const filteredCategories = computed(() =>
-    props.categories.filter((c) => c.type === form.type),
-);
-
-const accountOptions = computed(() =>
-    accounts.value.map((a) => ({
-        value: a.id.toString(),
-        label: `${a.name} (${a.currency})${a.deleted_at ? ' · archived' : ''}`,
-    })),
-);
-
 const destinationOptions = computed(() =>
-    accountOptions.value.filter((o) => o.value !== form.account_id),
+    accountOptions(accounts.value).filter((o) => o.value !== form.account_id),
 );
 
+// An edited transaction keeps its category even if that was deleted since.
 const categoryOptions = computed(() => [
     { value: '', label: 'No category' },
-    ...filteredCategories.value.map((c) => ({
-        value: c.id.toString(),
-        label: c.name,
-    })),
+    ...[
+        ...props.categories,
+        ...(props.transaction?.category?.deleted_at
+            ? [props.transaction.category]
+            : []),
+    ]
+        .filter((c) => c.type === form.type)
+        .map((c) => ({
+            value: c.id.toString(),
+            label: `${c.name}${c.deleted_at ? ' · deleted' : ''}`,
+        })),
 ]);
 
 // --- Amount received (cross-currency transfers) ---------------------------
@@ -226,11 +233,11 @@ watch(
     { immediate: true },
 );
 
-function convertedAmount(): string {
+const convertedAmount = (): string => {
     return needsReceivedAmount.value && effectiveRate.value && form.amount
         ? (parseFloat(form.amount) * effectiveRate.value).toFixed(2)
         : '';
-}
+};
 
 watch([() => form.amount, effectiveRate], () => {
     if (needsReceivedAmount.value && !receivedAmountEdited.value) {
@@ -263,22 +270,152 @@ watch(
     },
 );
 
-function handleFileChange(event: Event) {
-    const target = event.target as HTMLInputElement;
-    if (target.files) {
-        const validFiles = Array.from(target.files).filter((file) => {
-            return file.size <= 10 * 1024 * 1024; // 10MB limit
-        });
+// A shortcut only prefills: the owner still reviews and presses Add.
+const applyShortcut = async (shortcut: TransactionShortcut) => {
+    form.type = shortcut.type;
+    // Changing the type clears the category: wait for that before filling it in.
+    await nextTick();
+    form.account_id = shortcut.account_id.toString();
+    form.category_id = shortcut.category_id?.toString() ?? '';
+    form.amount = shortcut.amount;
+    form.description = shortcut.description ?? '';
+};
 
-        form.files = validFiles;
+// --- Quick entry (free text) -------------------------------------------------
+
+const quickParser = useHttp({ text: '' });
+const quickText = ref('');
+const quickEntries = ref<QuickEntry[]>([]);
+const quickMessage = ref('');
+const quickBusy = ref(false);
+const quickSaving = ref(false);
+
+// A read line only prefills: the owner still reviews and presses Add.
+const applyQuickEntry = async (entry: QuickEntry) => {
+    form.type = entry.type;
+    await nextTick();
+
+    const currentCurrency = accounts.value.find(
+        (a) => a.id.toString() === form.account_id,
+    )?.currency;
+
+    if (entry.account_id) {
+        form.account_id = entry.account_id.toString();
+    } else if (entry.currency && currentCurrency !== entry.currency) {
+        // "40 lei" must not land on the preselected EUR account as 40 EUR.
+        form.account_id = '';
+        quickMessage.value = `No single account in ${entry.currency} fits: choose the account.`;
     }
-}
 
-function removeFile(index: number) {
+    form.category_id = entry.category_id?.toString() ?? '';
+    form.amount = entry.amount;
+    form.description = entry.description ?? '';
+    form.date = entry.date;
+};
+
+const readQuickEntry = async () => {
+    const text = quickText.value.trim();
+
+    if (text === '' || quickBusy.value || quickSaving.value) {
+        return;
+    }
+
+    quickBusy.value = true;
+    quickMessage.value = '';
+    quickEntries.value = [];
+
+    try {
+        quickParser.text = text;
+        const result = (await quickParser.submit(
+            parseText(),
+        )) as QuickEntryResult;
+
+        if (result.entries.length === 0) {
+            quickMessage.value =
+                result.unparsed.length > 0 &&
+                result.unparsed.some((line) => line.includes('ambiguous'))
+                    ? `Not understood: ${result.unparsed.join('; ')}`
+                    : 'No amount found. Try e.g. "cafea 2.5 cash".';
+        } else if (result.entries.length === 1) {
+            await applyQuickEntry(result.entries[0]);
+            quickText.value = '';
+        } else {
+            quickEntries.value = result.entries;
+            quickText.value = '';
+        }
+
+        if (result.entries.length > 0 && result.unparsed.length > 0) {
+            quickMessage.value = [
+                quickMessage.value,
+                `Not understood: ${result.unparsed.join('; ')}`,
+            ]
+                .filter(Boolean)
+                .join(' ');
+        }
+    } catch {
+        quickMessage.value = 'Could not read that. Fill the form by hand.';
+    } finally {
+        quickBusy.value = false;
+    }
+};
+
+const removeQuickEntry = (entry: QuickEntry) => {
+    quickEntries.value = quickEntries.value.filter(
+        (waiting) => waiting !== entry,
+    );
+};
+
+const loadQuickEntry = async (entry: QuickEntry) => {
+    removeQuickEntry(entry);
+    await applyQuickEntry(entry);
+};
+
+// Inertia cancels a running save when another starts: only one at a time, also with the form's own.
+const saveQuickEntry = (entry: QuickEntry) => {
+    if (quickSaving.value || form.processing) {
+        return;
+    }
+
+    quickSaving.value = true;
+    router.post(
+        props.action,
+        {
+            type: entry.type,
+            account_id: entry.account_id,
+            category_id: entry.category_id ?? '',
+            amount: entry.amount,
+            description: entry.description ?? '',
+            date: entry.date,
+        },
+        {
+            preserveScroll: true,
+            onSuccess: () => {
+                removeQuickEntry(entry);
+
+                if (quickEntries.value.length === 0) {
+                    emit('success');
+                }
+            },
+            onError: () => {
+                quickMessage.value =
+                    'That entry could not be added. Edit it in the form.';
+            },
+            onFinish: () => {
+                quickSaving.value = false;
+            },
+        },
+    );
+};
+
+const handleFileChange = (event: Event) => {
+    form.files = Array.from((event.target as HTMLInputElement).files ?? []);
+};
+
+const removeFile = (index: number) => {
     form.files.splice(index, 1);
-}
+};
 
-function submit() {
+const submit = () => {
     form.transform((data) => ({
         ...data,
         category_id: isTransfer.value ? '' : data.category_id,
@@ -286,21 +423,75 @@ function submit() {
         // Same-currency transfers arrive 1:1, so the server fills it in.
         to_amount: needsReceivedAmount.value ? data.to_amount : '',
     }))[isEditing.value ? 'put' : 'post'](props.action, {
-        onSuccess: () => emit('success'),
+        preserveScroll: true,
+        onSuccess: () => {
+            // Other lines of the same quick entry still wait: keep the dialog open for them.
+            if (!isEditing.value && quickEntries.value.length > 0) {
+                form.reset();
+
+                return;
+            }
+
+            emit('success');
+        },
     });
-}
+};
 </script>
 
 <template>
     <form :id="formId" class="space-y-6" @submit.prevent="submit">
         <div class="space-y-4">
+            <div v-if="!isEditing && !isTransfer" class="space-y-2">
+                <Label for="quick_entry">Quick entry</Label>
+                <div class="flex gap-2">
+                    <Input
+                        id="quick_entry"
+                        v-model="quickText"
+                        maxlength="500"
+                        placeholder="e.g. cafea 2.5 cash, amazon 40 revolut ieri"
+                        autocomplete="off"
+                        @keydown.enter.prevent="readQuickEntry"
+                    />
+                    <Button
+                        type="button"
+                        variant="outline"
+                        :disabled="
+                            quickBusy || quickSaving || quickText.trim() === ''
+                        "
+                        @click="readQuickEntry"
+                    >
+                        Fill
+                    </Button>
+                </div>
+                <p v-if="quickMessage" class="text-xs text-muted-foreground">
+                    {{ quickMessage }}
+                </p>
+                <QuickEntryList
+                    v-if="quickEntries.length > 0"
+                    :entries="quickEntries"
+                    :accounts="accounts"
+                    :categories="categories"
+                    :saving="quickSaving || form.processing"
+                    @load="loadQuickEntry"
+                    @save="saveQuickEntry"
+                />
+            </div>
+
+            <TransactionShortcuts
+                v-if="!isEditing && !isTransfer"
+                :accounts="accounts"
+                :categories="categories"
+                @pick="applyShortcut"
+            />
+
             <div class="space-y-2">
-                <Label required>Transaction Type</Label>
+                <Label required>Transaction type</Label>
                 <div class="grid grid-cols-3 gap-2">
                     <button
                         v-for="type in types"
                         :key="type.value"
                         type="button"
+                        :aria-pressed="form.type === type.value"
                         :class="[
                             'rounded-xl border-2 px-4 py-3 text-sm font-medium transition-all',
                             form.type === type.value
@@ -328,15 +519,10 @@ function submit() {
                         name="account_id"
                         placeholder="Select account"
                         search-placeholder="Search account..."
-                        :options="accountOptions"
+                        :options="accountOptions(accounts)"
                         required
+                        :error="form.errors.account_id"
                     />
-                    <p
-                        v-if="form.errors.account_id"
-                        class="text-sm text-destructive"
-                    >
-                        {{ form.errors.account_id }}
-                    </p>
                 </div>
 
                 <div v-if="isTransfer" class="space-y-2">
@@ -349,13 +535,8 @@ function submit() {
                         search-placeholder="Search account..."
                         :options="destinationOptions"
                         required
+                        :error="form.errors.to_account_id"
                     />
-                    <p
-                        v-if="form.errors.to_account_id"
-                        class="text-sm text-destructive"
-                    >
-                        {{ form.errors.to_account_id }}
-                    </p>
                 </div>
 
                 <div class="space-y-2">
@@ -371,19 +552,14 @@ function submit() {
                             placeholder="0.00"
                             class="pr-16"
                             required
+                            :error="form.errors.amount"
                         />
                         <span
-                            class="absolute top-1/2 right-4 -translate-y-1/2 text-sm text-muted-foreground"
+                            class="absolute top-5.5 right-4 -translate-y-1/2 text-sm text-muted-foreground"
                         >
-                            {{ selectedAccount?.currency || 'EUR' }}
+                            {{ selectedAccount?.currency }}
                         </span>
                     </div>
-                    <p
-                        v-if="form.errors.amount"
-                        class="text-sm text-destructive"
-                    >
-                        {{ form.errors.amount }}
-                    </p>
                 </div>
 
                 <div v-if="needsReceivedAmount" class="space-y-2">
@@ -399,10 +575,11 @@ function submit() {
                             placeholder="0.00"
                             class="pr-16"
                             required
+                            :error="form.errors.to_amount"
                             @input="receivedAmountEdited = true"
                         />
                         <span
-                            class="absolute top-1/2 right-4 -translate-y-1/2 text-sm text-muted-foreground"
+                            class="absolute top-5.5 right-4 -translate-y-1/2 text-sm text-muted-foreground"
                         >
                             {{ destinationAccount?.currency }}
                         </span>
@@ -424,12 +601,6 @@ function submit() {
                     >
                         Today's rate is unavailable, enter what arrived.
                     </p>
-                    <p
-                        v-if="form.errors.to_amount"
-                        class="text-sm text-destructive"
-                    >
-                        {{ form.errors.to_amount }}
-                    </p>
                 </div>
             </div>
 
@@ -442,21 +613,26 @@ function submit() {
                     placeholder="Select category (optional)"
                     search-placeholder="Search category..."
                     :options="categoryOptions"
+                    :error="form.errors.category_id"
                 />
-                <p
-                    v-if="form.errors.category_id"
-                    class="text-sm text-destructive"
-                >
-                    {{ form.errors.category_id }}
-                </p>
+                <CategorySuggestion
+                    :description="form.description"
+                    :type="form.type"
+                    :categories="categories"
+                    :has-category="form.category_id !== ''"
+                    @accept="(id) => (form.category_id = id.toString())"
+                />
             </div>
 
             <div class="space-y-2">
                 <Label for="date">Date</Label>
-                <Input id="date" v-model="form.date" name="date" type="date" />
-                <p v-if="form.errors.date" class="text-sm text-destructive">
-                    {{ form.errors.date }}
-                </p>
+                <Input
+                    id="date"
+                    v-model="form.date"
+                    name="date"
+                    type="date"
+                    :error="form.errors.date"
+                />
             </div>
 
             <div class="space-y-2">
@@ -467,7 +643,7 @@ function submit() {
                     type="file"
                     multiple
                     @change="handleFileChange"
-                    accept=".pdf,.doc,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png"
+                    accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png"
                 />
                 <div v-if="form.files.length > 0" class="mt-2 space-y-1">
                     <div
@@ -508,13 +684,8 @@ function submit() {
                             : 'What was this transaction for?'
                     "
                     rows="2"
+                    :error="form.errors.description"
                 />
-                <p
-                    v-if="form.errors.description"
-                    class="text-sm text-destructive"
-                >
-                    {{ form.errors.description }}
-                </p>
             </div>
 
             <p
@@ -530,9 +701,15 @@ function submit() {
             <Button type="button" variant="outline" @click="emit('cancel')">
                 Cancel
             </Button>
-            <Button type="submit" :form="formId" :disabled="form.processing">
-                {{ isEditing ? 'Update' : 'Add' }}
-                {{ isTransfer ? 'Transfer' : 'Transaction' }}
+            <Button
+                type="submit"
+                :form="formId"
+                :disabled="form.processing || quickSaving"
+            >
+                <template v-if="isEditing">Save changes</template>
+                <template v-else>
+                    Add {{ isTransfer ? 'transfer' : 'transaction' }}
+                </template>
             </Button>
         </ModalFooter>
     </form>

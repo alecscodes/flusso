@@ -3,6 +3,7 @@
 namespace App\Providers;
 
 use App\Models\User;
+use App\Services\Ai\AiSettings;
 use App\Services\CurrencyService;
 use Carbon\CarbonImmutable;
 use DateInterval;
@@ -30,6 +31,9 @@ class AppServiceProvider extends ServiceProvider
 
         // One per request, so rates and the primary currency are looked up once.
         $this->app->scoped(CurrencyService::class);
+
+        // One per request too, so the AI settings are read and decrypted once.
+        $this->app->scoped(AiSettings::class);
     }
 
     /**
@@ -40,7 +44,7 @@ class AppServiceProvider extends ServiceProvider
         $this->configureDefaults();
         $this->configurePassport();
 
-        // The first user owns the instance: registration and banned IPs are theirs to manage.
+        // The first user owns the instance: registration, AI, banned IPs and Cloudflare are theirs to manage.
         Gate::define('manage-instance', fn (User $user) => $user->id === User::min('id'));
 
         RateLimiter::for('oauth-register', fn (Request $request) => Limit::perMinute(20)->by($request->ip()));

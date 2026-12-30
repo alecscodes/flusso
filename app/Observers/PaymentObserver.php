@@ -10,6 +10,9 @@ use App\Models\Payment;
  */
 class PaymentObserver
 {
+    /**
+     * Take the currency of the account when the payment has none or moves to another account.
+     */
     public function saving(Payment $payment): void
     {
         if (blank($payment->currency) || ($payment->isDirty('account_id') && ! $payment->isDirty('currency'))) {

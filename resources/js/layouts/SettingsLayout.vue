@@ -3,6 +3,7 @@ import AppLayout from '@/layouts/AppLayout.vue';
 import { edit as appearanceEdit } from '@/routes/appearance';
 import { index as bannedIpsIndex } from '@/routes/settings/banned-ips';
 import { index as connectedAppsIndex } from '@/routes/settings/connected-apps';
+import { edit as aiEdit } from '@/routes/settings/ai';
 import { edit as profileEdit } from '@/routes/profile';
 import { edit as registrationEdit } from '@/routes/settings/registration';
 import { edit as financeEdit } from '@/routes/settings/finance';
@@ -11,6 +12,7 @@ import { edit as passwordEdit } from '@/routes/user-password';
 import { Link, usePage } from '@inertiajs/vue3';
 import {
     KeyRound,
+    Sparkles,
     Palette,
     Plug,
     Shield,
@@ -27,7 +29,7 @@ const navigation = [
     { name: 'Profile', href: profileEdit.url(), icon: User },
     { name: 'Password', href: passwordEdit.url(), icon: KeyRound },
     { name: 'Appearance', href: appearanceEdit.url(), icon: Palette },
-    { name: 'Two-Factor Auth', href: twoFactorShow.url(), icon: Shield },
+    { name: 'Two-factor auth', href: twoFactorShow.url(), icon: Shield },
     {
         name: 'Registration',
         href: registrationEdit.url(),
@@ -42,6 +44,7 @@ const navigation = [
         ownerOnly: true,
     },
     { name: 'Finance', href: financeEdit.url(), icon: Wallet },
+    { name: 'AI', href: aiEdit.url(), icon: Sparkles, ownerOnly: true },
 ].filter((item) => !item.ownerOnly || page.props.auth.canManageInstance);
 
 const isActive = (href: string) => page.url.split('?')[0] === href;
@@ -49,7 +52,7 @@ const isActive = (href: string) => page.url.split('?')[0] === href;
 const tabBar = ref<HTMLElement | null>(null);
 
 /** The tab bar scrolls sideways on mobile: keep the current tab in view. */
-async function scrollActiveTabIntoView(): Promise<void> {
+const scrollActiveTabIntoView = async (): Promise<void> => {
     await nextTick();
 
     const bar = tabBar.value;
@@ -59,7 +62,7 @@ async function scrollActiveTabIntoView(): Promise<void> {
         bar.scrollLeft =
             tab.offsetLeft - (bar.clientWidth - tab.offsetWidth) / 2;
     }
-}
+};
 
 onMounted(scrollActiveTabIntoView);
 watch(() => page.url, scrollActiveTabIntoView);
@@ -67,9 +70,11 @@ watch(() => page.url, scrollActiveTabIntoView);
 
 <template>
     <AppLayout>
-        <div class="mx-auto max-w-4xl">
+        <div>
             <div class="mb-6 lg:mb-8">
-                <h1 class="text-3xl font-bold tracking-tight text-foreground">
+                <h1
+                    class="text-3xl font-semibold tracking-tight text-foreground"
+                >
                     Settings
                 </h1>
                 <p class="mt-1 text-muted-foreground">

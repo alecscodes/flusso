@@ -1,5 +1,10 @@
 <script setup lang="ts">
-import { AmountDisplay, TransactionRow } from '@/components/data-display';
+import {
+    AmountDisplay,
+    Pagination,
+    TransactionRow,
+} from '@/components/data-display';
+import ReceiptScanModal from '@/components/modals/ReceiptScanModal.vue';
 import TransactionDialogs from '@/components/modals/TransactionDialogs.vue';
 import {
     Button,
@@ -10,24 +15,29 @@ import {
     SearchableSelect,
 } from '@/components/ui';
 import { useTransactionActions } from '@/composables';
-import { debounce } from '@/lib/utils';
+import { index as cleanupIndex } from '@/routes/cleanup';
 import { index as transactionsIndex } from '@/routes/transactions';
-import type { Account, Category, PaginatedData, Transaction } from '@/types';
+import type {
+    Account,
+    Category,
+    CategorySpending,
+    PaginatedData,
+    Transaction,
+} from '@/types';
 import { Head, Link, router, usePage } from '@inertiajs/vue3';
-import { ArrowLeftRight, Filter, Plus, Search, X } from '@lucide/vue';
-import { computed, ref, watch } from 'vue';
+import { ArrowLeftRight, Filter, Plus, ScanLine, Search, X } from '@lucide/vue';
+import { useTimeoutFn } from '@vueuse/core';
+import { computed, ref } from 'vue';
 
 interface Props {
     transactions: PaginatedData<Transaction>;
     accounts: Account[];
     categories: Category[];
-    categorySpending: Array<{
-        category: Category;
-        total: number;
-        count: number;
-    }>;
+    categorySpending: CategorySpending[];
     hasDateFilters: boolean;
     primaryCurrency: string;
+    uncategorizedCount: number;
+    receiptScanEnabled: boolean;
 }
 
 const props = defineProps<Props>();
@@ -36,7 +46,21 @@ const page = usePage();
 const DEBOUNCE_MS = 350;
 
 const showFilters = ref(false);
+const scanningReceipt = ref(false);
 const { create, edit, view, remove } = useTransactionActions();
+
+const getFiltersFromUrl = () => {
+    const url = new URL(page.url, window.location.origin);
+    const q = url.searchParams;
+    return {
+        search: q.get('search') ?? '',
+        account_id: q.get('account_id') ?? '',
+        category_id: q.get('category_id') ?? '',
+        type: q.get('type') ?? '',
+        date_start: q.get('date_start') ?? '',
+        date_end: q.get('date_end') ?? '',
+    };
+};
 
 const filters = ref(getFiltersFromUrl());
 
@@ -44,8 +68,11 @@ const hasActiveFilters = computed(() =>
     Object.values(filters.value).some((v) => v !== ''),
 );
 
-const totalCategorySpending = computed(() =>
-    props.categorySpending.reduce((sum, item) => sum + item.total, 0),
+const totalCents = computed(() =>
+    props.categorySpending.reduce(
+        (sum, item) => sum + Math.round(item.total * 100),
+        0,
+    ),
 );
 
 const accountFilterOptions = computed(() => [
@@ -65,27 +92,15 @@ const typeFilterOptions = [
     { value: 'transfer', label: 'Transfer' },
 ];
 
-function getFiltersFromUrl() {
-    const url = new URL(page.url, window.location.origin);
-    const q = url.searchParams;
-    return {
-        search: q.get('search') ?? '',
-        account_id: q.get('account_id') ?? '',
-        category_id: q.get('category_id') ?? '',
-        type: q.get('type') ?? '',
-        date_start: q.get('date_start') ?? '',
-        date_end: q.get('date_end') ?? '',
-    };
-}
-
-function applyFilters() {
+const applyFilters = () => {
+    cancelSearch();
     router.get(transactionsIndex.url(), filters.value, {
         preserveState: true,
         preserveScroll: true,
     });
-}
+};
 
-function clearFilters() {
+const clearFilters = () => {
     filters.value = {
         search: '',
         account_id: '',
@@ -95,16 +110,14 @@ function clearFilters() {
         date_end: '',
     };
     applyFilters();
-}
+};
 
-watch(
-    () => page.url,
-    () => {
-        filters.value = getFiltersFromUrl();
-    },
+// Started again on every letter; stops by itself when the page is left.
+const { start: searchSoon, stop: cancelSearch } = useTimeoutFn(
+    applyFilters,
+    DEBOUNCE_MS,
+    { immediate: false },
 );
-
-const debouncedApplyFilters = debounce(applyFilters, DEBOUNCE_MS);
 </script>
 
 <template>
@@ -112,26 +125,51 @@ const debouncedApplyFilters = debounce(applyFilters, DEBOUNCE_MS);
 
     <div class="space-y-6">
         <TransactionDialogs :accounts="accounts" :categories="categories" />
+        <ReceiptScanModal
+            v-if="receiptScanEnabled"
+            :open="scanningReceipt"
+            :accounts="accounts"
+            :categories="categories"
+            @close="scanningReceipt = false"
+        />
 
         <div
             class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"
         >
             <div>
-                <h1 class="text-3xl font-bold tracking-tight text-foreground">
+                <h1
+                    class="text-3xl font-semibold tracking-tight text-foreground"
+                >
                     Transactions
                 </h1>
                 <p class="mt-1 text-muted-foreground">
                     Track all your income, expenses, and transfers
                 </p>
             </div>
-            <div class="flex justify-between gap-3">
+            <div class="flex flex-wrap justify-between gap-3">
+                <Button
+                    v-if="uncategorizedCount > 0"
+                    variant="outline"
+                    :as="Link"
+                    :href="cleanupIndex.url()"
+                >
+                    Clean up ({{ uncategorizedCount }})
+                </Button>
+                <Button
+                    v-if="receiptScanEnabled"
+                    variant="outline"
+                    @click="scanningReceipt = true"
+                >
+                    <ScanLine class="h-4 w-4" />
+                    Scan receipt
+                </Button>
                 <Button variant="outline" @click="create('transfer')">
                     <ArrowLeftRight class="h-4 w-4" />
                     Transfer
                 </Button>
                 <Button @click="create()">
                     <Plus class="h-4 w-4" />
-                    Add Transaction
+                    Add transaction
                 </Button>
             </div>
         </div>
@@ -148,7 +186,7 @@ const debouncedApplyFilters = debounce(applyFilters, DEBOUNCE_MS);
                             aria-label="Search transactions"
                             placeholder="Search transactions..."
                             class="pl-10"
-                            @update:model-value="debouncedApplyFilters"
+                            @update:model-value="searchSoon()"
                         />
                     </div>
                     <div class="flex gap-2">
@@ -245,7 +283,7 @@ const debouncedApplyFilters = debounce(applyFilters, DEBOUNCE_MS);
                     </div>
                     <div class="space-y-2">
                         <span class="text-sm font-medium text-foreground"
-                            >Date Range</span
+                            >Date range</span
                         >
                         <div class="flex gap-2">
                             <Input
@@ -253,6 +291,7 @@ const debouncedApplyFilters = debounce(applyFilters, DEBOUNCE_MS);
                                 aria-label="From date"
                                 :model-value="filters.date_start"
                                 placeholder="From"
+                                :error="page.props.errors.date_start"
                                 @update:model-value="
                                     (v) => {
                                         filters.date_start = String(v);
@@ -265,6 +304,7 @@ const debouncedApplyFilters = debounce(applyFilters, DEBOUNCE_MS);
                                 aria-label="To date"
                                 :model-value="filters.date_end"
                                 placeholder="To"
+                                :error="page.props.errors.date_end"
                                 @update:model-value="
                                     (v) => {
                                         filters.date_end = String(v);
@@ -283,7 +323,7 @@ const debouncedApplyFilters = debounce(applyFilters, DEBOUNCE_MS);
             <CardContent class="pt-6">
                 <div class="mb-4">
                     <h3 class="text-lg font-semibold text-foreground">
-                        Spending by Category
+                        Spending by category
                     </h3>
                     <p class="text-sm text-muted-foreground">
                         For the selected date period
@@ -322,7 +362,7 @@ const debouncedApplyFilters = debounce(applyFilters, DEBOUNCE_MS);
                             <div
                                 class="h-full rounded-full transition-all duration-500"
                                 :style="{
-                                    width: `${(item.total / totalCategorySpending) * 100}%`,
+                                    width: `${(item.total / totalCents) * 10000}%`,
                                     backgroundColor:
                                         item.category.color || '#7c3aed',
                                 }"
@@ -333,10 +373,10 @@ const debouncedApplyFilters = debounce(applyFilters, DEBOUNCE_MS);
                 <div class="mt-4 border-t border-border pt-4">
                     <div class="flex items-center justify-between">
                         <span class="text-sm font-medium text-foreground">
-                            Total Expenses
+                            Total categorised
                         </span>
                         <AmountDisplay
-                            :amount="totalCategorySpending"
+                            :amount="totalCents / 100"
                             :currency="primaryCurrency"
                             type="expense"
                             size="sm"
@@ -372,46 +412,19 @@ const debouncedApplyFilters = debounce(applyFilters, DEBOUNCE_MS);
                     <template #action>
                         <Button v-if="!hasActiveFilters" @click="create()">
                             <Plus class="h-4 w-4" />
-                            Add Transaction
+                            Add transaction
                         </Button>
                         <Button v-else variant="outline" @click="clearFilters">
-                            Clear Filters
+                            Clear filters
                         </Button>
                     </template>
                 </EmptyState>
 
-                <div
-                    v-if="transactions.last_page > 1"
-                    class="mt-6 flex items-center justify-between border-t border-border pt-4"
-                >
-                    <p class="text-sm text-muted-foreground">
-                        Showing {{ transactions.from }} to
-                        {{ transactions.to }} of
-                        {{ transactions.total }} transactions
-                    </p>
-                    <div class="flex gap-2">
-                        <Button
-                            v-if="transactions.prev_page_url"
-                            :as="Link"
-                            :href="transactions.prev_page_url"
-                            preserve-scroll
-                            variant="outline"
-                            size="sm"
-                        >
-                            Previous
-                        </Button>
-                        <Button
-                            v-if="transactions.next_page_url"
-                            :as="Link"
-                            :href="transactions.next_page_url"
-                            preserve-scroll
-                            variant="outline"
-                            size="sm"
-                        >
-                            Next
-                        </Button>
-                    </div>
-                </div>
+                <Pagination
+                    :paginator="transactions"
+                    label="transactions"
+                    class="mt-6"
+                />
             </CardContent>
         </Card>
     </div>

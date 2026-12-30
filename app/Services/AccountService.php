@@ -10,12 +10,17 @@ use Illuminate\Support\Facades\DB;
 
 class AccountService
 {
+    /**
+     * Create a new account service instance.
+     */
     public function __construct(
         private CurrencyService $currencyService,
         private RecurringPaymentService $recurringPaymentService,
     ) {}
 
     /**
+     * Get the user's live accounts, by name.
+     *
      * @return Collection<int, Account>
      */
     public function getAccountsForUser(User $user): Collection
@@ -26,40 +31,45 @@ class AccountService
     }
 
     /**
-     * @param  array{name: string, currency: string, balance?: numeric|null, is_savings?: bool|null}  $data
+     * Open an account; its opening balance is the start of its ledger.
+     *
+     * @param  array{name: string, currency: string, balance?: numeric|null, is_savings?: bool|null, alert_threshold?: numeric|null}  $data
      */
     public function createAccount(User $user, array $data): Account
     {
-        $account = $user->accounts()->create([
-            'name' => $data['name'],
-            'currency' => strtoupper($data['currency']),
-            'initial_balance' => $data['balance'] ?? 0,
-            'is_savings' => $data['is_savings'] ?? false,
-        ]);
+        return DB::transaction(function () use ($user, $data) {
+            $account = $user->accounts()->create([
+                'name' => $data['name'],
+                'currency' => $data['currency'],
+                'initial_balance' => $data['balance'] ?? 0,
+                'is_savings' => $data['is_savings'] ?? false,
+                'alert_threshold' => $data['alert_threshold'] ?? null,
+            ]);
 
-        $account->recalculateBalance();
+            $account->recalculateBalance();
 
-        return $account;
+            return $account;
+        });
     }
 
     /**
-     * @param  array{name?: string, currency?: string, is_savings?: bool|null}  $data
+     * Change an account; whatever is planned on it follows its currency.
+     *
+     * @param  array{name?: string, currency?: string, is_savings?: bool, alert_threshold?: numeric|null}  $data
      */
     public function updateAccount(Account $account, array $data): Account
     {
-        $account->update([
-            'name' => $data['name'] ?? $account->name,
-            'currency' => $data['currency'] ?? $account->currency,
-            'is_savings' => $data['is_savings'] ?? $account->is_savings,
-        ]);
+        return DB::transaction(function () use ($account, $data) {
+            $account->update($data);
 
-        if ($account->wasChanged('currency')) {
-            // Whatever is still owed on this account follows its currency, edited by hand or not.
-            $account->payments()->pending()->update(['currency' => $account->currency]);
-            $account->recurringPayments->each(fn (RecurringPayment $rule) => $this->recurringPaymentService->sync($rule));
-        }
+            if ($account->wasChanged('currency')) {
+                // Whatever is still owed on this account follows its currency, edited by hand or not.
+                $account->payments()->unpaid()->update(['currency' => $account->currency]);
+                $account->recurringPayments->each(fn (RecurringPayment $rule) => $this->recurringPaymentService->sync($rule));
+            }
 
-        return $account;
+            return $account;
+        });
     }
 
     /**
@@ -95,6 +105,8 @@ class AccountService
     }
 
     /**
+     * Sum the balances of the accounts in the primary currency.
+     *
      * @param  Collection<int, Account>  $accounts
      */
     private function sumBalances(User $user, Collection $accounts): float

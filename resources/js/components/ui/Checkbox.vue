@@ -6,13 +6,11 @@ import { computed } from 'vue';
 interface Props {
     modelValue?: boolean;
     id?: string;
-    disabled?: boolean;
     class?: string;
 }
 
 const props = withDefaults(defineProps<Props>(), {
     modelValue: false,
-    disabled: false,
 });
 
 const emit = defineEmits<{
@@ -22,20 +20,15 @@ const emit = defineEmits<{
 const checkboxClasses = computed(() =>
     cn(
         'peer h-5 w-5 shrink-0 rounded-md border-2 transition-all duration-200',
-        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20',
-        'disabled:cursor-not-allowed disabled:opacity-50',
+        'focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
         props.modelValue
             ? 'border-primary bg-primary text-primary-foreground'
-            : 'border-input hover:border-primary/50',
-        props.class
-    )
+            : 'border-muted-foreground hover:border-primary',
+        props.class,
+    ),
 );
 
-function toggle() {
-    if (!props.disabled) {
-        emit('update:modelValue', !props.modelValue);
-    }
-}
+const toggle = () => emit('update:modelValue', !props.modelValue);
 </script>
 
 <template>
@@ -44,13 +37,9 @@ function toggle() {
         role="checkbox"
         :aria-checked="modelValue"
         :id="id"
-        :disabled="disabled"
         :class="checkboxClasses"
         @click="toggle"
     >
-        <Check
-            v-if="modelValue"
-            class="h-3.5 w-3.5 text-white"
-        />
+        <Check v-if="modelValue" class="h-3.5 w-3.5" />
     </button>
 </template>

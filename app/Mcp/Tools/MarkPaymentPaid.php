@@ -17,8 +17,14 @@ use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 #[IsDestructive(false)]
 class MarkPaymentPaid extends FlussoTool
 {
+    /**
+     * Create a new mark payment paid instance.
+     */
     public function __construct(private PaymentService $payments) {}
 
+    /**
+     * Handle the tool request.
+     */
     public function handle(Request $request): Response
     {
         $user = $this->user($request);
@@ -29,16 +35,19 @@ class MarkPaymentPaid extends FlussoTool
         }
 
         $input = $request->all(['amount', 'date', 'account_id']);
-        $data = Validator::validate($input, MarkPaymentPaidRequest::rulesFor($user, $payment, $input));
+        $data = Validator::validate($input, MarkPaymentPaidRequest::rulesFor($user, $payment, $input), (new MarkPaymentPaidRequest)->messages());
         $transaction = $this->payments->markAsPaid($payment, $data);
 
-        return $this->json([
+        return Response::json([
             'payment' => $this->payment($payment->fresh(['account', 'category'])),
             'transaction' => $this->transaction($transaction),
             'balances' => $this->balances($user, [$transaction->account_id]),
         ]);
     }
 
+    /**
+     * Get the tool's input schema.
+     */
     public function schema(JsonSchema $schema): array
     {
         return [

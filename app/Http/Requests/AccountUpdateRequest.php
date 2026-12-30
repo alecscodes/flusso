@@ -29,7 +29,7 @@ class AccountUpdateRequest extends FormRequest
     }
 
     /**
-     * Also used by the MCP tools.
+     * The rules for one account, also used by the MCP tools.
      *
      * @return array<string, ValidationRule|array<mixed>|string>
      */
@@ -37,8 +37,9 @@ class AccountUpdateRequest extends FormRequest
     {
         return [
             'name' => ['required', 'string', 'max:255'],
-            'currency' => ['required', 'string', 'size:3', 'uppercase', fn (string $attribute, mixed $value, Closure $fail) => self::currencyIsLocked($account, $value, $fail)],
+            'currency' => ['required', 'string', 'size:3', 'alpha:ascii', 'uppercase', fn (string $attribute, mixed $value, Closure $fail) => self::currencyIsLocked($account, $value, $fail)],
             'is_savings' => ['sometimes', 'boolean'],
+            'alert_threshold' => ['nullable', 'numeric', 'min:-9999999999.99', 'max:9999999999.99', 'decimal:0,2'],
         ];
     }
 

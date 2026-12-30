@@ -16,12 +16,18 @@ use Inertia\Response;
 
 class PaymentController extends Controller
 {
+    /**
+     * Create a new payment controller instance.
+     */
     public function __construct(
         private PaymentService $paymentService,
         private AccountService $accountService,
         private CategoryService $categoryService,
     ) {}
 
+    /**
+     * Show the overdue, current and later payments with their totals.
+     */
     public function index(Request $request): Response
     {
         $this->authorize('viewAny', Payment::class);
@@ -41,6 +47,9 @@ class PaymentController extends Controller
         ]);
     }
 
+    /**
+     * Change one unpaid payment by hand.
+     */
     public function update(PaymentUpdateRequest $request, Payment $payment): RedirectResponse
     {
         $this->paymentService->updatePayment($payment, $request->validated());
@@ -50,6 +59,9 @@ class PaymentController extends Controller
         return redirect()->back();
     }
 
+    /**
+     * Delete a payment that runs once, together with its rule.
+     */
     public function destroy(Payment $payment): RedirectResponse
     {
         $this->authorize('delete', $payment);
@@ -61,6 +73,9 @@ class PaymentController extends Controller
         return redirect()->route('payments.index');
     }
 
+    /**
+     * Mark a payment as not due.
+     */
     public function skip(Payment $payment): RedirectResponse
     {
         $this->authorize('update', $payment);
@@ -72,6 +87,9 @@ class PaymentController extends Controller
         return redirect()->back();
     }
 
+    /**
+     * Make a skipped payment due again.
+     */
     public function unskip(Payment $payment): RedirectResponse
     {
         $this->authorize('update', $payment);
@@ -83,6 +101,9 @@ class PaymentController extends Controller
         return redirect()->back();
     }
 
+    /**
+     * Pay a payment by booking its transaction.
+     */
     public function markPaid(MarkPaymentPaidRequest $request, Payment $payment): RedirectResponse
     {
         $this->paymentService->markAsPaid($payment, $request->validated());
@@ -92,6 +113,9 @@ class PaymentController extends Controller
         return redirect()->back();
     }
 
+    /**
+     * Undo a paid payment by deleting its transaction.
+     */
     public function markUnpaid(Payment $payment): RedirectResponse
     {
         $this->authorize('update', $payment);

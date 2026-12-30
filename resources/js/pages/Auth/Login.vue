@@ -12,23 +12,22 @@ setLayoutProps({
 });
 
 interface Props {
-    status?: string;
-    canRegister?: boolean;
+    status: string | null;
+    canRegister: boolean;
 }
 
-withDefaults(defineProps<Props>(), {
-    canRegister: false,
-});
+defineProps<Props>();
 
 const remember = ref(false);
 </script>
 
 <template>
-    <Head title="Sign In" />
+    <Head title="Sign in" />
 
     <div
         v-if="status"
-        class="mb-6 rounded-xl bg-emerald-500/10 p-4 text-sm text-emerald-600 dark:text-emerald-400"
+        role="status"
+        class="mb-6 rounded-xl bg-emerald-500/10 p-4 text-sm text-emerald-700 dark:text-emerald-400"
     >
         {{ status }}
     </div>
@@ -81,7 +80,7 @@ const remember = ref(false);
         </div>
 
         <Button type="submit" class="w-full" :loading="processing">
-            Sign In
+            Sign in
         </Button>
     </Form>
 
@@ -92,7 +91,7 @@ const remember = ref(false);
                 :href="register().url"
                 class="font-medium text-primary hover:underline"
             >
-                Create one
+                Create account
             </Link>
         </p>
     </div>

@@ -15,7 +15,6 @@ import { computed } from 'vue';
 
 interface Props {
     payment: Payment;
-    class?: string;
 }
 
 const props = defineProps<Props>();
@@ -54,12 +53,12 @@ const statusConfig = {
     },
     today: {
         badge: 'warning' as const,
-        label: 'Due Today',
+        label: 'Due today',
         icon: Calendar,
     },
     soon: {
         badge: 'warning' as const,
-        label: 'Due Soon',
+        label: 'Due soon',
         icon: Calendar,
     },
     upcoming: {
@@ -69,10 +68,8 @@ const statusConfig = {
     },
 };
 
-/** What was actually paid, when the owner paid another amount. */
-const shownAmount = computed(
-    () => props.payment.transaction?.amount ?? props.payment.amount,
-);
+/** Once paid: the amount and account it was really booked with. */
+const booked = computed(() => props.payment.transaction ?? props.payment);
 
 const name = computed(() => paymentName(props.payment));
 const relativeDue = computed(() => formatRelative(props.payment.due_date));
@@ -80,14 +77,13 @@ const absoluteDue = computed(() => formatDate(props.payment.due_date));
 
 const cardClasses = computed(() =>
     cn(
-        'group relative min-w-0 overflow-hidden rounded-2xl border bg-card p-4 transition-all duration-300 sm:p-5',
-        isSkipped.value && 'opacity-60',
+        'relative min-w-0 overflow-hidden rounded-2xl border bg-card p-4 transition-all duration-300 sm:p-5',
+        isSkipped.value && 'bg-muted/50',
         isPaid.value
             ? 'border-emerald-200 dark:border-emerald-900/50'
             : status.value === 'overdue'
               ? 'border-rose-200 dark:border-rose-900/50'
               : 'border-border hover:-translate-y-1 hover:shadow-lg hover:shadow-primary/5',
-        props.class,
     ),
 );
 </script>
@@ -102,9 +98,9 @@ const cardClasses = computed(() =>
                     :class="[
                         'flex h-10 w-10 shrink-0 items-center justify-center rounded-xl',
                         isPaid
-                            ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                            ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
                             : status === 'overdue'
-                              ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400'
+                              ? 'bg-rose-500/10 text-rose-700 dark:text-rose-400'
                               : 'bg-primary/10 text-primary',
                     ]"
                 >
@@ -141,8 +137,8 @@ const cardClasses = computed(() =>
 
         <div class="mt-4 flex flex-wrap items-center gap-3 gap-y-1">
             <AmountDisplay
-                :amount="shownAmount"
-                :currency="payment.transaction?.currency ?? payment.currency"
+                :amount="booked.amount"
+                :currency="booked.currency"
                 :type="payment.type"
                 size="lg"
                 class="shrink-0"
@@ -163,10 +159,11 @@ const cardClasses = computed(() =>
         </div>
 
         <div
-            v-if="payment.account"
+            v-if="booked.account"
             class="mt-3 truncate text-sm text-muted-foreground"
         >
-            From: {{ payment.account.name }}
+            {{ payment.type === 'income' ? 'To' : 'From' }}:
+            {{ booked.account.name }}
         </div>
 
         <div class="mt-4 flex min-w-0 flex-wrap gap-2">
@@ -177,7 +174,7 @@ const cardClasses = computed(() =>
                     class="flex-1"
                     @click="actions.markUnpaid(payment)"
                 >
-                    Undo Payment
+                    Undo payment
                 </Button>
             </template>
             <template v-else-if="isSkipped">
@@ -198,7 +195,7 @@ const cardClasses = computed(() =>
                     @click="actions.pay(payment)"
                 >
                     <Check class="h-4 w-4" />
-                    Mark as Paid
+                    Mark as paid
                 </Button>
                 <Button
                     variant="outline"
@@ -211,7 +208,7 @@ const cardClasses = computed(() =>
                     v-if="runsOnce(payment)"
                     variant="ghost"
                     size="sm"
-                    class="text-destructive hover:text-destructive"
+                    class="text-destructive hover:bg-destructive/10 hover:text-destructive"
                     @click="actions.remove(payment)"
                 >
                     Delete

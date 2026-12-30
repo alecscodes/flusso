@@ -11,12 +11,18 @@ use Laravel\Mcp\Server\Attributes\Name;
 use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 
 #[Name('mark_payment_unpaid')]
-#[Description('Undo a payment: its transaction is deleted, the account balance is corrected and the payment is open again. Confirm with the user first.')]
+#[Description('Undo a payment: its transaction is deleted, the account balance is corrected and the payment is open again (or gone, when its planned payment was deleted). Confirm with the user first.')]
 #[IsDestructive]
 class MarkPaymentUnpaid extends FlussoTool
 {
+    /**
+     * Create a new mark payment unpaid instance.
+     */
     public function __construct(private PaymentService $payments) {}
 
+    /**
+     * Handle the tool request.
+     */
     public function handle(Request $request): Response
     {
         $user = $this->user($request);
@@ -28,13 +34,17 @@ class MarkPaymentUnpaid extends FlussoTool
 
         $accountId = $payment->transaction?->account_id;
         $this->payments->markAsUnpaid($payment);
+        $payment = $payment->fresh(['account', 'category']);
 
-        return $this->json([
-            'payment' => $this->payment($payment->fresh(['account', 'category'])),
+        return Response::json([
+            'payment' => $payment === null ? null : $this->payment($payment),
             'balances' => $this->balances($user, [$accountId]),
         ]);
     }
 
+    /**
+     * Get the tool's input schema.
+     */
     public function schema(JsonSchema $schema): array
     {
         return [

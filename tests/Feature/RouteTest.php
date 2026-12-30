@@ -18,14 +18,14 @@ test('every settings page renders for the owner', function (string $route) {
     'settings.connected-apps.index',
 ]);
 
-test('the currency rate route returns today\'s rate', function () {
+test('the currency rate route returns today\'s rate, also for codes in lower case', function () {
     Http::fake(['*' => Http::response(['usd' => ['eur' => 0.9]])]);
 
     actingAs(User::factory()->create())->get(route('currency.rates', ['from' => 'usd', 'to' => 'eur']))
         ->assertSuccessful()
-        ->assertJsonPath('from', 'USD')
-        ->assertJsonPath('to', 'EUR')
-        ->assertJsonPath('rate', 0.9);
+        ->assertExactJson(['rate' => 0.9]);
+
+    $this->assertDatabaseHas('currency_exchange_rates', ['from_currency' => 'usd', 'to_currency' => 'eur', 'rate' => 0.9]);
 });
 
 test('the currency rate route is a 404 when no rate can be found', function () {

@@ -18,10 +18,7 @@ class RegistrationController extends Controller
     public function edit(): Response
     {
         return Inertia::render('Settings/Registration', [
-            'registration_enabled' => filter_var(
-                Setting::get('registration_enabled', false),
-                FILTER_VALIDATE_BOOLEAN
-            ),
+            'registrationEnabled' => Setting::isRegistrationAllowed(),
         ]);
     }
 
@@ -32,7 +29,7 @@ class RegistrationController extends Controller
     {
         Setting::set('registration_enabled', $request->boolean('registration_enabled') ? '1' : '0');
 
-        FlashToast::success('Registration settings updated successfully.');
+        FlashToast::success('Registration settings saved.');
 
         return redirect()->route('settings.registration.edit');
     }

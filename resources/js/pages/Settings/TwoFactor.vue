@@ -13,17 +13,16 @@ import { onUnmounted, ref } from 'vue';
 
 interface Props {
     twoFactorEnabled: boolean;
-    requiresConfirmation?: boolean;
+    requiresConfirmation: boolean;
 }
 
-withDefaults(defineProps<Props>(), {
-    requiresConfirmation: false,
-});
+defineProps<Props>();
 
 const {
     qrCodeSvg,
     manualSetupKey,
     recoveryCodesList,
+    errors: fetchErrors,
     hasSetupData,
     fetchSetupData,
     fetchRecoveryCodes,
@@ -37,30 +36,30 @@ onUnmounted(() => {
     clearTwoFactorAuthData();
 });
 
-async function handleEnableSuccess(): Promise<void> {
+const handleEnableSuccess = async (): Promise<void> => {
     await fetchSetupData();
     confirming.value = true;
-}
+};
 
-async function handleConfirmSuccess(): Promise<void> {
+const handleConfirmSuccess = async (): Promise<void> => {
     confirming.value = false;
     showingRecoveryCodes.value = true;
     await fetchRecoveryCodes();
-}
+};
 
-async function handleRegenerateSuccess(): Promise<void> {
+const handleRegenerateSuccess = async (): Promise<void> => {
     showingRecoveryCodes.value = true;
     await fetchRecoveryCodes();
-}
+};
 </script>
 
 <template>
-    <Head title="Two-Factor Authentication" />
+    <Head title="Two-factor authentication" />
 
     <div class="space-y-8">
         <div>
             <h2 class="text-xl font-semibold text-foreground">
-                Two-Factor Authentication
+                Two-factor authentication
             </h2>
             <p class="mt-1 text-sm text-muted-foreground">
                 Add additional security to your account using two-factor
@@ -77,11 +76,11 @@ async function handleRegenerateSuccess(): Promise<void> {
                     class="flex h-12 w-12 items-center justify-center rounded-xl bg-amber-500/10"
                 >
                     <ShieldOff
-                        class="h-6 w-6 text-amber-600 dark:text-amber-400"
+                        class="h-6 w-6 text-amber-700 dark:text-amber-400"
                     />
                 </div>
                 <div class="flex-1">
-                    <h3 class="font-semibold text-foreground">Not Enabled</h3>
+                    <h3 class="font-semibold text-foreground">Not enabled</h3>
                     <p class="mt-1 text-sm text-muted-foreground">
                         Two-factor authentication adds an extra layer of
                         security to your account. When enabled, you'll need to
@@ -100,16 +99,32 @@ async function handleRegenerateSuccess(): Promise<void> {
                             :loading="processing"
                         >
                             <Shield class="h-4 w-4" />
-                            Enable Two-Factor Auth
+                            Enable two-factor authentication
                         </Button>
                     </Form>
                 </div>
             </div>
         </div>
 
+        <div v-if="fetchErrors.length > 0" role="alert" class="space-y-4">
+            <p
+                v-for="error in fetchErrors"
+                :key="error"
+                class="text-sm text-destructive"
+            >
+                {{ error }}
+            </p>
+            <Button
+                variant="outline"
+                @click="confirming ? fetchSetupData() : fetchRecoveryCodes()"
+            >
+                Try again
+            </Button>
+        </div>
+
         <div v-if="confirming && hasSetupData" class="space-y-6">
             <div class="rounded-2xl border border-border bg-muted/30 p-6">
-                <h3 class="font-semibold text-foreground">Scan QR Code</h3>
+                <h3 class="font-semibold text-foreground">Scan QR code</h3>
                 <p class="mt-1 text-sm text-muted-foreground">
                     Scan this QR code with your authenticator app (Google
                     Authenticator, Authy, etc.)
@@ -134,13 +149,14 @@ async function handleRegenerateSuccess(): Promise<void> {
             <Form
                 v-if="requiresConfirmation"
                 v-bind="confirm.form()"
+                error-bag="confirmTwoFactorAuthentication"
                 :options="{ preserveScroll: true }"
                 @success="handleConfirmSuccess"
                 class="space-y-4"
                 #default="{ errors, processing }"
             >
                 <div class="space-y-2">
-                    <Label for="code" required>Verification Code</Label>
+                    <Label for="code" required>Verification code</Label>
                     <Input
                         id="code"
                         name="code"
@@ -153,7 +169,7 @@ async function handleRegenerateSuccess(): Promise<void> {
                     />
                 </div>
                 <Button type="submit" :loading="processing">
-                    Confirm & Enable
+                    Confirm and enable
                 </Button>
             </Form>
         </div>
@@ -167,7 +183,7 @@ async function handleRegenerateSuccess(): Promise<void> {
                         class="flex h-12 w-12 items-center justify-center rounded-xl bg-emerald-500/10"
                     >
                         <ShieldCheck
-                            class="h-6 w-6 text-emerald-600 dark:text-emerald-400"
+                            class="h-6 w-6 text-emerald-700 dark:text-emerald-400"
                         />
                     </div>
                     <div class="flex-1">
@@ -181,10 +197,10 @@ async function handleRegenerateSuccess(): Promise<void> {
             </div>
 
             <div
-                v-if="showingRecoveryCodes && recoveryCodesList.length"
+                v-if="showingRecoveryCodes && recoveryCodesList.length > 0"
                 class="rounded-2xl border border-border bg-muted/30 p-6"
             >
-                <h3 class="font-semibold text-foreground">Recovery Codes</h3>
+                <h3 class="font-semibold text-foreground">Recovery codes</h3>
                 <p class="mt-1 text-sm text-muted-foreground">
                     Store these recovery codes in a secure location. They can be
                     used to recover access to your account if you lose your
@@ -211,7 +227,7 @@ async function handleRegenerateSuccess(): Promise<void> {
                         type="submit"
                         :loading="processing"
                     >
-                        Regenerate Recovery Codes
+                        Regenerate recovery codes
                     </Button>
                 </Form>
 
@@ -226,7 +242,7 @@ async function handleRegenerateSuccess(): Promise<void> {
                         type="submit"
                         :loading="processing"
                     >
-                        Disable Two-Factor Auth
+                        Disable two-factor authentication
                     </Button>
                 </Form>
             </div>

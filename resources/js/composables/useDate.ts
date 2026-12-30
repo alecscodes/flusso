@@ -2,7 +2,9 @@ const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 const formatters = new Map<string, Intl.DateTimeFormat>();
 
-function formatter(options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+const formatter = (
+    options: Intl.DateTimeFormatOptions,
+): Intl.DateTimeFormat => {
     const key = JSON.stringify(options);
     let format = formatters.get(key);
 
@@ -12,14 +14,14 @@ function formatter(options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
     }
 
     return format;
-}
+};
 
 /**
  * Date-only values ("2026-10-27", how the backend serializes every calendar
  * date) are parsed as local dates so they never shift a day. Date arguments
  * are copied, never mutated.
  */
-function toDate(date: string | Date): Date {
+const toDate = (date: string | Date): Date => {
     if (date instanceof Date) {
         return new Date(date);
     }
@@ -29,14 +31,14 @@ function toDate(date: string | Date): Date {
     return match
         ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
         : new Date(date);
-}
+};
 
-function startOfToday(): Date {
+const startOfToday = (): Date => {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
     return today;
-}
+};
 
 export function useDate() {
     const formatDate = (

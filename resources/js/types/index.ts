@@ -17,6 +17,7 @@ export interface Account {
     balance: string;
     initial_balance: string;
     is_savings: boolean;
+    alert_threshold: string | null;
     created_at: string;
     updated_at: string;
     deleted_at: string | null;
@@ -80,7 +81,41 @@ export interface RecurringPayment {
     status?: 'active' | 'paused' | 'finished';
     account?: Account;
     category?: Category;
+    /** Only on the planned payment's own page. */
     payments?: Payment[];
+    /** Only in the planned payments list: its payments, how many are paid and the earliest one still owed. */
+    payments_count?: number;
+    paid_payments_count?: number;
+    next_due_date?: string | null;
+    /** Only on the planned payments pages: the latest paid amount strays from the rule's by more than 10%. */
+    price_change?: { rule_amount: string; last_paid_amount: string } | null;
+}
+
+/** A charge that looks like a subscription; the owner decides whether to plan it. */
+export interface RecurringSuggestion {
+    /** The normalised merchant, stable across charges. */
+    key: string;
+    label: string;
+    interval_type: 'weeks' | 'months' | 'years';
+    interval_value: number;
+    amount: string;
+    previous_amount: string;
+    currency: string;
+    account_id: number;
+    category_id: number | null;
+    occurrences: number;
+    last_date: string;
+    next_expected: string;
+    price_jumped: boolean;
+}
+
+/** A suggestion the owner hid and can bring back. */
+export interface DismissedSuggestion {
+    /** The merchant, normalised: also what is shown. */
+    key: string;
+    kind: 'not_recurring' | 'temporary';
+    /** Only for a temporary one: the day it comes back. */
+    snooze_until: string | null;
 }
 
 export interface TransactionFile {
@@ -113,9 +148,9 @@ export interface Payment {
     skipped_at: string | null;
     created_at: string;
     updated_at: string;
-    account?: Account;
-    category?: Category;
-    recurring_payment?: RecurringPayment;
+    account?: Pick<Account, 'id' | 'name'>;
+    category?: Pick<Category, 'id' | 'name' | 'icon' | 'color'>;
+    recurring_payment?: Pick<RecurringPayment, 'id' | 'name' | 'installments'>;
     transaction?: Transaction | null;
 }
 
@@ -155,8 +190,96 @@ export interface PaymentSummary {
     primary_currency: string;
 }
 
+/** An account that cannot pay what is due, or is at its alert threshold. */
+export interface AccountAtRisk {
+    account_id: number;
+    account_name: string;
+    message: string;
+}
+
 export interface CategorySpending {
     category: Category;
     total: number;
     count: number;
+}
+
+export interface InsightsCard {
+    period: Period & { is_current: boolean };
+    currency: string;
+    is_estimate: boolean;
+    summary: Summary;
+    sentence: string;
+}
+
+export interface InsightsTopCategory {
+    category_id: number;
+    name: string;
+    color: string | null;
+    total: number;
+    change_amount: number;
+    change_percent: number | null;
+}
+
+export interface InsightsUnusualCategory {
+    category_id: number;
+    name: string;
+    total: number;
+    average: number;
+    ratio: number;
+}
+
+export interface InsightsExpense {
+    id: number;
+    date: string;
+    description: string | null;
+    category: string | null;
+    amount: number;
+    currency: string;
+}
+
+export interface InsightsPaymentLine {
+    id: number;
+    name: string;
+    due_date: string;
+    amount: number;
+    currency: string;
+    type: 'income' | 'expense';
+}
+
+export interface Insights extends InsightsCard {
+    navigation: { previous: string; next: string | null };
+    previous_summary: Summary;
+    top_categories: InsightsTopCategory[];
+    unusual_categories: InsightsUnusualCategory[];
+    biggest_expenses: InsightsExpense[];
+    payments: {
+        days: number;
+        overdue: InsightsPaymentLine[];
+        upcoming: InsightsPaymentLine[];
+        overdue_total: number;
+        upcoming_total: number;
+    };
+    liquidity: string | null;
+}
+
+export interface InsightsNarrative {
+    text: string;
+    source: 'ai' | 'template';
+}
+
+/** The connection of the owner's ChatGPT plan (Settings > AI). */
+export interface ChatGptStatus {
+    connected: boolean;
+    known: boolean;
+    email: string | null;
+    sign_in_url: string | null;
+    usage_url: string;
+    limit_reached: boolean;
+}
+
+/** `vision` is null when the provider does not say whether the model reads images. */
+export interface AiModel {
+    slug: string;
+    name: string;
+    vision: boolean | null;
 }

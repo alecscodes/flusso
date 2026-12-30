@@ -3,7 +3,7 @@
 namespace App\Mcp\Tools;
 
 use App\Enums\CategoryType;
-use App\Http\Requests\CategoryStoreRequest;
+use App\Http\Requests\CategoryRequest;
 use App\Services\CategoryService;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Mcp\Request;
@@ -17,15 +17,24 @@ use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 #[IsDestructive(false)]
 class CreateCategory extends FlussoTool
 {
+    /**
+     * Create a new create category instance.
+     */
     public function __construct(private CategoryService $categories) {}
 
+    /**
+     * Handle the tool request.
+     */
     public function handle(Request $request): Response
     {
-        $data = $request->validate((new CategoryStoreRequest)->rules());
+        $data = $request->validate((new CategoryRequest)->rules());
 
-        return $this->json($this->category($this->categories->createCategory($this->user($request), $data)));
+        return Response::json($this->category($this->categories->createCategory($this->user($request), $data)));
     }
 
+    /**
+     * Get the tool's input schema.
+     */
     public function schema(JsonSchema $schema): array
     {
         return [

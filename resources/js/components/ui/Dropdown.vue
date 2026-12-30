@@ -4,76 +4,54 @@ import { onClickOutside } from '@vueuse/core';
 import { computed, ref } from 'vue';
 
 interface Props {
-    align?: 'left' | 'right';
-    width?: 'auto' | 'sm' | 'md' | 'lg';
+    width?: 'auto' | 'md';
     placement?: 'above' | 'below';
-    class?: string;
     wrapperClass?: string;
 }
 
 const props = withDefaults(defineProps<Props>(), {
-    align: 'right',
     width: 'auto',
     placement: 'above',
 });
 
-const openModel = defineModel<boolean | undefined>('open', { default: undefined });
-const internalOpen = ref(false);
-const isControlled = computed(() => openModel.value !== undefined);
-const open = computed({
-    get: () =>
-        isControlled.value ? openModel.value! : internalOpen.value,
-    set: (v: boolean) => {
-        if (isControlled.value) {
-            openModel.value = v;
-        } else {
-            internalOpen.value = v;
-        }
-    },
-});
+const open = ref(false);
 const dropdownRef = ref<HTMLElement | null>(null);
 const triggerRef = ref<HTMLElement | null>(null);
 
 const widthClasses = {
     auto: 'w-auto',
-    sm: 'w-40',
     md: 'w-56',
-    lg: 'w-72',
 };
 
 const contentClasses = computed(() =>
     cn(
-        'absolute z-50 rounded-xl border border-border bg-card p-1 shadow-lg',
-        'animate-in fade-in-0 zoom-in-95 duration-150',
-        props.placement === 'above'
-            ? 'bottom-full mb-2'
-            : 'top-full mt-2',
-        props.align === 'right' ? 'right-0' : 'left-0',
+        'absolute right-0 z-50 rounded-xl border border-border bg-card p-1 shadow-lg',
+        'animate-in duration-150 fade-in-0 zoom-in-95',
+        props.placement === 'above' ? 'bottom-full mb-2' : 'top-full mt-2',
         widthClasses[props.width],
-        props.class
-    )
+    ),
 );
 
 onClickOutside(dropdownRef, () => {
     open.value = false;
 });
 
-function toggle() {
+const toggle = () => {
     open.value = !open.value;
-}
+};
 
-function close() {
+const close = () => {
     open.value = false;
-}
+};
 
 /** Escape closes only an open menu (otherwise it belongs to whatever contains this) and returns focus to the trigger. */
-function closeOnEscape(event: KeyboardEvent) {
+const closeOnEscape = (event: KeyboardEvent) => {
     if (!open.value) return;
 
     event.stopPropagation();
     close();
     triggerRef.value?.querySelector<HTMLElement>('button, a[href]')?.focus();
-}
+};
 </script>
 
 <template>
@@ -93,11 +71,7 @@ function closeOnEscape(event: KeyboardEvent) {
             leave-from-class="opacity-100 scale-100"
             leave-to-class="opacity-0 scale-95"
         >
-            <div
-                v-if="open"
-                role="menu"
-                :class="contentClasses"
-            >
+            <div v-if="open" :class="contentClasses">
                 <slot :close="close" />
             </div>
         </Transition>

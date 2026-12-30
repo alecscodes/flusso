@@ -6,7 +6,6 @@ use App\Models\Category;
 use App\Models\Transaction;
 use App\Models\TransactionFile;
 use App\Models\User;
-use App\Services\CurrencyService;
 use App\Services\TransactionService;
 use Illuminate\Support\Facades\Storage;
 
@@ -126,9 +125,8 @@ test('transaction service calculates period summary correctly', function () {
     $account = Account::factory()->create(['user_id' => $user->id, 'currency' => 'EUR', 'balance' => 1000.00]);
 
     $transactionService = app(TransactionService::class);
-    $currencyService = app(CurrencyService::class);
 
-    $incomeTransaction = $transactionService->createTransaction($user, [
+    $transactionService->createTransaction($user, [
         'account_id' => $account->id,
         'type' => TransactionType::Income,
         'amount' => 500.00,
@@ -136,7 +134,7 @@ test('transaction service calculates period summary correctly', function () {
         'date' => now()->toDateString(),
     ]);
 
-    $expenseTransaction = $transactionService->createTransaction($user, [
+    $transactionService->createTransaction($user, [
         'account_id' => $account->id,
         'type' => TransactionType::Expense,
         'amount' => 200.00,
@@ -150,18 +148,7 @@ test('transaction service calculates period summary correctly', function () {
         now()->endOfMonth()
     );
 
-    // Test currency conversion to primary currency
-    $primaryCurrency = $currencyService->getPrimaryCurrency($user);
-    $expectedIncome = $primaryCurrency === 'EUR' ? 500.0 :
-        $currencyService->convert(500.0, 'EUR', $primaryCurrency) ?? 500.0;
-    $expectedExpenses = $primaryCurrency === 'EUR' ? 200.0 :
-        $currencyService->convert(200.0, 'EUR', $primaryCurrency) ?? 200.0;
-    $expectedNet = $expectedIncome - $expectedExpenses;
-
-    expect(abs($summary['income'] - $expectedIncome))->toBeLessThan(0.01)
-        ->and(abs($summary['expenses'] - $expectedExpenses))->toBeLessThan(0.01)
-        ->and(abs($summary['net'] - $expectedNet))->toBeLessThan(0.01)
-        ->and($summary['transaction_count'])->toBe(2);
+    expect($summary)->toBe(['income' => 500.0, 'expenses' => 200.0, 'net' => 300.0, 'transaction_count' => 2]);
 });
 
 test('attached files are removed only when a transaction is deleted for good', function () {
@@ -180,4 +167,38 @@ test('attached files are removed only when a transaction is deleted for good', f
     $transaction->forceDelete();
     expect(Storage::disk('local')->exists('receipts/a.pdf'))->toBeFalse()
         ->and(TransactionFile::count())->toBe(0);
+});
+
+test('a transaction changed elsewhere since it was loaded still leaves every balance right', function () {
+    $user = User::factory()->create();
+    [$first, $second, $third] = Account::factory()->count(3)->create(['user_id' => $user->id, 'balance' => 1000]);
+    $service = app(TransactionService::class);
+    $expenseOn = fn (Account $account) => ['type' => 'expense', 'account_id' => $account->id, 'amount' => 100, 'date' => '2026-03-10'];
+    $balances = fn () => Account::orderBy('id')->pluck('balance')->map(fn ($balance) => number_format((float) $balance, 2, '.', ''))->all();
+
+    $transaction = $service->createTransaction($user, $expenseOn($first));
+    $loadedBefore = Transaction::findOrFail($transaction->id);
+    $loadedBeforeToo = Transaction::findOrFail($transaction->id);
+
+    $service->updateTransaction($transaction, $expenseOn($second));
+    $service->updateTransaction($loadedBefore, $expenseOn($third));
+    expect($balances())->toBe(['1000.00', '1000.00', '900.00']);
+
+    $service->deleteTransaction($loadedBeforeToo);
+    expect($balances())->toBe(['1000.00', '1000.00', '1000.00']);
+});
+
+test('setting the category keeps an edit made since the transaction was loaded', function () {
+    $user = User::factory()->create();
+    $account = Account::factory()->create(['user_id' => $user->id, 'balance' => 1000]);
+    $category = Category::factory()->create(['user_id' => $user->id, 'type' => 'expense']);
+    $service = app(TransactionService::class);
+    $transaction = $service->createTransaction($user, ['type' => 'expense', 'account_id' => $account->id, 'amount' => 100]);
+    $loadedBefore = Transaction::findOrFail($transaction->id);
+
+    $service->updateTransaction($transaction, ['type' => 'expense', 'account_id' => $account->id, 'amount' => 40]);
+    $service->setCategory($loadedBefore, $category->id);
+
+    expect($transaction->fresh())->amount->toBe('40.00')->category_id->toBe($category->id)
+        ->and($account->fresh()->balance)->toBe('960.00');
 });
