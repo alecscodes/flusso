@@ -42,6 +42,9 @@ class AiManager
     /** Why the last prompt() returned nothing, in words for the owner. */
     private ?string $problem = null;
 
+    /** The seconds after which the last prompt() may be tried again, when the provider asked to slow down. */
+    private ?int $retryAfter = null;
+
     /**
      * Create a new ai manager instance.
      */
@@ -161,6 +164,7 @@ class AiManager
     public function prompt(Agent $agent, string $prompt, array $attachments = [], int $timeout = 90): ?AgentResponse
     {
         $this->problem = null;
+        $this->retryAfter = null;
 
         if (! $this->isEnabled()) {
             return null;
@@ -207,6 +211,7 @@ class AiManager
                 'status' => ProviderFailure::status($exception),
             ]);
 
+            $this->retryAfter = ProviderFailure::retryAfter($exception);
             $this->problem = ProviderFailure::describe($exception, $this->settings->usableKey($this->settings->all()));
 
             return null;
@@ -219,6 +224,14 @@ class AiManager
     public function problem(): ?string
     {
         return $this->problem;
+    }
+
+    /**
+     * The seconds to wait before the last prompt() is worth sending again, or null when it is not.
+     */
+    public function retryAfter(): ?int
+    {
+        return $this->retryAfter;
     }
 
     /**

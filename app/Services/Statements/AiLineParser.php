@@ -6,6 +6,8 @@ use App\Ai\Agents\StatementLinesAgent;
 use App\Enums\AiFeature;
 use App\Services\Ai\AiManager;
 use ArrayAccess;
+use Illuminate\Support\Sleep;
+use Laravel\Ai\Responses\AgentResponse;
 
 /**
  * The model-assisted help with statement text the deterministic parsers could not
@@ -25,6 +27,9 @@ class AiLineParser
 
     /** For all the chunks together: ends well before the job that runs this is killed (600 seconds). */
     private const TOTAL_SECONDS = 540;
+
+    /** How often to wait for a provider that asks to slow down, for one chunk. */
+    private const MAX_WAITS = 3;
 
     /**
      * Create a new ai line parser instance.
@@ -55,11 +60,7 @@ class AiLineParser
         $startedAt = hrtime(true);
 
         foreach (array_slice($chunks, 0, self::MAX_CHUNKS) as $chunk) {
-            $secondsLeft = self::TOTAL_SECONDS - (int) ((hrtime(true) - $startedAt) / 1e9);
-
-            $response = $secondsLeft > 0
-                ? $this->ai->prompt(new StatementLinesAgent, "Bank statement text:\n\n".$chunk, [], min(self::TIMEOUT_SECONDS, $secondsLeft))
-                : null;
+            $response = $this->ask($chunk, $startedAt);
 
             if ($response === null) {
                 // A later chunk the model could not read: what was read so far is only part of the file.
@@ -83,6 +84,38 @@ class AiLineParser
         }
 
         return $lines === [] ? null : new ParseResult($lines, 'ai', null, $truncated, false, $partial);
+    }
+
+    /**
+     * The model's answer for one chunk, or null when there is none in the time left. A free plan allows
+     * only so much text per minute: when the provider names a short wait, the chunk is sent again after it.
+     */
+    private function ask(string $chunk, int $startedAt): ?AgentResponse
+    {
+        for ($waits = 0; ; $waits++) {
+            $secondsLeft = $this->secondsLeft($startedAt);
+
+            if ($secondsLeft <= 0) {
+                return null;
+            }
+
+            $response = $this->ai->prompt(new StatementLinesAgent, "Bank statement text:\n\n".$chunk, [], min(self::TIMEOUT_SECONDS, $secondsLeft));
+            $wait = $response === null ? $this->ai->retryAfter() : null;
+
+            if ($wait === null || $waits >= self::MAX_WAITS || $wait >= $this->secondsLeft($startedAt)) {
+                return $response;
+            }
+
+            Sleep::for($wait)->seconds();
+        }
+    }
+
+    /**
+     * What is left of the time for all the chunks together.
+     */
+    private function secondsLeft(int $startedAt): int
+    {
+        return self::TOTAL_SECONDS - (int) ((hrtime(true) - $startedAt) / 1e9);
     }
 
     /**

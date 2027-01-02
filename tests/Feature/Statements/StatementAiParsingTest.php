@@ -5,9 +5,12 @@ use App\Enums\StatementParseStatus;
 use App\Http\Controllers\StatementController;
 use App\Jobs\ParseStatementWithAi;
 use App\Models\User;
+use App\Services\Statements\AiLineParser;
 use App\Services\Statements\StatementService;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Sleep;
 
 use function Pest\Laravel\actingAs;
 
@@ -127,4 +130,46 @@ test('details typed while the model was working are kept', function () {
     expect($statement->refresh()->parser)->toBe('ai')
         ->and($statement->period_start->toDateString())->toBe('2024-03-01')
         ->and($statement->period_end->toDateString())->toBe('2024-03-31');
+});
+
+test('a provider that names a short wait is asked again after it, so no part of the statement is lost', function () {
+    enableAi(overrides: ['driver' => 'groq', 'url' => '', 'api_key' => 'k']);
+    Sleep::fake();
+    Http::fakeSequence('api.groq.com/*')
+        ->push(['error' => ['message' => 'Rate limit reached']], 429, ['Retry-After' => '21'])
+        ->push(['choices' => [['finish_reason' => 'stop', 'message' => ['role' => 'assistant', 'content' => json_encode([
+            'lines' => [['date' => '2024-03-04', 'description' => 'FARMACIA CENTRALE', 'amount' => -23.40]],
+        ])]]]]);
+
+    $result = app(AiLineParser::class)->parse('04/03/2024 FARMACIA CENTRALE -23,40');
+
+    expect($result?->lines)->toHaveCount(1)
+        ->and($result->partial)->toBeFalse();
+    Sleep::assertSequence([Sleep::for(21)->seconds()]);
+});
+
+test('a provider that is not worth waiting for is not asked again', function (int $status, array $headers) {
+    enableAi(overrides: ['driver' => 'groq', 'url' => '', 'api_key' => 'k']);
+    Sleep::fake();
+    Http::fake(['api.groq.com/*' => Http::response(['error' => ['message' => 'No']], $status, $headers)]);
+
+    expect(app(AiLineParser::class)->parse('04/03/2024 FARMACIA CENTRALE -23,40'))->toBeNull();
+
+    Http::assertSentCount(1);
+    Sleep::assertNeverSlept();
+})->with([
+    'the limit of the day' => [429, ['Retry-After' => '3600']],
+    'no wait named' => [429, []],
+    'another error' => [400, ['Retry-After' => '21']],
+]);
+
+test('a provider that keeps refusing is given up on', function () {
+    enableAi(overrides: ['driver' => 'groq', 'url' => '', 'api_key' => 'k']);
+    Sleep::fake();
+    Http::fake(['api.groq.com/*' => Http::response(['error' => ['message' => 'Rate limit reached']], 429, ['Retry-After' => '21'])]);
+
+    expect(app(AiLineParser::class)->parse('04/03/2024 FARMACIA CENTRALE -23,40'))->toBeNull();
+
+    Http::assertSentCount(4);
+    Sleep::assertSleptTimes(3);
 });

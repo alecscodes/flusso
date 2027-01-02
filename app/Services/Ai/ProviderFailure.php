@@ -19,12 +19,26 @@ class ProviderFailure
     /** The most of a provider's message to show. */
     private const int MAX_LENGTH = 220;
 
+    /** The longest wait that still is a limit per minute, not one of the day or the month. */
+    private const int MAX_WAIT_SECONDS = 60;
+
     /**
      * The status the provider answered with, or null when there was no answer.
      */
     public static function status(Throwable $exception): ?int
     {
         return self::response($exception)?->status();
+    }
+
+    /**
+     * The seconds to wait before asking again, when the provider refused for too many requests and names a short wait.
+     */
+    public static function retryAfter(Throwable $exception): ?int
+    {
+        $response = self::response($exception);
+        $seconds = $response?->status() === 429 ? $response->header('Retry-After') : '';
+
+        return is_numeric($seconds) && $seconds >= 0 && $seconds <= self::MAX_WAIT_SECONDS ? max(1, (int) ceil((float) $seconds)) : null;
     }
 
     /**
